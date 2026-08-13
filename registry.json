@@ -48,5 +48,31 @@
     "status": "stable",
     "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/ping-pong-rs",
     "versions": {}
+  },
+  "stt": {
+    "name": "STT",
+    "description": "Speech-to-text via stt_transcribe + stt_models: in-process local ONNX (sherpa: zipformer/whisper) + openai audio cloud via network, gated by PERMISSION_NETWORK.",
+    "category": "audio",
+    "tags": [
+      "stt",
+      "audio",
+      "speech"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/stt",
+    "versions": {}
+  },
+  "tts": {
+    "name": "TTS",
+    "description": "Text-to-speech via tts_synthesize + tts_voices: in-process local ONNX (sherpa: Kokoro/Piper) + openai/elevenlabs cloud via network, gated by PERMISSION_NETWORK.",
+    "category": "audio",
+    "tags": [
+      "tts",
+      "audio",
+      "speech"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/tts",
+    "versions": {}
   }
 }
