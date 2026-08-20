@@ -1,6 +1,6 @@
 {
   "plugin_id": "media",
-  "version": "0.1.0",
+  "version": "0.0.2",
   "permissions": [],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -185,9 +185,12 @@
             "additionalProperties": true
           },
           "volume": { "type": "number", "description": "Volume as a 0.0..1.0 fraction." },
-          "position_ms": { "type": "integer", "description": "Current playback position in milliseconds." }
+          "position_ms": { "type": "integer", "description": "Current playback position in milliseconds." },
+          "rate": { "type": "number", "description": "Playback rate (1.0 normal, 0.0 paused)." },
+          "shuffle": { "type": "boolean", "description": "Shuffle enabled." },
+          "loop_status": { "type": "string", "enum": ["None", "Track", "Playlist"], "description": "Loop mode." }
         },
-        "required": ["player", "status", "metadata", "volume", "position_ms"],
+        "required": ["player", "status", "metadata", "volume", "position_ms", "rate", "shuffle", "loop_status"],
         "additionalProperties": false
       }
     },
@@ -207,6 +210,46 @@
           }
         },
         "required": ["players"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "media_shuffle",
+      "input": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean", "description": "Enable shuffle (true) or disable (false). Alias `shuffle` also accepted." },
+          "player": { "type": "string", "description": "MPRIS player name; omit for the default player." }
+        },
+        "required": ["enabled"],
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "shuffle": { "type": "boolean" }
+        },
+        "required": ["shuffle"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "media_loop",
+      "input": {
+        "type": "object",
+        "properties": {
+          "mode": { "type": "string", "enum": ["none", "track", "playlist", "None", "Track", "Playlist"], "description": "Loop mode: none / track (single) / playlist (all)." },
+          "player": { "type": "string", "description": "MPRIS player name; omit for the default player." }
+        },
+        "required": ["mode"],
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "loop_status": { "type": "string", "enum": ["None", "Track", "Playlist"] }
+        },
+        "required": ["loop_status"],
         "additionalProperties": false
       }
     }
