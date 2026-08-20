@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-08-13"
+    "lastUpdated": "2026-08-20"
   },
   "revoked": [],
   "ai": {
@@ -25,6 +25,19 @@
     ],
     "status": "stable",
     "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/database",
+    "versions": {}
+  },
+  "media": {
+    "name": "Media",
+    "description": "Local MPRIS media playback control - play/pause/seek/volume via session D-Bus",
+    "category": "media",
+    "tags": [
+      "mpris",
+      "media",
+      "playback"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/media",
     "versions": {}
   },
   "network": {
