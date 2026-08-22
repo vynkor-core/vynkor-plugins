@@ -12,7 +12,7 @@
       "llm"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/ai",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/ai",
     "versions": {}
   },
   "database": {
@@ -24,7 +24,7 @@
       "database"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/database",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/database",
     "versions": {}
   },
   "media": {
@@ -37,7 +37,7 @@
       "playback"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/media",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/media",
     "versions": {}
   },
   "network": {
@@ -48,7 +48,7 @@
       "http"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/network",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/network",
     "versions": {}
   },
   "ping-pong": {
@@ -59,7 +59,7 @@
       "example"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/ping-pong-rs",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/ping-pong-rs",
     "versions": {}
   },
   "stt": {
@@ -72,7 +72,7 @@
       "speech"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/stt",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/stt",
     "versions": {}
   },
   "system": {
@@ -87,7 +87,7 @@
       "power"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/system",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/system",
     "versions": {}
   },
   "tts": {
@@ -100,7 +100,7 @@
       "speech"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/veyron-plugins/tree/main/plugins/tts",
+    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/tts",
     "versions": {}
   }
 }
