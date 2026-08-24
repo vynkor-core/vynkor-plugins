@@ -1,9 +1,20 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-08-22"
+    "lastUpdated": "2026-08-24"
   },
   "revoked": [],
+  "agent": {
+    "name": "Agent",
+    "description": "Multi-step goal loop for vynkor plugins: takes a natural-language goal, plans and acts by calling other plugins' kernel-routed actions as tools (through `ai`'s `chat_completion`), and persists every goal as a JSON document in its own `database` namespace.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/agent",
+    "versions": {}
+  },
   "ai": {
     "name": "AI",
     "description": "Provider-agnostic LLM chat completion (chat_completion) for anthropic + openai-compatible providers, routed through the network plugin; declares no permissions itself.",
@@ -12,7 +23,40 @@
       "llm"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/ai",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/ai",
+    "versions": {}
+  },
+  "calendar": {
+    "name": "Calendar",
+    "description": "Event CRUD plus reminders as a thin schema layer over the [`database`](../database/) plugin. Every event is one JSON document stored under `event:<id>` in this plugin's own private `database` namespace; ids come from an atomic counter (`db_incr` on `meta:next_id`). No local state — restart-safe by construction.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/calendar",
+    "versions": {}
+  },
+  "clipboard": {
+    "name": "Clipboard",
+    "description": "Read/write the system clipboard for vynkor plugins. v1 is text-only and local: it spawns host clipboard binaries directly with argv — never a shell — so clipboard content cannot inject commands (same delivery model as `notify`). Declares `PERMISSION_CLIPBOARD` (proto v1.4).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/clipboard",
+    "versions": {}
+  },
+  "daemon": {
+    "name": "Daemon",
+    "description": "The headless always-on voice client for the [`agent`](../agent/) plugin: mic → stt → agent → tts → sound, with no business logic of its own (root `ROADMAP.md`: \"thin clients to `agent` — no business logic of their own, just UI surface over the same kernel API\"; the daemon's surface is the absence of one — no window, no browser, just a listen loop and a speaker).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/daemon",
     "versions": {}
   },
   "database": {
@@ -24,7 +68,62 @@
       "database"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/database",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/database",
+    "versions": {}
+  },
+  "email": {
+    "name": "Email",
+    "description": "SMTP email sending + IMAP listing for vynkor plugins. Exposes two actions, `email_send` (SMTP via `lettre`) and `email_list` (IMAP listing, stub mode in `0.1.0`). Both resolve their password vault-first (via the `secrets` plugin's `secret_get` action). See `ROADMAP.md` for the design rationale.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/email",
+    "versions": {}
+  },
+  "filesystem": {
+    "name": "Filesystem",
+    "description": "Sandboxed local file browse/read/write for vynkor plugins. Three actions: `fs_list` (read-only directory browse), `fs_read` (windowed file read), and `fs_write` (full-file create/overwrite). No exec, no shell, no delete/rename — see `ROADMAP.md` non-goals.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/filesystem",
+    "versions": {}
+  },
+  "gated-write": {
+    "name": "Gated Write",
+    "description": "Reference high-risk plugin demonstrating the **D-09 confirmation gate** from the [Veyron Rust SDK](https://github.com/veyron-core/vynkor-sdk-rust).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/gated-write",
+    "versions": {}
+  },
+  "hotkey": {
+    "name": "Hotkey",
+    "description": "Global key combos → kernel events. Hold a key, talk, release — the [`daemon`](../daemon/) turns that into a voice turn. The same events drive anything else an operator wants wired to the keyboard (mute toggles, \"stop talking\", scene switches).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/hotkey",
+    "versions": {}
+  },
+  "launcher": {
+    "name": "Launcher",
+    "description": "Launch apps and Steam games by name for vynkor plugins. Six providers:",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/launcher",
     "versions": {}
   },
   "media": {
@@ -37,7 +136,18 @@
       "playback"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/media",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/media",
+    "versions": {}
+  },
+  "mic": {
+    "name": "Mic",
+    "description": "Microphone capture primitive for vynkor plugins — the single owner of the mic. `mic_start` spawns a well-known host recorder binary directly with argv (never a shell), reads raw PCM from its stdout in a background task, and streams it out as `AudioStreamChunk` envelopes (codec `PCM_S16LE`) to the requested peer — D-12 machinery, `tts_speak` in reverse. `mic_stop` ends a session (idempotent), `mic_status` reports what is capturing. Declares `PERMISSION_AUDIO`, `PERMISSION_AUDIO_STREAM`, and `PERMISSION_IPC_SEND`.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/mic",
     "versions": {}
   },
   "network": {
@@ -48,7 +158,29 @@
       "http"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/network",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/network",
+    "versions": {}
+  },
+  "notes": {
+    "name": "Notes",
+    "description": "Note CRUD as a thin schema layer over the [`database`](../database/) plugin. Every note is one JSON document stored under `note:<id>` in this plugin's own private `database` namespace; ids come from an atomic counter (`db_incr` on `meta:next_id`). No local state — restart-safe by construction.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notes",
+    "versions": {}
+  },
+  "notify": {
+    "name": "Notify",
+    "description": "Desktop/system notifications on the host, delivered by spawning external binaries. Exposes five actions: `notify_send` (deliver a notification — optionally silent, optionally spoken), `notify_providers` (list the delivery backends), and the inbox actions `notify_list` / `notify_mark_read` / `notify_delete` (review stored notifications).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notify",
     "versions": {}
   },
   "ping-pong": {
@@ -59,7 +191,51 @@
       "example"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/ping-pong-rs",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/ping-pong-rs",
+    "versions": {}
+  },
+  "scheduler": {
+    "name": "Scheduler",
+    "description": "Once/cron schedules as a thin schema layer over the [`database`](../database/) plugin. Every schedule is one JSON document stored under `sched:<id>` in this plugin's own private `database` namespace; generated ids come from an atomic counter (`db_incr` on `meta:next_id`). No local state — restart-safe by construction.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/scheduler",
+    "versions": {}
+  },
+  "search": {
+    "name": "Search",
+    "description": "Web search for vynkor plugins. Exposes one action, `web_search`. Doesn't open its own sockets — every request is routed through the `network` plugin's `http_request` action, so `network` must also be registered and running (same model as `ai`/`tts`/`stt`). See `ROADMAP.md` for the design rationale.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/search",
+    "versions": {}
+  },
+  "secrets": {
+    "name": "Secrets",
+    "description": "Encrypted credential/API-key vault for Veyron plugins, gated by `PERMISSION_SECRETS`. One ChaCha20-Poly1305-encrypted vault file per calling plugin — callers cannot see, read, or overwrite each other's secrets.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/secrets",
+    "versions": {}
+  },
+  "sound": {
+    "name": "Sound",
+    "description": "Audio output primitive for vynkor plugins — the single owner of the speakers. `sound_play` spawns a well-known host player binary directly with argv (never a shell) and returns immediately; clips play in the background. `sound_stop` kills the current clip (or a specific one), `sound_status` reports what is playing. Declares `PERMISSION_AUDIO` (existing enum value 5).",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sound",
     "versions": {}
   },
   "stt": {
@@ -72,7 +248,29 @@
       "speech"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/stt",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/stt",
+    "versions": {}
+  },
+  "sync": {
+    "name": "Sync",
+    "description": "Host-side versioned KV state store for Veyron plugins (SQLite-backed), gated by `PERMISSION_STORAGE` and publishing a `sync.delta` event on every mutation (`PERMISSION_EVENT_PUBLISH`). This is the D-13 host side: clients pull a snapshot then subscribe to deltas; on reconnect they re-pull the snapshot. See `docs/REMOTE_DEVICES_PLAN.md` §11 (\"Sync\") and the D-13 task in `docs/REMOTE_DEVICES_ROADMAP.md` in the `veyron` (kernel) repo.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync",
+    "versions": {}
+  },
+  "sync-client": {
+    "name": "Sync Client",
+    "description": "The D-13 client side: a local mirror of the host `sync` plugin's store, plus a periodic heartbeat. On every (re)connect it subscribes to the host's delta events, pulls a `sync_get_snapshot` to seed the mirror, then applies deltas as they arrive. The heartbeat pushes this device's liveness into the host's sync state via `sync_set`, and reconnect re-pulls the snapshot so an offline device catches up.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync-client",
     "versions": {}
   },
   "system": {
@@ -87,7 +285,7 @@
       "power"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/system",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/system",
     "versions": {}
   },
   "tts": {
@@ -100,7 +298,18 @@
       "speech"
     ],
     "status": "stable",
-    "source_url": "https://github.com/veyron-core/vynkor-plugins/tree/main/plugins/tts",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/tts",
+    "versions": {}
+  },
+  "vector-db": {
+    "name": "Vector Db",
+    "description": "Embedding upsert + similarity search for Vynkor plugins, gated by `PERMISSION_STORAGE`. One SQLite file per calling plugin — callers cannot see each other's collections. Brute-force cosine on L2-normalized vectors, per-collection dimension enforcement.",
+    "category": "utility",
+    "tags": [
+      "stable"
+    ],
+    "status": "",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/vector-db",
     "versions": {}
   }
 }
