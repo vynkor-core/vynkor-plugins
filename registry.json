@@ -11,13 +11,13 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/agent",
     "versions": {}
   },
   "ai": {
     "name": "AI",
-    "description": "Provider-agnostic LLM chat completion (chat_completion) for anthropic + openai-compatible providers, routed through the network plugin; declares no permissions itself.",
+    "description": "Provider-agnostic LLM chat completion for vynkor plugins (text + vision content blocks, native tools->tool_calls passthrough, provider-rate-limit retries) plus OpenAI-compatible embeddings; anthropic + openai-compatible providers via the network plugin.",
     "category": "ai",
     "tags": [
       "llm"
@@ -33,7 +33,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/calendar",
     "versions": {}
   },
@@ -44,7 +44,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/clipboard",
     "versions": {}
   },
@@ -55,7 +55,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/daemon",
     "versions": {}
   },
@@ -78,7 +78,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/email",
     "versions": {}
   },
@@ -89,7 +89,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/filesystem",
     "versions": {}
   },
@@ -100,7 +100,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/gated-write",
     "versions": {}
   },
@@ -111,7 +111,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/hotkey",
     "versions": {}
   },
@@ -148,7 +148,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/mic",
     "versions": {}
   },
@@ -170,7 +170,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notes",
     "versions": {}
   },
@@ -181,7 +181,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notify",
     "versions": {}
   },
@@ -203,7 +203,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/scheduler",
     "versions": {}
   },
@@ -214,7 +214,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/search",
     "versions": {}
   },
@@ -225,7 +225,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/secrets",
     "versions": {}
   },
@@ -236,7 +236,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sound",
     "versions": {}
   },
@@ -260,7 +260,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync",
     "versions": {}
   },
@@ -271,7 +271,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync-client",
     "versions": {}
   },
@@ -310,7 +310,7 @@
     "tags": [
       "stable"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/vector-db",
     "versions": {}
   }
