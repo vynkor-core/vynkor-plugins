@@ -117,12 +117,14 @@
   },
   "launcher": {
     "name": "Launcher",
-    "description": "Launch apps and Steam games by name for vynkor plugins. Six providers:",
+    "description": "Launch apps and games by name",
     "category": "utility",
     "tags": [
-      "stable"
+      "desktop",
+      "steam",
+      "launch"
     ],
-    "status": "",
+    "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/launcher",
     "versions": {}
   },
