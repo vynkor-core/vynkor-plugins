@@ -6,7 +6,7 @@
   "revoked": [],
   "agent": {
     "name": "Agent",
-    "description": "Multi-step goal loop for vynkor plugins: takes a natural-language goal, plans and acts by calling other plugins' kernel-routed actions as tools (through `ai`'s `chat_completion`), and persists every goal as a JSON document in its own `database` namespace.",
+    "description": "Multi-step goal loop for vynkor plugins: takes a natural-language goal, plans and acts by calling other plugins' kernel-routed actions as tools via ai's chat_completion (native tools->tool_calls passthrough with text-protocol fallback), and persists every goal as a JSON document in its own database namespace.",
     "category": "utility",
     "tags": [
       "stable"
