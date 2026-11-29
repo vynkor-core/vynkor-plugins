@@ -129,7 +129,7 @@ pub async fn handle_action(
         }
         request::RssRequest::List => {
             let mut feeds = db.list_feeds().await?;
-            feeds.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms));
+            feeds.sort_by_key(|a| a.created_at_ms);
             ok(json!({"feeds": feeds}), None)
         }
         request::RssRequest::Fetch { id, timeout_ms } => {
@@ -280,7 +280,7 @@ async fn fetch_feed(
     }
     // update feed title if channel has title
     let channel_title = channel.title();
-    if !channel_title.is_empty() && channel_title != &feed.title {
+    if !channel_title.is_empty() && channel_title != feed.title {
         let mut updated = feed.clone();
         updated.title = channel_title.to_string();
         let _ = db.put_feed(&updated).await;

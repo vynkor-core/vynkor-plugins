@@ -215,7 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn wlroots_record_args_full_region() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         std::env::set_var("WAYLAND_DISPLAY", "wayland-1");
         std::env::set_var("XDG_CURRENT_DESKTOP", "Hyprland");
         let (bin, args) = record_args(SessionType::Wlroots, Region::Full, "/o.mp4").unwrap();
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn x11_record_args_rect_region_puts_video_size_before_input() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.blocking_lock();
         std::env::set_var("DISPLAY", ":0");
         let (bin, args) = record_args(
             SessionType::X11,
@@ -259,7 +259,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_second_recording_while_one_is_active() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         std::env::set_var("WAYLAND_DISPLAY", "wayland-1");
         std::env::set_var("XDG_CURRENT_DESKTOP", "Hyprland");
         let fake = Arc::new(FakeSpawner::new());
@@ -285,7 +285,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_stop_round_trip_returns_path_and_duration() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         std::env::set_var("WAYLAND_DISPLAY", "wayland-1");
         std::env::set_var("XDG_CURRENT_DESKTOP", "Hyprland");
         let fake = FakeSpawner::new();
@@ -313,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_select_region_explicitly() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         std::env::set_var("WAYLAND_DISPLAY", "wayland-1");
         std::env::set_var("XDG_CURRENT_DESKTOP", "Hyprland");
         let fake = Arc::new(FakeSpawner::new());

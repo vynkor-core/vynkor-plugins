@@ -492,7 +492,7 @@ impl Handler {
                     validate_and_normalize_vector(v, dim)?
                 } else {
                     let emb = embed_texts(
-                        &[text_val.clone()],
+                        std::slice::from_ref(&text_val),
                         dim,
                         self.default_dim,
                         rpc.as_ref(),
@@ -1358,6 +1358,13 @@ mod tests {
         }
     }
 
+    /// Per-request hook for the fake `ai`, called with the 1-based request number.
+    type AiHook = Arc<
+        dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+            + Send
+            + Sync,
+    >;
+
     /// Behaviour switches for the fake `ai`.
     #[derive(Clone, Default)]
     struct AiOpts {
@@ -1370,13 +1377,7 @@ mod tests {
         /// Fail every request after this many successful ones.
         fail_after: Option<usize>,
         /// Called with the 1-based request number before replying.
-        hook: Option<
-            Arc<
-                dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-                    + Send
-                    + Sync,
-            >,
-        >,
+        hook: Option<AiHook>,
     }
 
     /// Stand-in for the `ai` plugin. `array_ok == false` mimics an old `ai`
@@ -2030,11 +2031,7 @@ mod tests {
 
         // while the first embedding request is in flight, row 2 is rewritten
         let hook_pool = pool.clone();
-        let hook: Arc<
-            dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-                + Send
-                + Sync,
-        > = Arc::new(move |n| {
+        let hook: AiHook = Arc::new(move |n| {
             let p = hook_pool.clone();
             Box::pin(async move {
                 if n == 1 {

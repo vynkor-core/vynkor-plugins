@@ -260,34 +260,6 @@ impl Launcher for RealLauncher {
 }
 
 #[cfg(test)]
-mod sargs_tests {
-    use super::*;
-
-    #[test]
-    fn delegating_includes_pipe_and_forwards_present_env() {
-        std::env::set_var("WAYLAND_DISPLAY", "wayland-test");
-        std::env::remove_var("DISPLAY");
-        let sargs = systemd_sargs(true);
-        assert_eq!(sargs[0], "--user");
-        assert!(sargs.contains(&"--collect".to_string()));
-        assert!(sargs.contains(&"--property=KillMode=process".to_string()));
-        assert!(sargs.contains(&"--pipe".to_string()));
-        assert!(sargs.contains(&"--setenv=WAYLAND_DISPLAY=wayland-test".to_string()));
-        assert!(!sargs.iter().any(|a| a.starts_with("--setenv=DISPLAY=")));
-    }
-
-    #[test]
-    fn plain_omits_pipe_and_empty_env_vars() {
-        std::env::set_var("XAUTHORITY", "");
-        let sargs = systemd_sargs(false);
-        assert!(!sargs.contains(&"--pipe".to_string()));
-        assert!(!sargs.iter().any(|a| a.starts_with("--setenv=XAUTHORITY=")));
-        // nothing after the setenv block except caller-appended -- bin args
-        assert!(sargs.iter().all(|a| a.starts_with("--")));
-    }
-}
-
-#[cfg(test)]
 pub struct FakeLauncher {
     pub calls: std::sync::Mutex<Vec<(String, Vec<String>)>>,
     pub result: Result<(), String>,
@@ -361,5 +333,33 @@ fn is_executable(path: &std::path::Path) -> bool {
     {
         let _ = path;
         true
+    }
+}
+
+#[cfg(test)]
+mod sargs_tests {
+    use super::*;
+
+    #[test]
+    fn delegating_includes_pipe_and_forwards_present_env() {
+        std::env::set_var("WAYLAND_DISPLAY", "wayland-test");
+        std::env::remove_var("DISPLAY");
+        let sargs = systemd_sargs(true);
+        assert_eq!(sargs[0], "--user");
+        assert!(sargs.contains(&"--collect".to_string()));
+        assert!(sargs.contains(&"--property=KillMode=process".to_string()));
+        assert!(sargs.contains(&"--pipe".to_string()));
+        assert!(sargs.contains(&"--setenv=WAYLAND_DISPLAY=wayland-test".to_string()));
+        assert!(!sargs.iter().any(|a| a.starts_with("--setenv=DISPLAY=")));
+    }
+
+    #[test]
+    fn plain_omits_pipe_and_empty_env_vars() {
+        std::env::set_var("XAUTHORITY", "");
+        let sargs = systemd_sargs(false);
+        assert!(!sargs.contains(&"--pipe".to_string()));
+        assert!(!sargs.iter().any(|a| a.starts_with("--setenv=XAUTHORITY=")));
+        // nothing after the setenv block except caller-appended -- bin args
+        assert!(sargs.iter().all(|a| a.starts_with("--")));
     }
 }

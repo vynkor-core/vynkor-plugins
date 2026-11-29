@@ -146,8 +146,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<VectorRequest, 
             if id.len() > 256 {
                 return Err("params.id too long (max 256)".to_string());
             }
-            let has_text = p.text.as_ref().map_or(false, |t| !t.trim().is_empty());
-            let has_vector = p.vector.as_ref().map_or(false, |v| !v.is_empty());
+            let has_text = p.text.as_ref().is_some_and(|t| !t.trim().is_empty());
+            let has_vector = p.vector.as_ref().is_some_and(|v| !v.is_empty());
             if !has_text && !has_vector {
                 return Err("vec_upsert requires at least one of text or vector".to_string());
             }
@@ -176,8 +176,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<VectorRequest, 
             let p: QueryParams = serde_json::from_slice(params_json)
                 .map_err(|e| format!("invalid params for vec_query: {e}"))?;
             let collection = require_nonempty(p.collection, "collection")?;
-            let has_text = p.text.as_ref().map_or(false, |t| !t.trim().is_empty());
-            let has_vector = p.vector.as_ref().map_or(false, |v| !v.is_empty());
+            let has_text = p.text.as_ref().is_some_and(|t| !t.trim().is_empty());
+            let has_vector = p.vector.as_ref().is_some_and(|v| !v.is_empty());
             if !has_text && !has_vector {
                 return Err("vec_query requires at least one of text or vector".to_string());
             }
@@ -265,8 +265,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<VectorRequest, 
                 if id.len() > 256 {
                     return Err("params.docs[].id too long (max 256)".to_string());
                 }
-                let has_text = raw.text.as_ref().map_or(false, |t| !t.trim().is_empty());
-                let has_vector = raw.vector.as_ref().map_or(false, |v| !v.is_empty());
+                let has_text = raw.text.as_ref().is_some_and(|t| !t.trim().is_empty());
+                let has_vector = raw.vector.as_ref().is_some_and(|v| !v.is_empty());
                 if !has_text && !has_vector {
                     return Err(format!(
                         "docs[{}] requires at least one of text or vector",

@@ -2,12 +2,13 @@
 //! See `plugins/_shared/plugin-manifest` (crate `vynkor-plugin-manifest`)
 //! for `specs_from_manifest` and its generic unit tests.
 
-pub use vynkor_plugin_manifest::{action_specs, specs_from_manifest};
+pub use vynkor_plugin_manifest::action_specs;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
     use serde_json::Value;
+    use vynkor_plugin_manifest::specs_from_manifest;
 
     // Regression guard: an action that reaches the model with an empty
     // description gets dropped by the agent's embedding filter. This test

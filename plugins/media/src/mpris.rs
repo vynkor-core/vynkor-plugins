@@ -1176,13 +1176,15 @@ pub struct MediaMetadata {
 }
 
 static META_CACHE: OnceLock<Mutex<HashMap<String, MediaMetadata>>> = OnceLock::new();
-static POS_CACHE: OnceLock<Mutex<HashMap<String, (i64, f64, Instant)>>> = OnceLock::new();
+/// last known (position, rate, observed_at) per player
+type PosEntry = (i64, f64, Instant);
+static POS_CACHE: OnceLock<Mutex<HashMap<String, PosEntry>>> = OnceLock::new();
 
 fn meta_cache() -> &'static Mutex<HashMap<String, MediaMetadata>> {
     META_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn pos_cache() -> &'static Mutex<HashMap<String, (i64, f64, Instant)>> {
+fn pos_cache() -> &'static Mutex<HashMap<String, PosEntry>> {
     POS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -1207,7 +1209,7 @@ fn merge_metadata_cached(player: &str, fresh: MediaMetadata) -> MediaMetadata {
 
 fn meta_string(metadata: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
     let v = metadata.get(key)?.try_clone().ok()?;
-    match Value::try_from(v).ok()? {
+    match Value::from(v) {
         Value::Str(s) => Some(s.to_string()),
         Value::ObjectPath(o) => Some(o.to_string()),
         _ => None,
@@ -1218,18 +1220,18 @@ fn meta_string_array(metadata: &HashMap<String, OwnedValue>, key: &str) -> Vec<S
     let Some(v) = metadata.get(key).and_then(|v| v.try_clone().ok()) else {
         return Vec::new();
     };
-    match Value::try_from(v).ok() {
-        Some(Value::Array(arr)) => arr
+    match Value::from(v) {
+        Value::Array(arr) => arr
             .iter()
             .filter_map(|e| e.downcast_ref::<String>().ok())
             .collect(),
-        Some(Value::Str(s)) => vec![s.to_string()],
+        Value::Str(s) => vec![s.to_string()],
         _ => Vec::new(),
     }
 }
 
 fn parse_length_value(v: OwnedValue) -> Option<i64> {
-    let val = Value::try_from(v).ok()?;
+    let val = Value::from(v);
     let n = match val {
         Value::I64(n) => n,
         Value::U64(n) => n as i64,

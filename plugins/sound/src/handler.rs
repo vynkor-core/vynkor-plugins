@@ -409,10 +409,7 @@ fn cleanup_temp(temp_path: Option<&std::path::Path>) {
 pub async fn handle_devices() -> Result<serde_json::Value, String> {
     let sinks = match try_pactl().await {
         Ok(v) => v,
-        Err(_) => match try_wpctl().await {
-            Ok(v) => v,
-            Err(_) => Vec::new(),
-        },
+        Err(_) => try_wpctl().await.unwrap_or_default(),
     };
     let provider = if sinks.is_empty() {
         "none"
@@ -445,10 +442,10 @@ async fn try_pactl() -> Result<Vec<serde_json::Value>, String> {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() >= 2 {
             let name = parts[1].to_string();
-            sinks.push(serde_json::json!({"name": name, "description": name.clone(), "state": parts.get(0).unwrap_or(&"").to_string()}));
+            sinks.push(serde_json::json!({"name": name, "description": name.clone(), "state": parts.first().unwrap_or(&"").to_string()}));
         }
     }
-    if let Ok(long) = tokio::time::timeout(std::time::Duration::from_millis(2000), async {
+    if let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_millis(2000), async {
         Command::new("pactl")
             .args(["list", "sinks"])
             .output()
@@ -457,31 +454,29 @@ async fn try_pactl() -> Result<Vec<serde_json::Value>, String> {
     })
     .await
     {
-        if let Ok(out) = long {
-            if out.status.success() {
-                let txt = String::from_utf8_lossy(&out.stdout).to_string();
-                let mut map = std::collections::HashMap::new();
-                let mut cur_name: Option<String> = None;
-                for line in txt.lines() {
-                    let line = line.trim();
-                    if line.starts_with("Name:") {
-                        cur_name = Some(line["Name:".len()..].trim().to_string());
-                    } else if line.starts_with("Description:") {
-                        if let Some(name) = cur_name.take() {
-                            let desc = line["Description:".len()..].trim().to_string();
-                            map.insert(name, desc);
-                        }
+        if out.status.success() {
+            let txt = String::from_utf8_lossy(&out.stdout).to_string();
+            let mut map = std::collections::HashMap::new();
+            let mut cur_name: Option<String> = None;
+            for line in txt.lines() {
+                let line = line.trim();
+                if let Some(rest) = line.strip_prefix("Name:") {
+                    cur_name = Some(rest.trim().to_string());
+                } else if let Some(rest) = line.strip_prefix("Description:") {
+                    if let Some(name) = cur_name.take() {
+                        let desc = rest.trim().to_string();
+                        map.insert(name, desc);
                     }
                 }
-                for sink in &mut sinks {
-                    if let Some(name) = sink
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                    {
-                        if let Some(desc) = map.get(&name) {
-                            sink["description"] = serde_json::Value::String(desc.clone());
-                        }
+            }
+            for sink in &mut sinks {
+                if let Some(name) = sink
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                {
+                    if let Some(desc) = map.get(&name) {
+                        sink["description"] = serde_json::Value::String(desc.clone());
                     }
                 }
             }
@@ -502,7 +497,7 @@ async fn try_wpctl() -> Result<Vec<serde_json::Value>, String> {
     .await
     .map_err(|_| "wpctl timeout".to_string())??;
     if !out.status.success() {
-        return Err(format!("wpctl failed"));
+        return Err("wpctl failed".to_string());
     }
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let mut sinks = Vec::new();

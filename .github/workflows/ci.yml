@@ -57,6 +57,17 @@ jobs:
       # that no plugin had ever compiled in CI without it
       - name: Install system build dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler pkg-config libssl-dev cmake libopus-dev
+      # Workspace members plus the plugins excluded from the workspace (their
+      # own Cargo.toml/lock), so no plugin slips past clippy.
+      - name: Clippy
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets -- -D warnings
+          for dir in plugins/*/; do
+            if [ -f "$dir/Cargo.toml" ]; then
+              cargo clippy --manifest-path "$dir/Cargo.toml" --all-targets -- -D warnings
+            fi
+          done
       - name: Run cargo test for each plugin
         # Without pipefail the `| tail` below owns the pipeline's exit status,
         # so a failing (or non-compiling) test suite was reported as passing.

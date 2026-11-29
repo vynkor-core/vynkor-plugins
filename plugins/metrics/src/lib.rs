@@ -181,8 +181,5 @@ pub async fn sample_and_store(rpc: Rpc, config: &Config) -> Result<sampler::Samp
 
 fn ok(data: Value, event: Option<(String, Value)>) -> Result<ActionResult, String> {
     let data = serde_json::to_vec(&data).map_err(|e| format!("encode: {e}"))?;
-    Ok(ActionResult {
-        data,
-        event: event.map(|(t, p)| (t, p)),
-    })
+    Ok(ActionResult { data, event })
 }
