@@ -112,7 +112,7 @@ fn normalize_trace(trace: &Value, cfg: &Config) -> Result<Value, String> {
 
 fn new_session(tx: &Transaction, p: &ResolveParams, now: i64) -> Result<String, String> {
     let rev = next_rev(tx).map_err(db_err)?;
-    let id = ulid::Ulid::new().to_string();
+    let id = ulid::Ulid::generate().to_string();
     tx.execute(
         "INSERT INTO sessions(id, kind, device, source, started_at, last_at, rev) VALUES (?,?,?,?,?,?,?)",
         params![id, p.kind, p.device, p.source, now, now, rev],
@@ -219,7 +219,7 @@ pub fn append(
         return Err(format!("unknown session {}", p.session_id));
     };
     let rev = next_rev(&tx).map_err(db_err)?;
-    let turn_id = ulid::Ulid::new().to_string();
+    let turn_id = ulid::Ulid::generate().to_string();
     let seq = count + 1;
     tx.execute(
         "INSERT INTO turns(id, session_id, seq, at, user_text, answer_text, status, tool_trace, goal_id, rev)
