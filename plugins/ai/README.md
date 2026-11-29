@@ -201,6 +201,33 @@ plugins:
       - OPENAI_API_KEY=sk-...
 ```
 
+### Per-caller quota (CD-09)
+
+`AI_PLUGIN_CALLER_QUOTA` (optional) caps how much one caller may spend on
+`chat_completion` and `embedding` within a rolling window. Callers are keyed
+by the kernel-stamped `caller_plugin_id`, which a caller cannot spoof. For a
+paired phone that is its `device_id`, so a friend's phone cannot burn your
+model budget. Usage comes from the plugin's own `usage` table, so the window
+survives restarts.
+
+```yaml
+      - AI_PLUGIN_CALLER_QUOTA={"window_secs":86400,"max_requests":200,"max_tokens":200000,"exempt":["agent"]}
+```
+
+- `window_secs` defaults to 86400 (24 h). `max_requests` and `max_tokens`
+  (input + output) are each optional, but at least one is required. A call is
+  refused once the caller has reached either limit.
+- `exempt` lists callers that are never limited, e.g. host-local plugins.
+- Over quota, the call is answered with `ACTION_QUOTA_EXCEEDED` and the error
+  `quota exceeded for caller '<id>': <n>/<max> requests in the last <w>s`.
+- Unset means no per-caller limit; the kernel's generic
+  `action_caller_rate_limit_rps` / `action_caller_max_concurrent` still
+  apply. A value that does not parse **fails closed**: every non-exempt
+  metered call is refused with `ai quota misconfigured: …` until it is fixed.
+- The check runs before a call and usage is recorded after it, so parallel
+  calls from one caller can overshoot by the calls in flight;
+  `action_caller_max_concurrent` bounds that.
+
 ## Talking to a local model (Ollama)
 
 Point `base_url` at Ollama's OpenAI-compatible endpoint and use `provider:

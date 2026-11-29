@@ -334,6 +334,8 @@ resolved API key value never appears in any of them.
 | Message (shape) | Cause | Recover by |
 |---|---|---|
 | `api_key_env '<name>' is not in the operator's AI_PLUGIN_ALLOWED_KEY_ENVS allowlist` | the env var name you passed isn't allowlisted by the operator | ask the operator to add it to `AI_PLUGIN_ALLOWED_KEY_ENVS`, or use an allowlisted name |
+| `quota exceeded for caller '<id>': …` (status `ACTION_QUOTA_EXCEEDED`) | this caller reached the operator's `AI_PLUGIN_CALLER_QUOTA` for the window | wait for the window to roll over, or ask the operator to raise or exempt you |
+| `ai quota misconfigured: …` (status `ACTION_QUOTA_EXCEEDED`) | `AI_PLUGIN_CALLER_QUOTA` is set but invalid | operator fixes the JSON (see README "Per-caller quota") |
 | `environment variable <name> is not set` | name is allowlisted but has no value in the `ai` process env | ask the operator to set it (Ollama-style empty keys are fine — this only fires for a genuinely unset var) |
 
 **Upstream (network / provider), surfaced as-is:**

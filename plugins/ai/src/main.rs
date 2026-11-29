@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ai_plugin::outbound::{ActionCaller, Outbound, OutboundHandle, UpstreamEvent};
-use ai_plugin::{config, db, discovery, handler};
+use ai_plugin::{config, db, discovery, handler, quota};
 use tokio::sync::{mpsc, oneshot};
 use vynkor_sdk::proto::{
     envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, PluginManifest, Pong,
@@ -90,12 +90,35 @@ fn unix_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// CD-09: the actions that spend the host's model budget.
+fn is_metered(action: &str) -> bool {
+    matches!(action, "chat_completion" | "embedding")
+}
+
+fn quota_exceeded(action_id: String, error: String) -> Envelope {
+    Envelope {
+        payload: Some(envelope::Payload::ActionResponse(ActionResponse {
+            action_id,
+            status: ActionStatus::ActionQuotaExceeded as i32,
+            data_json: Vec::new(),
+            error,
+        })),
+        ..Default::default()
+    }
+}
+
 async fn handle_action_request(
     caller: &mut impl ActionCaller,
     req: ActionRequest,
     db: &db::AiDb,
     cfg: &config::AiConfig,
 ) -> Envelope {
+    if is_metered(&req.action) {
+        let now = unix_millis() as i64;
+        if let Err(error) = quota::check(&cfg.caller_quota, db, &req.caller_plugin_id, now) {
+            return quota_exceeded(req.action_id, error);
+        }
+    }
     let outcome = match req.action.as_str() {
         "chat_completion" => {
             let meta = handler::CallMeta::new(&req.caller_plugin_id, &req.params_json);
@@ -290,6 +313,11 @@ async fn run_loop(
                                 ..Default::default()
                             };
                             let _ = client.send("kernel", reply).await;
+                            continue;
+                        }
+                        let now = unix_millis() as i64;
+                        if let Err(error) = quota::check(&cfg.caller_quota, &db, &req.caller_plugin_id, now) {
+                            let _ = client.send("kernel", quota_exceeded(req.action_id, error)).await;
                             continue;
                         }
                         let (cancel_tx, cancel_rx) = oneshot::channel();
@@ -677,6 +705,71 @@ mod tests {
                 .collect()
         );
     }
+    /// CD-09: a caller over its quota gets ACTION_QUOTA_EXCEEDED on both the
+    /// buffered and the streaming path without any provider call, while an
+    /// exempt caller still reaches the provider.
+    #[tokio::test]
+    async fn caller_over_quota_is_refused_exempt_caller_is_not() {
+        std::env::set_var(ai_plugin::request::ALLOWED_KEY_ENVS_ENV, "TEST_KEY");
+        std::env::set_var("TEST_KEY", "test-key-value");
+
+        let (plugin_side, kernel_side) = UnixStream::pair().unwrap();
+        let plugin_client = VynkorClient::from_stream(plugin_side, None);
+        let mut kernel = VynkorClient::from_stream(kernel_side, None);
+
+        let db = Arc::new(db::AiDb::open(None).unwrap());
+        let cfg = Arc::new(config::AiConfig {
+            caller_quota: config::QuotaSetting::Limited(config::CallerQuota {
+                window_secs: 3600,
+                max_requests: Some(0),
+                max_tokens: None,
+                exempt: vec!["agent".to_string()],
+            }),
+            ..Default::default()
+        });
+        tokio::spawn(run_loop(plugin_client, db, cfg));
+
+        for (id, streaming) in [("phone-buffered", false), ("phone-stream", true)] {
+            let env = Envelope {
+                payload: Some(envelope::Payload::ActionRequest(ActionRequest {
+                    action_id: id.to_string(),
+                    action: "chat_completion".to_string(),
+                    params_json: chat_params(id),
+                    timeout_ms: 5000,
+                    streaming,
+                    caller_plugin_id: "friends-phone".to_string(),
+                })),
+                ..Default::default()
+            };
+            kernel.send("client", env).await.unwrap();
+            let resp = recv_action_response(&mut kernel).await;
+            assert_eq!(resp.action_id, id);
+            assert_eq!(
+                resp.status,
+                ActionStatus::ActionQuotaExceeded as i32,
+                "error: {}",
+                resp.error
+            );
+            assert!(resp.error.contains("friends-phone"), "{}", resp.error);
+        }
+
+        let env = Envelope {
+            payload: Some(envelope::Payload::ActionRequest(ActionRequest {
+                action_id: "agent-req".to_string(),
+                action: "chat_completion".to_string(),
+                params_json: chat_params("agent"),
+                timeout_ms: 5000,
+                caller_plugin_id: "agent".to_string(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        kernel.send("client", env).await.unwrap();
+        // the exempt caller gets as far as the provider round trip
+        let reqs = collect_http_requests(&mut kernel, 1).await;
+        assert_eq!(reqs[0].action, "http_request");
+    }
+
     // ── CD-03: streamed chat_completion ──────────────────────────────
 
     fn envelope_of(payload: envelope::Payload) -> Envelope {

@@ -375,6 +375,19 @@ impl AiDb {
         Ok(())
     }
 
+    /// `(requests, input + output tokens)` recorded for `caller` at or after
+    /// `since_ms` (unix millis) — the CD-09 quota window.
+    pub fn caller_usage_since(&self, caller: &str, since_ms: i64) -> anyhow::Result<(u64, u64)> {
+        let conn = self.conn();
+        let (requests, tokens): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens + output_tokens), 0)
+             FROM usage WHERE caller = ?1 AND created_at >= ?2",
+            params![caller, since_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((requests.max(0) as u64, tokens.max(0) as u64))
+    }
+
     pub fn usage_stats(&self) -> anyhow::Result<UsageStats> {
         let mut stats = UsageStats::default();
         {
