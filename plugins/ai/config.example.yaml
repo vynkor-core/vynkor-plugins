@@ -42,6 +42,11 @@ plugins:
       # openai: GET /models (Bearer key when api_key_env resolves non-empty).
       - AI_PLUGIN_DISCOVERY=[{"provider":"ollama","base_url":"http://localhost:11434"}]
 
+      # Optional (CD-09): per-caller budget for chat_completion/embedding,
+      # keyed by the kernel-stamped caller (a phone's device_id). Unset =
+      # unlimited; an unparseable value refuses metered calls (fail closed).
+      # - AI_PLUGIN_CALLER_QUOTA={"window_secs":86400,"max_requests":200,"max_tokens":200000,"exempt":["agent"]}
+
       # Provider keys. Callers reference these by name via "api_key_env"
       # in their chat_completion request; the key itself never leaves the
       # host. Local Ollama needs no key — the openai-compatible adapter

@@ -193,9 +193,8 @@ against fixture JSON, no live network — the actual send is `network`'s job),
   the event bus for observability, same blocker as `network`'s
   `network.request_completed` (plugin → event-bus publish path, R6-01,
   design doc already exists: `vynkor/docs/superpowers/specs/2026-07-06-plugin-event-publish-design.md`).
-- **Per-caller quotas (R6-03)** — if `ai` becomes a shared resource for many
-  plugins, same open question as `network`'s per-caller concurrency cap:
-  `ActionRequest` has no caller-id field to key on yet.
+- ~~**Per-caller quotas (R6-03)**~~ — done (CD-09, 0.1.3):
+  `AI_PLUGIN_CALLER_QUOTA`, keyed by the kernel-stamped `caller_plugin_id`.
 
 ## Non-goals / follow-ups
 

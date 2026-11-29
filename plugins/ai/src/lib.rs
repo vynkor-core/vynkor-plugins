@@ -5,6 +5,7 @@ pub mod handler;
 pub mod key_resolve;
 pub mod outbound;
 pub mod provider;
+pub mod quota;
 pub mod request;
 pub mod sse;
 pub mod tool_names;
