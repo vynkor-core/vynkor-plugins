@@ -37,17 +37,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          # sherpa-onnx-sys's build script unpacks its prebuilt static libs
-          # into <target>/sherpa-onnx-prebuilt (outside the profile dirs that
-          # rust-cache saves) but emits a link-search path to it. A restored
-          # cache whose build-script output is reused while that directory is
-          # gone fails speech/stt/tts with "could not find native static
-          # library sherpa-onnx-c-api". Persist the directory with the rest of
-          # the cache; the new prefix-key retires caches saved without it.
-          # v2: v1 fallback restores still failed to link sherpa in PRs whose
-          # Cargo.lock differs from develop (#96).
           prefix-key: v2-rust
-          cache-directories: target/sherpa-onnx-prebuilt
+      # sherpa-onnx-sys links its prebuilt static libs from a link-search path
+      # recorded by its build script. When rust-cache restores that build
+      # script's output but not <target>/sherpa-onnx-prebuilt, stt/tts fail
+      # with "could not find native static library sherpa-onnx-c-api" (#96).
+      # Fetch the libs ourselves and point the build script at them, so the
+      # link path exists whatever the cache restored.
+      - name: Fetch sherpa-onnx prebuilt libs
+        run: |
+          ver=$(grep -A1 '^name = "sherpa-onnx-sys"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          stem="sherpa-onnx-v${ver}-linux-x64-static-lib"
+          dir="$RUNNER_TEMP/sherpa-onnx"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${ver}/${stem}.tar.bz2" | tar -xj -C "$dir"
+          test -f "$dir/$stem/lib/libsherpa-onnx-c-api.a"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/$stem/lib" >> "$GITHUB_ENV"
       # vynkor-wire's build.rs runs protoc; the pipe-masked test loop hid
       # that no plugin had ever compiled in CI without it
       - name: Install system build dependencies
