@@ -566,11 +566,37 @@ fn resolve_params(params: &mut ChatCompletionParams, db: &AiDb) -> Result<(), St
     Ok(())
 }
 
+/// One `list_models` row as callers see it. `api_key_env` stays host-side:
+/// it names an operator env var, which is none of the caller's business
+/// (CD-00). The plugin still resolves keys from the stored [`Model`].
+///
+/// [`Model`]: crate::db::Model
+#[derive(serde::Serialize)]
+struct ModelInfo<'a> {
+    id: &'a str,
+    provider: &'a str,
+    base_url: &'a str,
+    is_default: bool,
+    discovered_at: Option<i64>,
+    last_seen: i64,
+}
+
 /// `list_models` — every model the plugin can complete with, config-declared
 /// or discovered, with the `is_default` flag the client uses to preselect.
 pub fn handle_list_models(db: &AiDb) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&db.list_models().map_err(|e| format!("db error: {e}"))?)
-        .map_err(|e| format!("failed to encode response: {e}"))
+    let models = db.list_models().map_err(|e| format!("db error: {e}"))?;
+    let rows: Vec<ModelInfo> = models
+        .iter()
+        .map(|m| ModelInfo {
+            id: &m.id,
+            provider: &m.provider,
+            base_url: &m.base_url,
+            is_default: m.is_default,
+            discovered_at: m.discovered_at,
+            last_seen: m.last_seen,
+        })
+        .collect();
+    serde_json::to_vec(&rows).map_err(|e| format!("failed to encode response: {e}"))
 }
 
 /// `list_agents` — named agent profiles (model + framing) the client offers
@@ -749,13 +775,76 @@ mod tests {
     #[test]
     fn list_models_and_agents_serialize() {
         let db = db_with_fixtures();
-        let models: Vec<crate::db::Model> =
+        let models: Vec<serde_json::Value> =
             serde_json::from_slice(&handle_list_models(&db).unwrap()).unwrap();
         assert_eq!(models.len(), 2);
         let agents: Vec<crate::db::Agent> =
             serde_json::from_slice(&handle_list_agents(&db).unwrap()).unwrap();
         assert_eq!(agents.len(), 1);
         assert!(agents[0].is_default);
+    }
+
+    /// CD-00: `list_models` output is exactly what plugin.json declares, and
+    /// never names the operator's API-key env var.
+    #[test]
+    fn test_list_models_contract() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let spec = manifest["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "list_models")
+            .expect("list_models action spec");
+        assert_eq!(spec["output"]["type"], "array");
+        let declared = spec["output"]["items"]["properties"]
+            .as_object()
+            .expect("list_models output item properties");
+        assert!(!declared.contains_key("api_key_env"));
+
+        let db = db_with_fixtures();
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&handle_list_models(&db).unwrap()).unwrap();
+        assert!(!rows.is_empty());
+        for row in &rows {
+            let row = row.as_object().unwrap();
+            assert!(
+                !row.contains_key("api_key_env"),
+                "leaks api_key_env: {row:?}"
+            );
+            for (key, value) in row {
+                let prop = declared
+                    .get(key)
+                    .unwrap_or_else(|| panic!("`{key}` not in plugin.json output schema"));
+                let ok = match &prop["type"] {
+                    serde_json::Value::String(t) => json_type_matches(t, value),
+                    serde_json::Value::Array(ts) => ts
+                        .iter()
+                        .any(|t| json_type_matches(t.as_str().unwrap(), value)),
+                    other => panic!("unexpected schema type for `{key}`: {other}"),
+                };
+                assert!(ok, "`{key}` = {value} does not match {}", prop["type"]);
+            }
+            for key in declared.keys() {
+                assert!(
+                    row.contains_key(key),
+                    "schema declares `{key}` but rows lack it"
+                );
+            }
+        }
+    }
+
+    fn json_type_matches(t: &str, v: &serde_json::Value) -> bool {
+        match t {
+            "string" => v.is_string(),
+            "boolean" => v.is_boolean(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "number" => v.is_number(),
+            "null" => v.is_null(),
+            "array" => v.is_array(),
+            "object" => v.is_object(),
+            _ => false,
+        }
     }
 
     #[test]

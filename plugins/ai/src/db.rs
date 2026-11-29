@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A model the `ai` plugin can complete with. `base_url`/`api_key_env` are
-/// host-side: the phone never sees them — the plugin resolves them here.
+/// A model the `ai` plugin can complete with. `api_key_env` is host-side:
+/// `list_models` leaves it out and the plugin resolves the key here (CD-00).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Model {
     pub id: String,

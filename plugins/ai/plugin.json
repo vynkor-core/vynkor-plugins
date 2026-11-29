@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "network",
     "secrets"
@@ -367,9 +367,6 @@
               "type": "string"
             },
             "base_url": {
-              "type": "string"
-            },
-            "api_key_env": {
               "type": "string"
             },
             "is_default": {
