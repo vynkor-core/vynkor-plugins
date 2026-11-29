@@ -14,8 +14,8 @@ vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zbus = { version = "4", default-features = false, features = ["tokio"] }
-zvariant = "4"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+zvariant = "5"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 anyhow = "1"
 async-trait = "0.1"

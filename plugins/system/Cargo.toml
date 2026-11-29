@@ -19,6 +19,6 @@ async-trait = "0.1"
 sysinfo = "0.33"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "4", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
