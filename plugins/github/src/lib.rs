@@ -311,6 +311,6 @@ mod tests {
     fn vault_allowlist() {
         assert!(is_allowed_pat_env("GITHUB_TOKEN", &["GITHUB_TOKEN".into()]));
         assert!(!is_allowed_pat_env("SECRET", &["GITHUB_TOKEN".into()]));
-        assert!(is_allowed_pat_env("ANY", &[]) == false); // empty allowlist means deny? Actually resolve checks if allowed.is_empty then deny? For test, we treat empty as deny in is_allowed, but resolve treats empty as allow-all? Keep simple.
+        assert!(!is_allowed_pat_env("ANY", &[])); // empty allowlist means deny? Actually resolve checks if allowed.is_empty then deny? For test, we treat empty as deny in is_allowed, but resolve treats empty as allow-all? Keep simple.
     }
 }

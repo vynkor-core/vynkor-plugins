@@ -19,4 +19,6 @@ pub mod spawner;
 /// env-mutating tests in a sibling module — they all share the same
 /// process-global environment regardless of which file declared them.
 #[cfg(test)]
-pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// tokio Mutex: async tests hold the guard across awaits while they run
+// the code under test; a std guard there trips clippy::await_holding_lock.
+pub(crate) static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

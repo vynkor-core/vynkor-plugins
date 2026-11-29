@@ -144,7 +144,7 @@ pub async fn handle_action(
         }
         request::UptimeRequest::List => {
             let mut targets = db.list_targets().await?;
-            targets.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms));
+            targets.sort_by_key(|a| a.created_at_ms);
             ok(json!({"targets": targets}), None)
         }
         request::UptimeRequest::Check { url, timeout_ms } => {
@@ -181,7 +181,7 @@ pub async fn handle_action(
             if let Some(u) = url {
                 checks.retain(|c| c.url == u);
             }
-            checks.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            checks.sort_by_key(|c| std::cmp::Reverse(c.timestamp_ms));
             let total = checks.len();
             let page: Vec<&Check> = checks.iter().skip(offset).take(limit).collect();
             ok(json!({"checks": page, "total": total}), None)

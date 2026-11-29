@@ -464,7 +464,7 @@ mod tests {
                 assert_eq!(c.sample_rate, 8000);
                 assert_eq!(c.channels, 1);
             }
-            assert!(guard[0].data.chunks_exact(2).count() > 0, "whole samples");
+            assert!(guard[0].data.len() >= 2, "whole samples");
         }
 
         let v = shim.call("mic_stop", serde_json::json!({})).await.unwrap();
