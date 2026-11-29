@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "permissions": [
     "network",
     "secrets"
@@ -503,6 +503,10 @@
       "AI_PLUGIN_DISCOVERY": {
         "type": "string",
         "description": "Optional JSON array of sources whose model lists are pulled automatically: [{\"provider\":\"ollama|openai\",\"base_url\":\"...\",\"api_key_env\":\"...\"}]. ollama: GET /api/tags; openai: GET /models."
+      },
+      "AI_PLUGIN_CALLER_QUOTA": {
+        "type": "string",
+        "description": "Optional JSON object, per-caller budget for chat_completion and embedding (CD-09): {\"window_secs\":86400,\"max_requests\":200,\"max_tokens\":200000,\"exempt\":[\"agent\"]}. Keyed by the kernel-stamped caller (a phone's device_id); at least one of max_requests/max_tokens. Over quota: ACTION_QUOTA_EXCEEDED. Unset = unlimited; an invalid value refuses metered calls (fail closed)."
       }
     },
     "required": [
