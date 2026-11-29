@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn data_dir_honors_override_and_creates_it() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.blocking_lock();
         let tmp = tempfile::tempdir().unwrap();
         let target = tmp.path().join("nested/capture");
         std::env::set_var(DIR_ENV, &target);

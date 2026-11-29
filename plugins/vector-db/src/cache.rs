@@ -208,10 +208,9 @@ impl TopK {
 #[inline]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut acc = [0f32; 8];
-    let ca = a.chunks_exact(8);
-    let cb = b.chunks_exact(8);
-    let (ra, rb) = (ca.remainder(), cb.remainder());
-    for (x, y) in ca.zip(cb) {
+    let (ca, ra) = a.as_chunks::<8>();
+    let (cb, rb) = b.as_chunks::<8>();
+    for (x, y) in ca.iter().zip(cb) {
         for i in 0..8 {
             acc[i] += x[i] * y[i];
         }
@@ -332,7 +331,7 @@ impl VecCache {
         let max = self.inner.cfg.max_bytes;
         self.inner
             .total
-            .fetch_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |t| {
+            .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |t| {
                 t.checked_add(n).filter(|v| *v <= max)
             })
             .is_ok()
@@ -349,12 +348,12 @@ impl VecCache {
 
     fn release(&self, n: usize) {
         // Saturating: the counter must never wrap even if accounting drifts.
-        let _ =
-            self.inner
-                .total
-                .fetch_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |t| {
-                    Some(t.saturating_sub(n))
-                });
+        let _ = self
+            .inner
+            .total
+            .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |t| {
+                Some(t.saturating_sub(n))
+            });
     }
 
     /// Re-account a loaded slot whose size changed to `new` bytes (caller holds

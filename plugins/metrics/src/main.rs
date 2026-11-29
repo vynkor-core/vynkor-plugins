@@ -118,7 +118,6 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                         let rpc = rpc.clone();
                         let out = outbound_tx.clone();
                         let cfg = Arc::clone(&config);
-                        let start = start;
                         tokio::spawn(async move {
                             match handle_action(rpc, &cfg, &req.action, &req.params_json, start).await {
                                 Ok(res) => {
@@ -302,7 +301,6 @@ mod tests {
     }
     struct Shim {
         tx: mpsc::Sender<Cmd>,
-        published: Published,
     }
     impl Shim {
         async fn call(&self, action: &str, params: Value) -> Result<Value, String> {
@@ -320,9 +318,6 @@ mod tests {
                 .expect("timeout")
                 .expect("dropped")
         }
-        async fn published(&self) -> Vec<(String, Value)> {
-            self.published.lock().await.clone()
-        }
     }
 
     async fn start_plugin(cfg: Config) -> Shim {
@@ -339,7 +334,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(16);
         let published = Arc::new(Mutex::new(Vec::new()));
         tokio::spawn(run_shim(kc, rx, published.clone(), db));
-        Shim { tx, published }
+        Shim { tx }
     }
 
     async fn run_shim(

@@ -188,7 +188,7 @@ pub async fn handle_action(
             if kind != "all" {
                 entries.retain(|e| e.kind == kind);
             }
-            entries.sort_by(|a, b| b.mtime_ms.cmp(&a.mtime_ms));
+            entries.sort_by_key(|e| std::cmp::Reverse(e.mtime_ms));
             let results: Vec<&Entry> = entries.iter().take(limit).collect();
             ok(json!({"results": results}), None)
         }

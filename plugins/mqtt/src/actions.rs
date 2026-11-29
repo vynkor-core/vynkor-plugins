@@ -188,7 +188,7 @@ pub async fn handle_unsubscribe(
 }
 
 pub async fn handle_status(plugin: &MqttPlugin, _params_json: &[u8]) -> Result<Value, MqttError> {
-    let connected = plugin.client.as_ref().map_or(false, |c| c.is_connected());
+    let connected = plugin.client.as_ref().is_some_and(|c| c.is_connected());
     let broker = plugin
         .client
         .as_ref()
@@ -522,13 +522,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_status_without_connection() {
-        let mut plugin = MqttPlugin::new();
+        let plugin = MqttPlugin::new();
         let params = json!({});
         let params_json = serde_json::to_vec(&params).unwrap();
-        let result = handle_status(&mut plugin, &params_json).await;
+        let result = handle_status(&plugin, &params_json).await;
         assert!(result.is_ok());
         let status = result.unwrap();
-        assert_eq!(status["connected"].as_bool().unwrap(), false);
+        assert!(!status["connected"].as_bool().unwrap());
         assert_eq!(status["messages_sent"].as_u64().unwrap(), 0);
     }
 
@@ -619,10 +619,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_device_list_empty() {
-        let mut plugin = MqttPlugin::new();
+        let plugin = MqttPlugin::new();
         let params = json!({});
         let params_json = serde_json::to_vec(&params).unwrap();
-        let result = handle_device_list(&mut plugin, &params_json).await;
+        let result = handle_device_list(&plugin, &params_json).await;
         assert!(result.is_ok());
         let devices = result.unwrap();
         assert!(devices["devices"].as_array().unwrap().is_empty());
@@ -630,10 +630,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_device_telemetry_empty() {
-        let mut plugin = MqttPlugin::new();
+        let plugin = MqttPlugin::new();
         let params = json!({ "device_id": "esp-test" });
         let params_json = serde_json::to_vec(&params).unwrap();
-        let result = handle_device_telemetry(&mut plugin, &params_json).await;
+        let result = handle_device_telemetry(&plugin, &params_json).await;
         assert!(result.is_ok());
         let telemetry = result.unwrap();
         assert_eq!(telemetry["device_id"].as_str().unwrap(), "esp-test");
@@ -669,10 +669,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_device_info_not_found() {
-        let mut plugin = MqttPlugin::new();
+        let plugin = MqttPlugin::new();
         let params = json!({ "device_id": "nonexistent" });
         let params_json = serde_json::to_vec(&params).unwrap();
-        let result = handle_device_info(&mut plugin, &params_json).await;
+        let result = handle_device_info(&plugin, &params_json).await;
         assert!(result.is_err());
         match result.unwrap_err() {
             MqttError::DeviceNotFound(id) => assert_eq!(id, "nonexistent"),

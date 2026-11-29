@@ -66,7 +66,7 @@ async fn handle_action(
                 max_bytes: config.max_bytes,
                 provider_pref: config.provider_pref,
             };
-            let session = providers::detect_session_from_env().map_err(|e| e)?;
+            let session = providers::detect_session_from_env()?;
             let runner = providers::RealRunner;
             let res = handler::handle_read(&runner, &h_cfg, session).await?;
             if config.history_enabled {
@@ -101,7 +101,7 @@ async fn handle_action(
                 max_bytes: config.max_bytes,
                 provider_pref: config.provider_pref,
             };
-            let session = providers::detect_session_from_env().map_err(|e| e)?;
+            let session = providers::detect_session_from_env()?;
             let runner = providers::RealRunner;
             let res = handler::handle_write(&runner, &h_cfg, session, text).await?;
             if config.history_enabled {
@@ -121,7 +121,7 @@ async fn handle_action(
             Ok(res)
         }
         "clipboard_providers" => {
-            let session = providers::detect_session_from_env().map_err(|e| e)?;
+            let session = providers::detect_session_from_env()?;
             Ok(handler::handle_providers(session))
         }
         "clipboard_history" => {
@@ -263,7 +263,7 @@ mod tests {
     use std::collections::{BTreeMap, HashMap as StdHashMap};
     use std::time::Duration;
     use tokio::net::UnixStream;
-    use tokio::sync::Mutex;
+
     use vynkor_sdk::proto::{
         ActionResponse as ProtoActionResponse, EventPublishAck, EventPublishStatus,
         PluginRegisterAck,

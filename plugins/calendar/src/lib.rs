@@ -29,7 +29,6 @@ use vynkor_sdk::proto::{envelope, Envelope, EventPublish};
 
 use reminders::DueFire;
 use rrule::DateFilter;
-use std::str::FromStr;
 use store::EventDoc;
 
 /// Runtime configuration (environment-driven; see `config.example.yaml`).
@@ -414,7 +413,7 @@ async fn import_ics(db: &store::Db, ics_base64: &str) -> Result<ActionResult, St
 
 async fn export_ics(db: &store::Db) -> Result<ActionResult, String> {
     let mut events = db.list().await?;
-    events.sort_by(|a, b| a.start_ms.cmp(&b.start_ms));
+    events.sort_by_key(|a| a.start_ms);
     let text = ics::generate_ics(&events);
     ok(
         json!({"ics_base64": base64::engine::general_purpose::STANDARD.encode(text)}),

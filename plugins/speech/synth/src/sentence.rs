@@ -39,10 +39,7 @@ pub fn split_sentences(text: &str) -> Vec<String> {
             '.' => {
                 if i > 0 && chars[i - 1].is_ascii_digit() && run_len == 1 {
                     // Rule 1: decimals — digit right after the dot keeps flowing.
-                    match next_non_ws {
-                        Some(k) if chars[k].is_ascii_digit() => false,
-                        _ => true,
-                    }
+                    !matches!(next_non_ws, Some(k) if chars[k].is_ascii_digit())
                 } else if run_len >= 2 {
                     // Rule 5: "..." / "?!" always close.
                     true

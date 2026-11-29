@@ -57,7 +57,9 @@ pub fn decode_samples(
                 return Err("pcm audio byte length must be even (16-bit samples)".to_string());
             }
             let samples: Vec<i16> = audio
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| i16::from_le_bytes([c[0], c[1]]))
                 .collect();
             (samples, sample_rate_hz, num_channels)
@@ -143,7 +145,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(Vec<i16>, u32, u16), String> {
         return Err("wav data chunk has odd byte length (expected 16-bit samples)".to_string());
     }
     let samples: Vec<i16> = bytes[data_start..data_start + available]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| i16::from_le_bytes([c[0], c[1]]))
         .collect();
     Ok((samples, sample_rate, channels))

@@ -417,8 +417,8 @@ fn collect_events(lines: &[String]) -> Vec<RawEvent> {
     let mut in_alarm = false;
     let mut alarm: Vec<(String, String)> = Vec::new();
     for line in lines {
-        match split_property(line) {
-            Some((name, value)) => match (name.as_str(), current.is_some()) {
+        if let Some((name, value)) = split_property(line) {
+            match (name.as_str(), current.is_some()) {
                 ("BEGIN", _) if value.eq_ignore_ascii_case("VEVENT") => {
                     current = Some(RawEvent {
                         props: Vec::new(),
@@ -454,8 +454,7 @@ fn collect_events(lines: &[String]) -> Vec<RawEvent> {
                     target.push((name, unescape_text(&value)));
                 }
                 _ => {}
-            },
-            None => {}
+            }
         }
     }
     events
@@ -581,7 +580,7 @@ fn fold_line(line: &str) -> String {
         return format!("{line}\r\n");
     }
     let bytes = line.as_bytes();
-    let mut cut = |mut pos: usize, max: usize| -> usize {
+    let cut = |mut pos: usize, max: usize| -> usize {
         while pos > 1 && pos < max && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
             pos -= 1;
         }
@@ -869,7 +868,7 @@ mod tests {
             ics_uid: Some("round-trip@test".to_string()),
             rrule: None,
         };
-        let ics = generate_ics(&[doc.clone()]);
+        let ics = generate_ics(std::slice::from_ref(&doc));
         assert!(ics.contains("UID:round-trip@test"));
         assert!(ics.lines().all(|l| l.len() <= 75), "folded to 75 octets");
         assert!(ics.contains("\\nline2\\; with\\, specials \\\\"));

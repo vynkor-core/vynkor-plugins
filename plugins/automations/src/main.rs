@@ -66,7 +66,7 @@ fn subscribed_event_types() -> Vec<String> {
 }
 
 enum Outbound {
-    Reply(Envelope),
+    Reply(Box<Envelope>),
     Publish(&'static str, Value),
 }
 
@@ -300,10 +300,10 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                                     },
                                 };
                             let _ = out
-                                .send(Outbound::Reply(Envelope {
+                                .send(Outbound::Reply(Box::new(Envelope {
                                     payload: Some(envelope::Payload::ActionResponse(reply)),
                                     ..Default::default()
-                                }))
+                                })))
                                 .await;
                         });
                     }
@@ -342,7 +342,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
             Some(out) = out_rx.recv() => {
                 match out {
                     Outbound::Reply(env) => {
-                        let _ = client.send("kernel", env).await;
+                        let _ = client.send("kernel", *env).await;
                     }
                     Outbound::Publish(kind, payload) => {
                         let env = Envelope {

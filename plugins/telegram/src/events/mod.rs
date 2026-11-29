@@ -79,17 +79,17 @@ async fn handle_update(
 
         let peer_str = message
             .peer()
-            .map(|p| crate::peer_to_string(p))
+            .map(crate::peer_to_string)
             .unwrap_or_else(|_| {
                 message
                     .sender()
-                    .map(|p| crate::peer_to_string(p))
+                    .map(crate::peer_to_string)
                     .unwrap_or_default()
             });
 
         let sender_str = message
             .sender()
-            .map(|p| crate::peer_to_string(p))
+            .map(crate::peer_to_string)
             .unwrap_or_else(|| peer_str.clone());
 
         let media_type = message.media().map(|m| match m {

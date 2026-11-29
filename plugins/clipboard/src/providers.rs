@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 use std::collections::HashMap;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 #[cfg(test)]
 use std::sync::Mutex;
 use std::time::Duration;
@@ -276,10 +276,14 @@ impl Runner for RealRunner {
 }
 
 /// Test double: canned results keyed by binary name, records every call.
+/// (binary, args, stdin) of one recorded call
+#[cfg(test)]
+pub type RecordedCall = (String, Vec<String>, Option<String>);
+
 #[cfg(test)]
 pub struct FakeRunner {
     pub results: HashMap<String, Result<Vec<u8>, String>>,
-    pub calls: Mutex<Vec<(String, Vec<String>, Option<String>)>>,
+    pub calls: Mutex<Vec<RecordedCall>>,
 }
 
 #[cfg(test)]

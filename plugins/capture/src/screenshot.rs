@@ -384,7 +384,7 @@ mod tests {
 
     #[tokio::test]
     async fn falls_through_from_maim_to_scrot_on_x11() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         clear_session_env();
         std::env::set_var("DISPLAY", ":0");
         let sp = crate::spawner::FakeSpawner::new();
@@ -401,7 +401,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_selection_is_terminal_not_fallthrough() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         clear_session_env();
         std::env::set_var("DISPLAY", ":0");
         let sp = crate::spawner::FakeSpawner::new();
@@ -416,7 +416,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "now reaches the live xdg-desktop-portal Screenshot fallback added in Task 7 — not mockable via the Spawner trait, and unsafe to run unattended (real D-Bus call, real interactive dialog on hosts with a portal). See portal.rs's URI-parsing unit tests for the coverage boundary."]
     async fn not_supported_when_no_backend_present() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().await;
         clear_session_env();
         let sp = crate::spawner::FakeSpawner::new();
         let err = capture_screenshot(&sp, &serde_json::json!({}))

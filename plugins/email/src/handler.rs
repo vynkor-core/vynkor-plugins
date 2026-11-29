@@ -287,120 +287,6 @@ pub async fn handle_email_list(
     serde_json::to_vec(&fetched).map_err(|e| format!("failed to encode response: {e}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base_params() -> EmailSendParams {
-        EmailSendParams {
-            to: "user@example.com".to_string(),
-            from: "sender@example.com".to_string(),
-            subject: "Hello".to_string(),
-            body: "Hi there".to_string(),
-            is_html: false,
-            credentials_env: "EMAIL_SMTP_PASS".to_string(),
-            smtp_host: "localhost".to_string(),
-            smtp_port: 587,
-            smtp_user: "sender@example.com".to_string(),
-            timeout_ms: 30000,
-            cc: vec![],
-            bcc: vec![],
-            reply_to: None,
-            attachments: vec![],
-        }
-    }
-
-    fn formatted(params: &EmailSendParams) -> String {
-        String::from_utf8(build_message(params).unwrap().formatted()).unwrap()
-    }
-
-    #[test]
-    fn message_has_no_cc_bcc_reply_to_headers_by_default() {
-        let raw = formatted(&base_params());
-        assert!(!raw.contains("Cc:"), "raw was: {raw}");
-        assert!(!raw.contains("Bcc:"), "raw was: {raw}");
-        assert!(!raw.contains("Reply-To:"), "raw was: {raw}");
-    }
-
-    #[test]
-    fn message_includes_cc_header_when_set() {
-        let mut params = base_params();
-        params.cc = vec!["cc1@example.com".to_string(), "cc2@example.com".to_string()];
-        let raw = formatted(&params);
-        assert!(
-            raw.contains("Cc: cc1@example.com, cc2@example.com"),
-            "raw was: {raw}"
-        );
-    }
-
-    #[test]
-    fn message_includes_bcc_recipients_without_bcc_header() {
-        // Bcc must never appear in the sent headers (that's the whole point
-        // of blind copy) — lettre's `.bcc()` adds an envelope recipient only.
-        let mut params = base_params();
-        params.bcc = vec!["hidden@example.com".to_string()];
-        let raw = formatted(&params);
-        assert!(!raw.contains("hidden@example.com"), "raw was: {raw}");
-    }
-
-    #[test]
-    fn message_includes_reply_to_header_when_set() {
-        let mut params = base_params();
-        params.reply_to = Some("reply@example.com".to_string());
-        let raw = formatted(&params);
-        assert!(
-            raw.contains("Reply-To: reply@example.com"),
-            "raw was: {raw}"
-        );
-    }
-
-    #[test]
-    fn message_is_multipart_with_attachment() {
-        let mut params = base_params();
-        params.attachments = vec![request::EmailAttachment {
-            filename: "hi.txt".to_string(),
-            content_type: "text/plain".to_string(),
-            data: b"hello attachment".to_vec(),
-        }];
-        let raw = formatted(&params);
-        assert!(raw.contains("multipart/mixed"), "raw was: {raw}");
-        assert!(raw.contains("filename=\"hi.txt\""), "raw was: {raw}");
-        assert!(raw.contains("Hi there"), "body missing, raw was: {raw}");
-    }
-
-    #[test]
-    fn message_without_attachments_stays_singlepart() {
-        let raw = formatted(&base_params());
-        assert!(!raw.contains("multipart/mixed"), "raw was: {raw}");
-    }
-
-    #[test]
-    fn retries_on_transient_error_below_attempt_cap() {
-        assert!(should_retry_send(1, true));
-        assert!(should_retry_send(RETRY_MAX_ATTEMPTS - 1, true));
-    }
-
-    #[test]
-    fn does_not_retry_once_attempt_cap_reached() {
-        assert!(!should_retry_send(RETRY_MAX_ATTEMPTS, true));
-    }
-
-    #[test]
-    fn does_not_retry_permanent_error() {
-        assert!(!should_retry_send(1, false));
-    }
-
-    #[test]
-    fn backoff_grows_exponentially_and_is_capped() {
-        let d1 = backoff_delay(1);
-        let d2 = backoff_delay(2);
-        let d3 = backoff_delay(3);
-        assert!(d2 > d1, "d1={d1:?} d2={d2:?}");
-        assert!(d3 > d2, "d2={d2:?} d3={d3:?}");
-        assert!(d3 <= RETRY_MAX_BACKOFF, "d3={d3:?} exceeds cap");
-    }
-}
-
 fn fetch_via_imap_sync(
     host: &str,
     port: u16,
@@ -541,5 +427,119 @@ fn fetch_via_imap_sync(
             .login(user, password)
             .map_err(|(e, _)| format!("IMAP login failed: {e}"))?;
         fetch_and_build(session)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_params() -> EmailSendParams {
+        EmailSendParams {
+            to: "user@example.com".to_string(),
+            from: "sender@example.com".to_string(),
+            subject: "Hello".to_string(),
+            body: "Hi there".to_string(),
+            is_html: false,
+            credentials_env: "EMAIL_SMTP_PASS".to_string(),
+            smtp_host: "localhost".to_string(),
+            smtp_port: 587,
+            smtp_user: "sender@example.com".to_string(),
+            timeout_ms: 30000,
+            cc: vec![],
+            bcc: vec![],
+            reply_to: None,
+            attachments: vec![],
+        }
+    }
+
+    fn formatted(params: &EmailSendParams) -> String {
+        String::from_utf8(build_message(params).unwrap().formatted()).unwrap()
+    }
+
+    #[test]
+    fn message_has_no_cc_bcc_reply_to_headers_by_default() {
+        let raw = formatted(&base_params());
+        assert!(!raw.contains("Cc:"), "raw was: {raw}");
+        assert!(!raw.contains("Bcc:"), "raw was: {raw}");
+        assert!(!raw.contains("Reply-To:"), "raw was: {raw}");
+    }
+
+    #[test]
+    fn message_includes_cc_header_when_set() {
+        let mut params = base_params();
+        params.cc = vec!["cc1@example.com".to_string(), "cc2@example.com".to_string()];
+        let raw = formatted(&params);
+        assert!(
+            raw.contains("Cc: cc1@example.com, cc2@example.com"),
+            "raw was: {raw}"
+        );
+    }
+
+    #[test]
+    fn message_includes_bcc_recipients_without_bcc_header() {
+        // Bcc must never appear in the sent headers (that's the whole point
+        // of blind copy) — lettre's `.bcc()` adds an envelope recipient only.
+        let mut params = base_params();
+        params.bcc = vec!["hidden@example.com".to_string()];
+        let raw = formatted(&params);
+        assert!(!raw.contains("hidden@example.com"), "raw was: {raw}");
+    }
+
+    #[test]
+    fn message_includes_reply_to_header_when_set() {
+        let mut params = base_params();
+        params.reply_to = Some("reply@example.com".to_string());
+        let raw = formatted(&params);
+        assert!(
+            raw.contains("Reply-To: reply@example.com"),
+            "raw was: {raw}"
+        );
+    }
+
+    #[test]
+    fn message_is_multipart_with_attachment() {
+        let mut params = base_params();
+        params.attachments = vec![request::EmailAttachment {
+            filename: "hi.txt".to_string(),
+            content_type: "text/plain".to_string(),
+            data: b"hello attachment".to_vec(),
+        }];
+        let raw = formatted(&params);
+        assert!(raw.contains("multipart/mixed"), "raw was: {raw}");
+        assert!(raw.contains("filename=\"hi.txt\""), "raw was: {raw}");
+        assert!(raw.contains("Hi there"), "body missing, raw was: {raw}");
+    }
+
+    #[test]
+    fn message_without_attachments_stays_singlepart() {
+        let raw = formatted(&base_params());
+        assert!(!raw.contains("multipart/mixed"), "raw was: {raw}");
+    }
+
+    #[test]
+    fn retries_on_transient_error_below_attempt_cap() {
+        assert!(should_retry_send(1, true));
+        assert!(should_retry_send(RETRY_MAX_ATTEMPTS - 1, true));
+    }
+
+    #[test]
+    fn does_not_retry_once_attempt_cap_reached() {
+        assert!(!should_retry_send(RETRY_MAX_ATTEMPTS, true));
+    }
+
+    #[test]
+    fn does_not_retry_permanent_error() {
+        assert!(!should_retry_send(1, false));
+    }
+
+    #[test]
+    fn backoff_grows_exponentially_and_is_capped() {
+        let d1 = backoff_delay(1);
+        let d2 = backoff_delay(2);
+        let d3 = backoff_delay(3);
+        assert!(d2 > d1, "d1={d1:?} d2={d2:?}");
+        assert!(d3 > d2, "d2={d2:?} d3={d3:?}");
+        assert!(d3 <= RETRY_MAX_BACKOFF, "d3={d3:?} exceeds cap");
     }
 }

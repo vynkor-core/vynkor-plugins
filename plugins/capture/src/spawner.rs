@@ -135,6 +135,12 @@ mod fake {
         }
     }
 
+    impl Default for FakeSpawner {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     #[derive(Debug)]
     struct FakeProcess {
         exited: bool,
