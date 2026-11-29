@@ -296,7 +296,7 @@ pub fn prepare_review(conn: &mut Connection, cfg: &Config, now: i64) -> Result<b
         tx.execute(
             "INSERT INTO reviews(id, created_at, status, groups) VALUES (?, ?, 'pending', ?)",
             params![
-                ulid::Ulid::new().to_string(),
+                ulid::Ulid::generate().to_string(),
                 now,
                 json!(groups).to_string()
             ],
