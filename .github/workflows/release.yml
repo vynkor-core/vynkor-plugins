@@ -102,8 +102,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v1-release-2204
-          # see ci.yml: sherpa's prebuilt libs live outside the profile dirs
-          cache-directories: target/sherpa-onnx-prebuilt
+      # see ci.yml
+      - name: Fetch sherpa-onnx prebuilt libs
+        run: |
+          ver=$(grep -A1 '^name = "sherpa-onnx-sys"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          stem="sherpa-onnx-v${ver}-linux-x64-static-lib"
+          dir="$RUNNER_TEMP/sherpa-onnx"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${ver}/${stem}.tar.bz2" | tar -xj -C "$dir"
+          test -f "$dir/$stem/lib/libsherpa-onnx-c-api.a"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/$stem/lib" >> "$GITHUB_ENV"
 
       - name: Install build and packaging deps
         run: |
