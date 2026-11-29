@@ -222,7 +222,7 @@ impl MprisBackend for RealBackend {
             })?;
         let val = Value::new(volume);
         props
-            .set(iface, "Volume", &val)
+            .set(iface, "Volume", val)
             .await
             .map_err(|e| wrap_control_err(player, "set Volume", &e.to_string()))?;
         Ok(())
@@ -354,7 +354,7 @@ impl MprisBackend for RealBackend {
             })?;
         let val = Value::new(enabled);
         props
-            .set(iface, "Shuffle", &val)
+            .set(iface, "Shuffle", val)
             .await
             .map_err(|e| wrap_control_err(player, "set Shuffle", &e.to_string()))?;
         Ok(())
@@ -409,7 +409,7 @@ impl MprisBackend for RealBackend {
             })?;
         let val = Value::new(normalized);
         props
-            .set(iface, "LoopStatus", &val)
+            .set(iface, "LoopStatus", val)
             .await
             .map_err(|e| wrap_control_err(player, "set LoopStatus", &e.to_string()))?;
         Ok(())
