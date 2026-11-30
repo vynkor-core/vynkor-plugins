@@ -1,0 +1,958 @@
+{
+  "plugin_id": "window",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_SYSTEM"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "window",
+  "events": [],
+  "files": [
+    "window",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "window_list",
+      "description": "List open top-level windows with id, app, title, workspace and state (focused/floating/fullscreen/maximized/minimized). Optional query filters by app or title substring; include_minimized=false hides minimized windows.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "include_minimized": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                },
+                "app": {
+                  "type": "string",
+                  "description": "Application id / window class."
+                },
+                "title": {
+                  "type": "string"
+                },
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "workspace": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "focused": {
+                  "type": "boolean"
+                },
+                "floating": {
+                  "type": "boolean"
+                },
+                "fullscreen": {
+                  "type": "boolean"
+                },
+                "maximized": {
+                  "type": "boolean"
+                },
+                "minimized": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "app",
+                "title",
+                "pid",
+                "workspace",
+                "focused",
+                "floating",
+                "fullscreen",
+                "maximized",
+                "minimized"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "backend",
+          "count",
+          "windows"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_active",
+      "description": "Get the currently focused window, or null when nothing has focus. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_focus",
+      "description": "Switch to a window (raise and focus it, un-minimizing if needed) by id or query. When a query matches several windows the most recently used one wins. Returns the window's new state.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_close",
+      "description": "Ask a window to close by exact id or an unambiguous query (no default target; an ambiguous query fails instead of guessing). The app may prompt to save or refuse; the reply means the close was requested, not that the window is gone. Unsaved work in that window can be lost.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "requested": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+              },
+              "app": {
+                "type": "string",
+                "description": "Application id / window class."
+              },
+              "title": {
+                "type": "string"
+              },
+              "pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "workspace": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "focused": {
+                "type": "boolean"
+              },
+              "floating": {
+                "type": "boolean"
+              },
+              "fullscreen": {
+                "type": "boolean"
+              },
+              "maximized": {
+                "type": "boolean"
+              },
+              "minimized": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "app",
+              "title",
+              "pid",
+              "workspace",
+              "focused",
+              "floating",
+              "fullscreen",
+              "maximized",
+              "minimized"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "requested",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_minimize",
+      "description": "Minimize (hide) a window by id or query, default the focused one. Hyprland parks it on special:minimized, sway in the scratchpad, X11 iconifies it. Reversible with window_restore or window_focus.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_restore",
+      "description": "Bring a minimized window back onto the current workspace and focus it, by id or query (required).",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_maximize",
+      "description": "Maximize or un-maximize a window (state on/off/toggle, default toggle) by id or query, default the focused one. Verified against the compositor's reported state. Not available on sway (ERR_WINDOW_NOT_SUPPORTED).",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "toggle"
+            ],
+            "description": "Target state; default toggle."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_fullscreen",
+      "description": "Enter or leave fullscreen (state on/off/toggle, default toggle) for a window by id or query, default the focused one. Verified against the compositor's reported state.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "toggle"
+            ],
+            "description": "Target state; default toggle."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_move_workspace",
+      "description": "Move a window to another workspace without following it, by id or unambiguous query, default the focused one. workspace is a name or number (X11: desktop number from 0).",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Exact window id from window_list."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive app id or title fragment; an exact app match wins over substrings."
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Workspace name/number, 1-64 chars of [A-Za-z0-9_-:.]."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "workspace"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Backend-native window id: Hyprland address, sway con_id or X11 window id. Pass it back as id."
+                  },
+                  "app": {
+                    "type": "string",
+                    "description": "Application id / window class."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "focused": {
+                    "type": "boolean"
+                  },
+                  "floating": {
+                    "type": "boolean"
+                  },
+                  "fullscreen": {
+                    "type": "boolean"
+                  },
+                  "maximized": {
+                    "type": "boolean"
+                  },
+                  "minimized": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "app",
+                  "title",
+                  "pid",
+                  "workspace",
+                  "focused",
+                  "floating",
+                  "fullscreen",
+                  "maximized",
+                  "minimized"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_status",
+      "description": "Report which window backend is active (hyprland/sway/x11) and its details, or why none is available. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "backend"
+        ],
+        "additionalProperties": true
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "WINDOW_PLUGIN_BACKEND": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "hyprland",
+          "sway",
+          "x11"
+        ],
+        "description": "auto (default) picks Hyprland when its socket is found, then sway (SWAYSOCK), then X11 (DISPLAY). Pin one to skip detection."
+      },
+      "WINDOW_PLUGIN_TIMEOUT_MS": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Per-request timeout for the compositor socket or wmctrl/swaymsg/xprop/xdotool, default 5000."
+      }
+    },
+    "additionalProperties": true
+  }
+}
