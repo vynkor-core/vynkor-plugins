@@ -29,6 +29,15 @@ routing `sandbox: false` plugins through `__shim` at all. Not re-tested with
 fix generalizes. Kept below for history; reopen with a fresh repro if it
 resurfaces.
 
+**Verified under `sandbox: true` (2026-11-30).** An isolated kernel (vynkor
+develop, temp dirs, `allow_no_auth`) supervising only `speech` with
+`sandbox: true` — process tree `vyn __shim …/speech` → `speech`, i.e. user +
+PID + mount namespaces and seccomp — and the local piper / zipformer-ru
+models: `tts_synthesize` (sherpa) 1.43 s cold, 244 ms and 270 ms warm, valid
+131 KB WAV; `stt_transcribe` of that WAV 3.2 s cold, 162 ms warm, correct
+Russian text back. No hang, process idle afterwards. `sandbox: true` is safe
+for speech; this machine's `speech.yaml` still runs `sandbox: false`.
+
 **Status (historical, until 2026-09-23):** open, environment-level (not
 specific to the `speech` merge — standalone `tts` reproduces identically).
 Needed a debugging session with `strace`/`gdb` attached to the `__shim` →
