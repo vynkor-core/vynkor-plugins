@@ -435,5 +435,16 @@
       "forecast"
     ],
     "status": "stable"
+  },
+  "window": {
+    "name": "Window",
+    "description": "List, focus, minimize, maximize, fullscreen, close and move windows on Hyprland, sway and X11.",
+    "category": "desktop",
+    "tags": [
+      "window",
+      "desktop",
+      "hyprland"
+    ],
+    "status": "stable"
   }
 }
