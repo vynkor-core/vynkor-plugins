@@ -56,8 +56,9 @@ file is the cross-plugin picture only.
 | `mic` | `plugins/mic/` | — | microphone capture primitive — single owner of the mic, mirror of `sound`: `mic_start`/`mic_stop`/`mic_status` stream PCM as `AudioStreamChunk`s (D-12) to a target plugin; `pw-cat --record`→`parec`→`arecord`, argv-only (`PERMISSION_AUDIO`, `AUDIO_STREAM`, `IPC_SEND`) |
 | `capture` | `plugins/capture/` | — | screenshot, screen recording and local tesseract OCR (CAP-02, v0.1.0): `capture_screenshot`/`capture_record_start`/`capture_record_stop`/`capture_ocr`/`capture_status`, host binaries argv-only, `PERMISSION_SCREEN`. Webcam deferred (needs `PERMISSION_CAMERA`) |
 | `mqtt` | `plugins/mqtt/` | — | MQTT client + device registry (INT-09): connect/publish/subscribe, VDP device list/info/command/telemetry and OTA (`docs/mqtt/PROTOCOL.md`) for ESP/Tasmota/ESPHome/Zigbee2MQTT |
-| `telegram` | `plugins/telegram/` | `agent` (consumer) | MTProto **user-account** client (Grammers, N accounts): dialogs, history, search, send/edit/delete/forward, reactions, pins, media up/download, voice/stickers — the agent's delegate in your chats. The originally planned *bot* client is still open (see Planned) |
+| `telegram` | `plugins/telegram/` | `agent` (consumer) | MTProto **user-account** client (Grammers, N accounts): dialogs, history, search, send/edit/delete/forward, reactions, pins, media up/download, voice/stickers — the agent's delegate in your chats. The *bot* client is the separate `telegram-bot` plugin |
 | `window` | `plugins/window/` | — | window control (v0.1.0): `window_list/active/focus/close/minimize/restore/maximize/fullscreen/move_workspace/status`. Backends: Hyprland over its IPC socket (Lua dispatch on 0.55+ Lua configs, classic otherwise, probed per call), sway via `swaymsg`, X11 via `wmctrl`/`xprop`/`xdotool`; argv-only, every interpolated value validated. Close needs an explicit, unambiguous target and confirmation; maximize/fullscreen verified against the compositor. `PERMISSION_SYSTEM`, works under `sandbox: true` (live on Hyprland 0.57.2) |
+| `telegram-bot` | `plugins/telegram-bot/` | `network`, `agent` (+`speech` for voice, `secrets` for the token) | Telegram **Bot API** client for `agent` (v0.1.0): long-poll `getUpdates` over `network`'s gated `http_request`, default-deny chat allowlist, token vault-first. Text and voice notes (OGG → ffmpeg → `stt_transcribe`, or OpenAI as-is) → `goal_start` (`kind: chat`, one session per chat); `needs_confirmation` → inline Allow/Deny → `goal_resume`. `tgbot_status`/`tgbot_send`; token redacted from every error. `PERMISSION_NETWORK`+`SECRETS` |
 
 ## Planned
 
@@ -73,7 +74,6 @@ Dependency order — each row can start once everything in "depends on" ships.
 | `cloud-sync` | remote snapshot transport for D-13 `sync` state — S3/WebDAV/rsync.net via `network`'s gated `http_request`; the host↔remote leg that `sync`/`sync-client` leave host-local (timer pull/push, conflict wins host) | `sync`, `network`, `secrets` (remote creds) | `PERMISSION_NETWORK` (caller of gated `http_request`), `PERMISSION_SECRETS` |
 | `capture` (webcam) | V4L2 webcam frame + recording on top of the shipped screen capture | new wire value | `PERMISSION_CAMERA` (new, enum 23) |
 | `hotkey` (rest) | dedicated `PERMISSION_HOTKEY` (enum 24, same wire bump as 20–23 — installer-probe gap rule; meanwhile `PERMISSION_SYSTEM` + `EVENT_PUBLISH`) and an X11 `XGrabKey` backend | wire bump | `PERMISSION_HOTKEY` (new, enum 24) |
-| `telegram-bot` | two-way chat + voice notes with `agent` via the Telegram **Bot** API — a client like `daemon`, distinct from the shipped user-account `telegram` plugin | `agent`, `speech`, `secrets` (bot token) | none itself — client only |
 | `webclient` | browser chat UI + mic voice input/TTS playback, talks to kernel WS API | `agent` (Kairo), `stt`, `tts` | none itself — client only, auth via kernel JWT |
 
 `notes` and `calendar` shipped as exactly that — thin schema + validation on
@@ -101,13 +101,13 @@ reference.
 the plugin most likely to change shape once the others exist and their real
 action surfaces are known.
 
-`webclient`/`daemon`/`telegram` are all thin clients to `agent` — no business
+`webclient`/`daemon`/`telegram-bot` are all thin clients to `agent` — no business
 logic of their own, just UI surface (browser, headless mic/speaker, bot chat)
 over the same kernel WS API. Separate plugins because their lifecycle
 differs: `webclient` opened on demand, `daemon` runs always-on in
-background, `telegram` is driven by bot API polling/webhook — different
+background, `telegram-bot` is driven by bot API polling/webhook — different
 supervisor/resource-limit config per README's "separate processes" model.
-`telegram` is a client, not a `notify` channel — it's two-way (replies,
+`telegram-bot` is a client, not a `notify` channel — it's two-way (replies,
 voice notes in), `notify` stays one-way alert delivery only.
 
 **Sketched, unnamed:** a fourth client that gives `agent` (Kairo) a visible
