@@ -1,0 +1,14 @@
+[package]
+name = "vynkor-dbus-connect"
+version = "0.1.0"
+edition = "2021"
+description = "Session/system D-Bus connections that also authenticate inside the vynkor kernel's plugin sandbox (user namespace)."
+publish = false
+
+[lib]
+name = "vynkor_dbus_connect"
+path = "src/lib.rs"
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["net", "io-util", "time"] }

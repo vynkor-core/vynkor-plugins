@@ -47,7 +47,8 @@ impl SystemBus {
 
 #[cfg(target_os = "linux")]
 async fn system_bus_connect() -> Option<SystemBus> {
-    zbus::Connection::system().await.ok().map(SystemBus)
+    // sandbox-safe connect (see vynkor-dbus-connect)
+    vynkor_dbus_connect::system().await.ok().map(SystemBus)
 }
 
 #[cfg(not(target_os = "linux"))]

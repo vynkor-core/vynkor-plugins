@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use futures_util::StreamExt;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
-use zbus::{Connection, Proxy};
+use zbus::Proxy;
 
 use crate::error::CaptureError;
 
@@ -24,7 +24,8 @@ pub async fn screenshot_via_portal(
     interactive: bool,
     dest: &std::path::Path,
 ) -> Result<(), CaptureError> {
-    let conn = Connection::session()
+    // sandbox-safe connect (see vynkor-dbus-connect)
+    let conn = vynkor_dbus_connect::session()
         .await
         .map_err(|e| CaptureError::Backend(format!("portal session bus: {e}")))?;
     let proxy = Proxy::new(&conn, PORTAL_SERVICE, PORTAL_PATH, SCREENSHOT_INTERFACE)

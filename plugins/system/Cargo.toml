@@ -1,6 +1,6 @@
 [package]
 name = "system-plugin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -19,6 +19,7 @@ async-trait = "0.1"
 sysinfo = "0.33"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+vynkor-dbus-connect = { path = "../_shared/dbus-connect" }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]

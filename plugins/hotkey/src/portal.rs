@@ -51,7 +51,9 @@ pub struct PortalHandle {
 /// plugin startup; a failure means "no desktop portal" and the caller
 /// falls back to manual mode.
 pub async fn connect() -> Result<Connection, String> {
-    let conn = Connection::session()
+    // sandbox-safe connect: plain zbus auth fails inside the kernel's
+    // user-namespace sandbox (see vynkor-dbus-connect)
+    let conn = vynkor_dbus_connect::session()
         .await
         .map_err(|e| format!("session bus: {e}"))?;
     let proxy = Proxy::new(&conn, PORTAL_SERVICE, PORTAL_PATH, SHORTCUTS_INTERFACE)

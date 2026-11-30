@@ -38,6 +38,7 @@ exclude = [
     "scripts/vyn-ask",
 ]
 members = [
+    "plugins/_shared/dbus-connect",
     "plugins/_shared/plugin-manifest",
     "plugins/agent",
     "plugins/ai",
