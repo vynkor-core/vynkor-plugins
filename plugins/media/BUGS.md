@@ -10,6 +10,7 @@
 - **Repro:** `media_list_players` → `ERR_MEDIA_BUS_UNAVAILABLE: D-Bus handshake failed: Exhausted available AUTH mechanisms`.
 - **Root cause:** `vynkor/src/plugins/shim.rs` unshares a user namespace with `uid_map "0 <uid> 1"`; zbus 4.4 sends `AUTH EXTERNAL hex(geteuid())` = uid 0, the bus sees peer uid 1000 and rejects.
 - **Fix:** `src/bus.rs` — standard connect first, then an empty-identity `AUTH EXTERNAL` handshake (as sd-bus does; the daemon uses peer credentials), `Builder::authenticated_socket`, explicit `Hello`. Verified live under the sandbox.
+- **Follow-up (0.1.1):** the handshake moved to the shared crate `plugins/_shared/dbus-connect` (`vynkor-dbus-connect`), now also used by `hotkey`, `capture` (portal session bus) and `system` (system bus), which had the same failure under the sandbox. Re-verified on zbus 5 in a `unshare -U -r` namespace.
 - **Wider note:** any other zbus plugin running with `sandbox: true` has the same failure.
 
 ### FIXED BUG-6 — default player = alphabetically first (high)

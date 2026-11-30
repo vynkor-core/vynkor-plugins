@@ -1,6 +1,6 @@
 {
   "plugin_id": "capture",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["PERMISSION_SCREEN"],
   "kernel_compatibility_range": { "min": "0.1.0", "max": "*" },
   "binary": "capture",

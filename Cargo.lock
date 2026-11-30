@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "capture-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -313,6 +313,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "vynkor-dbus-connect",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -1172,12 +1173,13 @@ dependencies = [
 
 [[package]]
 name = "hotkey-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "vynkor-dbus-connect",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "vynkor-wire",
@@ -1610,13 +1612,14 @@ dependencies = [
 
 [[package]]
 name = "media-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "vynkor-dbus-connect",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -2942,7 +2945,7 @@ dependencies = [
 
 [[package]]
 name = "system-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -2950,6 +2953,7 @@ dependencies = [
  "sysinfo",
  "thiserror 2.0.20",
  "tokio",
+ "vynkor-dbus-connect",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -3339,6 +3343,14 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vynkor-dbus-connect"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "zbus",
+]
 
 [[package]]
 name = "vynkor-plugin-manifest"

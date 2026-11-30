@@ -16,7 +16,9 @@ use crate::error::SystemError;
 #[zbus::proxy(
     interface = "org.freedesktop.UPower.Device",
     default_service = "org.freedesktop.UPower",
-    default_path = "/org/freedesktop/UPower/DisplayDevice"
+    // UPower publishes the aggregate under devices/; the bare
+    // /org/freedesktop/UPower/DisplayDevice path does not exist
+    default_path = "/org/freedesktop/UPower/devices/DisplayDevice"
 )]
 trait UpowerDevice {
     #[zbus(property)]
