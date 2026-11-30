@@ -53,7 +53,7 @@ because ONNX Runtime reserves ~500 MiB of virtual address space at init);
 ### Build dependency: libmp3lame
 
 `tts` links the C LAME encoder via the `mp3lame-encoder` crate (pinned
-`=0.2.5`, LGPL-3.0) to encode sherpa's PCM into MP3 for `format: "mp3"`.
+`=0.3.0`, LGPL-3.0) to encode sherpa's PCM into MP3 for `format: "mp3"`.
 LAME is a **build-time** C dependency: the `libmp3lame` development
 library and headers must be installed to compile (`libmp3lame-dev` on
 Debian/Ubuntu, `lame-devel` on Fedora). At runtime the plugin links the
