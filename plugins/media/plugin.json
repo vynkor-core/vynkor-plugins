@@ -1,6 +1,6 @@
 {
   "plugin_id": "media",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [],
   "kernel_compatibility_range": {
     "min": "0.1.0",
