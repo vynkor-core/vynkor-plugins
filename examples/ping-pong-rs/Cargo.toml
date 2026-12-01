@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vynkor-sdk = "0.0.5"
+vynkor-sdk = "0.0.7"
 tokio = { version = "1", features = ["full"] }

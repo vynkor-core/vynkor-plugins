@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 vynkor-dbus-connect = { path = "../_shared/dbus-connect" }
-vynkor-sdk = "0.0.5"
+vynkor-sdk = "0.0.7"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 serde = { version = "1", features = ["derive"] }
