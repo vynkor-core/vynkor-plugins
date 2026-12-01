@@ -1,68 +1,23 @@
-//! Shared plumbing for the `automations` plugin: the channel-fronted RPC
-//! proxy tasks use to reach `database` and rule targets through the serve
-//! loop's single reader.
+//! `automations` plugin library: rule types and storage ([`store`]),
+//! request parsing ([`request`]), payload templating ([`template`]),
+//! event-type patterns ([`pattern`]) and the rules engine ([`engine`]).
+//!
+//! The engine reaches the kernel through [`Kernel`], so tests run it
+//! against an in-memory `database` without a socket.
 
+use async_trait::async_trait;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
 
+pub mod engine;
+pub mod pattern;
 pub mod request;
 pub mod store;
 pub mod template;
 
-/// One pending kernel-routed call handed from a task to the serve loop,
-/// which sends it and correlates the `ActionResponse` by `action_id`.
-pub struct RpcCall {
-    pub action: String,
-    pub params_json: Vec<u8>,
-    pub timeout_ms: u32,
-    pub reply: oneshot::Sender<Result<Value, String>>,
-}
-
-/// Cloneable handle for kernel-routed actions (`database`, dispatched rule
-/// targets). Every round-trip goes through the serve loop's single `recv()`
-/// point, so outbound calls can never discard inbound frames.
-#[derive(Clone)]
-pub struct Rpc {
-    tx: mpsc::Sender<RpcCall>,
-}
-
-impl Rpc {
-    pub fn new(tx: mpsc::Sender<RpcCall>) -> Self {
-        Self { tx }
-    }
-
-    pub async fn call(
-        &self,
-        action: &str,
-        params_json: Vec<u8>,
-        timeout_ms: u32,
-    ) -> Result<Value, String> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(RpcCall {
-                action: action.to_string(),
-                params_json,
-                timeout_ms,
-                reply,
-            })
-            .await
-            .map_err(|_| format!("{action} aborted: serve loop is shutting down"))?;
-        let effective = if timeout_ms == 0 { 30_000 } else { timeout_ms };
-        match tokio::time::timeout(std::time::Duration::from_millis(effective as u64), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!("{action} aborted: serve loop is shutting down")),
-            Err(_) => Err(format!("{action} timed out after {effective} ms")),
-        }
-    }
-
-    pub async fn call_action(
-        &self,
-        action: &str,
-        params: Value,
-        timeout_ms: u32,
-    ) -> Result<Value, String> {
-        let params_json = serde_json::to_vec(&params)
-            .map_err(|e| format!("failed to encode {action} params: {e}"))?;
-        self.call(action, params_json, timeout_ms).await
-    }
+#[async_trait]
+pub trait Kernel: Send + Sync {
+    /// Calls another plugin's action (`database`, rule targets).
+    async fn call(&self, action: &str, params: Value, timeout_ms: u32) -> Result<Value, String>;
+    /// Publishes `plugin.automations.<kind>`; best-effort.
+    fn publish(&self, kind: &str, payload: &Value);
 }

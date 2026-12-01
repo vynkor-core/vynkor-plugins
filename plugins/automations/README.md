@@ -9,28 +9,40 @@ event deliveries; actions are kernel-routed action calls.
 
 | Action | Params | Result |
 |---|---|---|
-| `rule_set` | `{id?, name?, enabled=true, trigger{event_type}, conditions?[], action{target_action, params_json}, requires_confirmation?, cooldown_ms?}` | `{id, stored}` |
-| `rule_get` | `{id}` | `{found, rule?}` |
-| `rule_list` | `{}` | `{total, rules}` |
+| `rule_set` | `{id?, name?, enabled=true, trigger{event_type}, conditions?[], any_conditions?[], action{target_action, params_json} \| actions[], requires_confirmation?, cooldown_ms?}` | `{id, stored, warning?}` |
+| `rule_get` | `{id}` | `{found, rule?}` (no history) |
+| `rule_list` | `{}` | `{total, rules}` newest first, no history |
 | `rule_delete` | `{id}` | `{deleted}` |
+| `rule_enable` | `{id, enabled}` | `{id, enabled}` |
+| `rule_history` | `{id}` | `{id, fire_count, last_error, fires[]}` last 10, newest first |
+| `rule_test` | `{id \| rule, payload, event_type?}` | `{would_fire, trigger_matches, subscribed, enabled, conditions_hold, cooldown_ok, requires_confirmation, actions[{target_action, params \| error}]}` — dispatches nothing |
 
-- **Trigger** — fully-qualified event type; must be in the operator's
-  `AUTOMATIONS_PLUGIN_EVENT_TYPES` (default-deny).
-  Kernels that allowlist subscriptions also need the same types (or a
-  pattern such as `plugin.presence.*`) in the plugin's drop-in under
-  `allowed_events:`; otherwise the kernel drops the subscription and logs
-  `subscription refused`.
-- **Conditions** — up to 8 JSON-pointer equality checks against the event
-  payload (AND); empty = always fire.
-- **Templating** — string values in `action.params_json` may hold
+- **Trigger** — a kernel event type, or a family with `*`
+  (`plugin.presence.*`; `*` alone is refused). It must be covered by the
+  operator's `AUTOMATIONS_PLUGIN_EVENT_TYPES` (default-deny), which takes the
+  same patterns. `rule_set` stores an uncovered rule but returns a `warning`.
+  Kernels that allowlist subscriptions (0.1.4+) also need the same types in
+  the plugin's drop-in under `allowed_events:`; otherwise the kernel drops
+  the subscription and logs `subscription refused`.
+- **Conditions** — up to 8 in `conditions` (all must hold) and up to 8 in
+  `any_conditions` (one must hold, when given). Each is a JSON pointer
+  `path` plus exactly one operator: `equals`, `not_equals` (missing counts
+  as different), `exists` (bool), `gt`/`gte`/`lt`/`lte` (numbers), `in`
+  (1–32 values), `contains` (substring, or element of a string array).
+- **Actions** — one `action` or up to 8 `actions`, dispatched in order; the
+  first failure stops the rest and is recorded. Targets `rule_*` are refused
+  (a rule cannot change rules).
+- **Templating** — string values in `params_json` may hold
   `{{/json/pointer}}` placeholders resolved against the triggering event's
   payload. A string that is exactly one placeholder takes the pointed value
   with its JSON type (`null` on a miss); inside longer text placeholders are
   interpolated (strings verbatim, other values as JSON, a miss as `""`).
   Keys are never rewritten and nothing is evaluated. Rendered params are
-  capped at 64 KiB (over-cap → `last_error`, no dispatch).
-- **Cooldown** — `last_fired_ms` is marked BEFORE dispatch: at-most-once per
-  window across restarts (calendar semantics).
+  capped at 64 KiB (over-cap → recorded failure, no dispatch).
+- **Cooldown** — the fire is marked BEFORE dispatch, under the same lock as
+  the match: at-most-once per window, also for events arriving together.
+- **Performance** — rules are loaded from `database` once and kept in
+  memory; events cost no database round-trip unless a rule fires.
 
 ## Confirmation gate
 
@@ -42,8 +54,8 @@ the operator reviews and approves by `rule_set` with
 ## Events
 
 Best-effort after every fire: `plugin.automations.triggered`
-`{rule_id, name, event_type, ok}`; failed dispatches also land in the rule's
-`last_error`.
+`{rule_id, name, event_type, ok}`; failures also land in the rule's
+`last_error` and `rule_history`.
 
 ## Cron pairing (no cron engine of its own)
 
@@ -64,6 +76,13 @@ Best-effort after every fire: `plugin.automations.triggered`
 ```
 
 ## Security
+
+- **Grants for rule actions** — rules dispatch as `automations`, and the
+  kernel checks the caller's permission on gated actions (`mqtt_publish`
+  needs network, `home_set` home). List what rules may use in
+  `AUTOMATIONS_PLUGIN_GRANTS` (e.g. `network,home`); without it such a rule
+  fails with `permission denied` in `rule_history`. On a secured kernel the
+  minted token and the drop-in's `permissions:` clamp still decide.
 
 - Dispatch runs under **this plugin's** JWT grants — T-19 anti-laundering;
   gated targets need explicit operator grants, failures land in

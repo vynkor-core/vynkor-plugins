@@ -1,6 +1,6 @@
 {
   "plugin_id": "automations",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -11,25 +11,44 @@
   },
   "binary": "automations",
   "events": [],
-  "files": ["automations", "plugin.json"],
+  "files": [
+    "automations",
+    "plugin.json"
+  ],
   "actions": [
     {
       "name": "rule_set",
-      "description": "Create or update an automation rule (id absent = create): a trigger, optional AND conditions, and a kernel-routed action dispatched when it fires, with optional cooldown and its own requires_confirmation flag. The rule keeps firing unattended afterwards, so this installs a standing capability rather than performing a one-off act.",
+      "description": "Create or update an automation rule (id absent = create): a trigger event (or family like plugin.presence.*), optional conditions (all of conditions, plus one of any_conditions when given; operators equals, not_equals, exists, gt/gte/lt/lte, in, contains), and one action or up to 8 actions dispatched in order when it fires, with optional cooldown and its own requires_confirmation flag. Returns a warning when the trigger is not in the operator's subscribed event types. The rule keeps firing unattended afterwards, so this installs a standing capability rather than performing a one-off act.",
       "risk": "high",
       "requires_confirmation": true,
       "input": {
         "type": "object",
         "properties": {
-          "id": {"type": "string", "description": "Absent = create (assigns id); present = update (engine state preserved)."},
-          "name": {"type": "string", "maxLength": 200},
-          "enabled": {"type": "boolean", "default": true},
+          "id": {
+            "type": "string",
+            "description": "Absent = create (assigns id); present = update (engine state preserved)."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "false stores the rule disabled (also disables an existing one)."
+          },
           "trigger": {
             "type": "object",
             "properties": {
-              "event_type": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,200}$", "description": "Fully-qualified kernel event type, e.g. plugin.calendar.due or plugin.scheduler.fired. Must be in AUTOMATIONS_PLUGIN_EVENT_TYPES."}
+              "event_type": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._*-]{1,200}$",
+                "description": "Kernel event type, e.g. plugin.calendar.due, or a family with * (plugin.presence.*; '*' alone is refused). Must be covered by AUTOMATIONS_PLUGIN_EVENT_TYPES."
+              }
             },
-            "required": ["event_type"],
+            "required": [
+              "event_type"
+            ],
             "additionalProperties": false
           },
           "conditions": {
@@ -38,61 +57,243 @@
             "items": {
               "type": "object",
               "properties": {
-                "path": {"type": "string", "description": "JSON pointer into the event payload ('' = whole payload)."},
-                "equals": {"description": "Exact value the pointed value must equal."}
+                "path": {
+                  "type": "string",
+                  "description": "JSON pointer into the event payload ('' = whole payload)."
+                },
+                "equals": {
+                  "description": "Value equals this (not null; use exists)."
+                },
+                "not_equals": {
+                  "description": "Value differs from this; a missing value counts as different."
+                },
+                "exists": {
+                  "type": "boolean",
+                  "description": "true: path present (even null); false: absent."
+                },
+                "gt": {
+                  "type": "number"
+                },
+                "gte": {
+                  "type": "number"
+                },
+                "lt": {
+                  "type": "number"
+                },
+                "lte": {
+                  "type": "number"
+                },
+                "in": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "description": "Value equals one of these."
+                },
+                "contains": {
+                  "type": "string",
+                  "description": "String value contains this text, or array value has this string element."
+                }
               },
-              "required": ["path", "equals"],
-              "additionalProperties": false
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "description": "Exactly one operator besides path."
             },
-            "description": "All conditions must hold (AND). Empty = always."
+            "description": "All must hold (AND). Empty = always."
           },
           "action": {
             "type": "object",
             "properties": {
-              "target_action": {"type": "string", "minLength": 1, "maxLength": 128},
-              "params_json": {"type": "object", "default": {}, "description": "Params for target_action. String values may hold {{/json/pointer}} placeholders resolved against the triggering event payload: a string that is exactly one placeholder takes the pointed value with its type; inside longer text it is interpolated."}
+              "target_action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Kernel-routed action; rule_* actions are not allowed."
+              },
+              "params_json": {
+                "type": "object",
+                "default": {},
+                "description": "Params for target_action. String values may hold {{/json/pointer}} placeholders resolved against the triggering event payload: a string that is exactly one placeholder takes the pointed value with its type; inside longer text it is interpolated."
+              }
             },
-            "required": ["target_action"],
+            "required": [
+              "target_action"
+            ],
             "additionalProperties": false,
-            "description": "Kernel-routed action dispatched when the rule fires; runs under automations' own JWT grants (T-19 — operator must grant gated targets)."
+            "description": "Single action (same as actions with one entry). Runs under automations' own grants (T-19)."
           },
-          "requires_confirmation": {"type": "boolean", "default": false, "description": "true = never auto-dispatch; publishes a needs_confirmation event until re-set with false."},
-          "cooldown_ms": {"type": "integer", "minimum": 0, "default": 0}
+          "requires_confirmation": {
+            "type": "boolean",
+            "default": false,
+            "description": "true = never auto-dispatch; publishes a needs_confirmation event until re-set with false."
+          },
+          "cooldown_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "any_conditions": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "JSON pointer into the event payload ('' = whole payload)."
+                },
+                "equals": {
+                  "description": "Value equals this (not null; use exists)."
+                },
+                "not_equals": {
+                  "description": "Value differs from this; a missing value counts as different."
+                },
+                "exists": {
+                  "type": "boolean",
+                  "description": "true: path present (even null); false: absent."
+                },
+                "gt": {
+                  "type": "number"
+                },
+                "gte": {
+                  "type": "number"
+                },
+                "lt": {
+                  "type": "number"
+                },
+                "lte": {
+                  "type": "number"
+                },
+                "in": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "description": "Value equals one of these."
+                },
+                "contains": {
+                  "type": "string",
+                  "description": "String value contains this text, or array value has this string element."
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "description": "Exactly one operator besides path."
+            },
+            "description": "When given, at least one must hold (OR), on top of conditions."
+          },
+          "actions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "properties": {
+                "target_action": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Kernel-routed action; rule_* actions are not allowed."
+                },
+                "params_json": {
+                  "type": "object",
+                  "default": {},
+                  "description": "Params for target_action. String values may hold {{/json/pointer}} placeholders resolved against the triggering event payload: a string that is exactly one placeholder takes the pointed value with its type; inside longer text it is interpolated."
+                }
+              },
+              "required": [
+                "target_action"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Dispatched in order; the first failure stops the rest. Give action or actions, not both."
+          }
         },
-        "required": ["trigger", "action"],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "trigger"
+        ]
       },
       "output": {
         "type": "object",
         "properties": {
-          "id": {"type": "string"},
-          "stored": {"type": "boolean"}
+          "id": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "boolean"
+          },
+          "warning": {
+            "type": "string"
+          }
         },
-        "required": ["id", "stored"],
+        "required": [
+          "id",
+          "stored"
+        ],
         "additionalProperties": false
       }
     },
     {
       "name": "rule_get",
-      "description": "Fetch one automation rule by id with its trigger, conditions and action. Read-only.",
+      "description": "Fetch one automation rule by id with its trigger, conditions, actions and fire state (without history; see rule_history). Read-only.",
       "risk": "low",
-      "input": {"type": "object", "properties": {"id": {"type": "string", "minLength": 1}}, "required": ["id"], "additionalProperties": false},
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "output": {
         "type": "object",
-        "properties": {"found": {"type": "boolean"}, "rule": {"type": "object"}},
-        "required": ["found"],
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "found"
+        ],
         "additionalProperties": false
       }
     },
     {
       "name": "rule_list",
-      "description": "List automation rules with their ids, names and enabled state. Read-only.",
+      "description": "List automation rules, newest first, with trigger, conditions, actions and fire state (without fire history). Read-only.",
       "risk": "low",
-      "input": {"type": "object", "additionalProperties": false},
+      "input": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "output": {
         "type": "object",
-        "properties": {"total": {"type": "integer"}, "rules": {"type": "array", "items": {"type": "object"}}},
-        "required": ["total", "rules"],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "rules"
+        ],
         "additionalProperties": false
       }
     },
@@ -101,11 +302,176 @@
       "description": "Delete an automation rule by id. Irreversible, and it can remove a rule something else depends on.",
       "risk": "high",
       "requires_confirmation": true,
-      "input": {"type": "object", "properties": {"id": {"type": "string", "minLength": 1}}, "required": ["id"], "additionalProperties": false},
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "output": {
         "type": "object",
-        "properties": {"deleted": {"type": "boolean"}},
-        "required": ["deleted"],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rule_enable",
+      "description": "Turn an automation rule on or off by id without resending the whole rule. Turning one on lets it fire unattended again.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rule_history",
+      "description": "Show the last 10 fires of an automation rule (newest first): when, which event, outcome dispatched/held/failed, how many actions ran, and the error. Read-only.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fire_count": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "fires": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "fires"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rule_test",
+      "description": "Dry-run an automation rule — a stored one by id, or an unsaved rule — against a sample event payload: reports whether the trigger matches, conditions hold, cooldown allows it and it would fire, and shows each action with its params rendered. Dispatches nothing. Read-only.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rule": {
+            "type": "object",
+            "description": "Same shape as rule_set params."
+          },
+          "payload": {
+            "description": "Sample event payload."
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Event type to test against (default: the rule's trigger)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "would_fire": {
+            "type": "boolean"
+          },
+          "trigger_matches": {
+            "type": "boolean"
+          },
+          "subscribed": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "conditions_hold": {
+            "type": "boolean"
+          },
+          "cooldown_ok": {
+            "type": "boolean"
+          },
+          "requires_confirmation": {
+            "type": "boolean"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "would_fire",
+          "actions"
+        ],
         "additionalProperties": false
       }
     }
@@ -116,7 +482,11 @@
     "properties": {
       "AUTOMATIONS_PLUGIN_EVENT_TYPES": {
         "type": "string",
-        "description": "Comma-separated kernel event types this plugin may subscribe to and match rules on. Default-deny when empty."
+        "description": "Comma-separated kernel event types or families (plugin.presence.*) this plugin subscribes to and matches rules on. Default-deny when empty. On kernels with the subscribe allowlist, list the same in the drop-in's allowed_events."
+      },
+      "AUTOMATIONS_PLUGIN_GRANTS": {
+        "type": "string",
+        "description": "Comma-separated permissions rule actions may use (network, home, PERMISSION_SECRETS...): rules dispatch as this plugin and the kernel checks the caller's permission on gated actions. Default: none beyond storage and event_publish. On a secured kernel the token and the drop-in's permissions: clamp still decide."
       }
     },
     "additionalProperties": true
