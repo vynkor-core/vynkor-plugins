@@ -212,6 +212,10 @@ impl Db {
         self.timeout_ms
     }
 
+    pub fn rpc(&self) -> &Rpc {
+        &self.rpc
+    }
+
     async fn call(&self, action: &str, params: Value) -> Result<Value, String> {
         self.rpc.call(action, params, self.timeout_ms).await
     }

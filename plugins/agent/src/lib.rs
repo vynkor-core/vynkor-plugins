@@ -179,6 +179,11 @@ pub struct CommandCall {
 pub enum ProxyMsg {
     Action(RpcCall),
     Command(CommandCall),
+    /// Fire-and-forget event publish (`plugin.agent.<event_type>`).
+    Event {
+        event_type: String,
+        payload: Value,
+    },
 }
 
 impl Rpc {
@@ -216,6 +221,15 @@ impl Rpc {
             Ok(Err(_)) => Err(format!("{action} aborted: serve loop is shutting down")),
             Err(_) => Err(format!("{action} timed out after {effective} ms")),
         }
+    }
+
+    /// Best-effort event publish. Never blocks the goal: a full channel
+    /// drops the event (progress events are advisory).
+    pub fn publish(&self, event_type: &str, payload: Value) {
+        let _ = self.tx.try_send(ProxyMsg::Event {
+            event_type: event_type.to_string(),
+            payload,
+        });
     }
 
     /// One kernel command round-trip (`list_plugins`, `get_manifest`, …).
@@ -403,25 +417,41 @@ async fn start_goal(
         recalled_sessions: Vec::new(),
     };
 
-    run_and_record(
-        db,
-        rpc,
-        config,
-        &catalog,
-        &mut doc,
-        engine::Entry::Fresh { history, query },
-        guard,
-    )
-    .await?;
+    let entry = engine::Entry::Fresh { history, query };
 
-    // Best-effort retention: bound the store so it doesn't grow forever.
-    // No-op unless the operator opted in via AGENT_PLUGIN_GOAL_RETENTION_LIMIT
-    // (store::retention_limit()); a prune failure never fails goal_start.
+    if params.background {
+        // Persisted first so goal_get/goal_cancel see it at once; the
+        // outcome arrives as `plugin.agent.changed` (+ `.step` progress).
+        engine::persist(db, &mut doc).await?;
+        let reply = summary(&doc);
+        let rpc = rpc.clone();
+        let config = config.clone();
+        tokio::spawn(async move {
+            let db = Db::new(rpc.clone(), config.db_timeout_ms);
+            if let Err(e) =
+                run_and_record(&db, &rpc, &config, &catalog, &mut doc, entry, guard).await
+            {
+                eprintln!("[agent] background goal {} failed: {e}", doc.id);
+            }
+            prune_goals(&db).await;
+            let ev = changed(&doc.status, &doc.id);
+            rpc.publish(ev.event_type, ev.payload);
+        });
+        return ok(reply, Some(changed(store::STATUS_RUNNING, &id)));
+    }
+
+    run_and_record(db, rpc, config, &catalog, &mut doc, entry, guard).await?;
+    prune_goals(db).await;
+    ok(summary(&doc), Some(changed(&doc.status, &doc.id)))
+}
+
+/// Best-effort retention: bound the store so it doesn't grow forever.
+/// No-op unless the operator opted in via AGENT_PLUGIN_GOAL_RETENTION_LIMIT
+/// (store::retention_limit()); a prune failure never fails a goal.
+async fn prune_goals(db: &Db) {
     if let Err(e) = db.prune(store::retention_limit()).await {
         eprintln!("[agent] goal retention prune failed: {e}");
     }
-
-    ok(summary(&doc), Some(changed(&doc.status, &doc.id)))
 }
 
 /// Write the finished turn to `chats` in the background: the caller's reply

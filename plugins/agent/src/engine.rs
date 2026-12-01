@@ -521,7 +521,28 @@ pub(crate) async fn persist(db: &Db, doc: &mut GoalDoc) -> Result<(), String> {
         // raw tool output is only needed while the goal can still take a step
         crate::sessions::redact_goal(doc);
     }
-    db.put(doc).await
+    db.put(doc).await?;
+    publish_step(db.rpc(), doc);
+    Ok(())
+}
+
+/// `plugin.agent.step`: the goal's latest step after every persist, so UIs
+/// can show progress. `n` lets consumers drop repeats.
+fn publish_step(rpc: &Rpc, doc: &GoalDoc) {
+    let last = doc.steps.last();
+    let mut payload = json!({
+        "id": doc.id,
+        "status": doc.status,
+        "n": last.map(|s| s.n).unwrap_or(0),
+        "kind": last.map(|s| s.kind.as_str()).unwrap_or(""),
+    });
+    if let Some(tool) = last
+        .and_then(|s| s.detail.get("tool"))
+        .and_then(Value::as_str)
+    {
+        payload["tool"] = json!(tool);
+    }
+    rpc.publish("step", payload);
 }
 
 pub(crate) fn next_step(doc: &mut GoalDoc, kind: &str, detail: Value) {
