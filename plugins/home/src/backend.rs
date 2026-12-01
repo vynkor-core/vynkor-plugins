@@ -6,12 +6,15 @@
 //!   (Wi-Fi, direct; web password from the vault).
 //! - VDP firmware: `mqtt_device_command` `set_pin`/`toggle_pin`/`get_pin`/
 //!   `set_pwm` — still subject to `mqtt`'s own command allowlist.
-//! - Zigbee2MQTT: `mqtt_publish` to `<base>/<friendly_name>/set`. State
-//!   reads need a subscription the `mqtt` plugin doesn't expose yet.
+//! - Zigbee2MQTT: `mqtt_publish` to `<base>/<friendly_name>/set` or `/get`,
+//!   then the device's report on `<base>/<friendly_name>`: taken from the
+//!   `plugin.mqtt.message` event, with `mqtt_last_message` polled as a
+//!   fallback (events dropped by mqtt's rate limit, or no events at all).
 
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::sync::broadcast;
 
 use crate::kernel::Kernel;
 use crate::lan::{self, AddrPolicy};
@@ -20,7 +23,10 @@ use crate::registry::{Device, Kind};
 const MQTT_TIMEOUT_MS: u32 = 8_000;
 /// How long a Zigbee device gets to report its state after a get/set.
 const Z2M_WAIT: Duration = Duration::from_secs(3);
+/// Poll interval without events, and the slower fallback poll with them.
 const Z2M_POLL: Duration = Duration::from_millis(150);
+const Z2M_POLL_WITH_EVENTS: Duration = Duration::from_millis(600);
+const MQTT_MESSAGE_EVENT: &str = "plugin.mqtt.message";
 const SECRET_TIMEOUT_MS: u32 = 5_000;
 /// ESP8266 PWM full scale (VDP firmware `set_pwm`).
 const VDP_PWM_MAX: u32 = 1023;
@@ -273,8 +279,8 @@ impl Backends<'_> {
     }
 
     /// Publish `<base>/<name>/<suffix>` and wait for the device's state
-    /// report on `<base>/<name>` newer than the publish (via the `mqtt`
-    /// plugin's last-message cache). `Ok(None)` when none arrives in time.
+    /// report on `<base>/<name>` newer than the publish. `Ok(None)` when
+    /// none arrives in time.
     async fn z2m_exchange(
         &self,
         base: &str,
@@ -283,14 +289,18 @@ impl Backends<'_> {
         payload: Value,
     ) -> Result<Result<Option<Value>, String>, String> {
         let state_topic = format!("{base}/{name}");
+        // stream: true — the report then also arrives as an event, and a
+        // stream another plugin set up on this topic is not silenced.
         self.kernel
             .call(
                 "mqtt_subscribe",
-                json!({ "topic": state_topic, "qos": 0, "stream": false }),
+                json!({ "topic": state_topic, "qos": 0, "stream": true }),
                 MQTT_TIMEOUT_MS,
             )
             .await
             .map_err(mqtt_err)?;
+        // Listen before publishing so a fast report is not missed.
+        let mut events = self.kernel.events();
         let since = unix_millis().saturating_sub(1);
         let r = self
             .kernel
@@ -311,7 +321,20 @@ impl Backends<'_> {
             ));
         }
         let deadline = tokio::time::Instant::now() + Z2M_WAIT;
+        let poll = if events.is_some() {
+            Z2M_POLL_WITH_EVENTS
+        } else {
+            Z2M_POLL
+        };
         loop {
+            // Drain what already arrived, then the cache.
+            if let Some(rx) = events.as_mut() {
+                while let Ok(e) = rx.try_recv() {
+                    if let Some(v) = report(&e, &state_topic) {
+                        return Ok(Ok(Some(v)));
+                    }
+                }
+            }
             let m = match self
                 .kernel
                 .call(
@@ -322,23 +345,45 @@ impl Backends<'_> {
                 .await
             {
                 Ok(m) => m,
-                Err(e) => return Ok(Err(format!(
+                Err(e) => {
+                    return Ok(Err(format!(
                     "ERR_HOME_MQTT: reading state back needs mqtt 0.2.0+ (mqtt_last_message): {e}"
-                ))),
+                )))
+                }
             };
             if m["found"] == true {
-                if let Some(v) = m["payload"]
-                    .as_str()
-                    .filter(|_| m["encoding"] == "utf8")
-                    .and_then(|p| serde_json::from_str::<Value>(p).ok())
-                {
+                if let Some(v) = utf8_json(&m) {
                     return Ok(Ok(Some(v)));
                 }
             }
-            if tokio::time::Instant::now() >= deadline {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
                 return Ok(Ok(None));
             }
-            tokio::time::sleep(Z2M_POLL).await;
+            let wake = (now + poll).min(deadline);
+            match events.as_mut() {
+                Some(rx) => {
+                    let until = tokio::time::sleep_until(wake);
+                    tokio::pin!(until);
+                    loop {
+                        tokio::select! {
+                            _ = &mut until => break,
+                            e = rx.recv() => match e {
+                                Ok(e) => if let Some(v) = report(&e, &state_topic) {
+                                    return Ok(Ok(Some(v)));
+                                },
+                                // Fell behind: the next poll covers it.
+                                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                                Err(broadcast::error::RecvError::Closed) => {
+                                    events = None;
+                                    break;
+                                }
+                            },
+                        }
+                    }
+                }
+                None => tokio::time::sleep_until(wake).await,
+            }
         }
     }
 
@@ -492,6 +537,21 @@ fn unix_millis() -> u64 {
 
 /// Zigbee2MQTT state JSON → `{state, brightness?}` (plus sensor-ish
 /// fields some devices report, kept under `attributes`).
+/// A `{payload, encoding: "utf8"}` message whose payload is JSON.
+fn utf8_json(m: &Value) -> Option<Value> {
+    m["payload"]
+        .as_str()
+        .filter(|_| m["encoding"] == "utf8")
+        .and_then(|p| serde_json::from_str::<Value>(p).ok())
+}
+
+/// The device report in an mqtt `message` event for exactly `topic`.
+fn report(e: &crate::kernel::Event, topic: &str) -> Option<Value> {
+    (e.event_type == MQTT_MESSAGE_EVENT && e.payload["topic"] == topic)
+        .then(|| utf8_json(&e.payload))
+        .flatten()
+}
+
 fn z2m_state(v: &Value) -> Value {
     let mut out = json!({ "state": v["state"].as_str().map(|s| s.to_ascii_lowercase()) });
     if let Some(b) = v["brightness"].as_f64() {
@@ -793,7 +853,7 @@ mod tests {
         assert_eq!(calls[0].0, "mqtt_subscribe");
         assert_eq!(
             calls[0].1,
-            json!({"topic": "zigbee2mqtt/living/lamp", "qos": 0, "stream": false})
+            json!({"topic": "zigbee2mqtt/living/lamp", "qos": 0, "stream": true})
         );
         assert_eq!(calls[1].0, "mqtt_publish");
         assert_eq!(calls[1].1["topic"], "zigbee2mqtt/living/lamp/set");
@@ -807,6 +867,57 @@ mod tests {
             k.calls.lock().unwrap()[4].1["topic"],
             "zigbee2mqtt/living/lamp/get"
         );
+    }
+
+    /// With events, the report is taken from `plugin.mqtt.message` — no
+    /// last-message poll needed when it is already there; reports for
+    /// other topics are ignored.
+    #[tokio::test]
+    async fn zigbee2mqtt_reads_the_report_from_the_event() {
+        use crate::kernel::Event;
+        let k = FakeKernel::with_bus();
+        k.reply("mqtt_subscribe", Ok(json!({"subscribed": true})));
+        k.reply("mqtt_publish", Ok(json!({"published": true})));
+        k.reply("mqtt_last_message", Ok(json!({"found": false})));
+        // Another device's report first, then ours — both right after publish.
+        let bus = k.bus.clone().unwrap();
+        k.emit_after(
+            "mqtt_publish",
+            Event {
+                event_type: "plugin.mqtt.message".into(),
+                payload: json!({"topic": "zigbee2mqtt/other", "encoding": "utf8",
+                                "payload": r#"{"state":"OFF"}"#}),
+            },
+        );
+        let d = dev(r#"{"id":"z","kind":"zigbee2mqtt","friendly_name":"lamp"}"#);
+        let task = {
+            let bus = bus.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let _ = bus.send(std::sync::Arc::new(Event {
+                    event_type: "plugin.mqtt.message".into(),
+                    payload: json!({"topic": "zigbee2mqtt/lamp", "encoding": "utf8",
+                                    "payload": r#"{"state":"ON"}"#}),
+                }));
+            })
+        };
+        let started = std::time::Instant::now();
+        let st = be(&k).state(&d).await.unwrap();
+        task.await.unwrap();
+        assert_eq!(st["state"], "on");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        let polls = k
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.0 == "mqtt_last_message")
+            .count();
+        assert_eq!(polls, 1, "one cache check, then the event");
     }
 
     #[tokio::test(start_paused = true)]

@@ -1,6 +1,6 @@
 {
   "plugin_id": "mqtt",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": ["PERMISSION_NETWORK", "PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",

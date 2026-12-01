@@ -1,6 +1,6 @@
 [package]
 name = "indexer-plugin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 vynkor-sdk = "0.0.5"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
+vynkor-plugin-runtime = { path = "../_shared/plugin-runtime" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -19,10 +19,9 @@ resolver = "2"
 # Constraint: these must stay out of the workspace. Each links its own sqlite
 # copy (ai via rusqlite, database/sync/vector-db via sqlx, telegram via
 # grammers) and cargo rejects two `links = "sqlite3"` packages in one resolve
-# graph. plugins/network and plugins/mqtt are out too: they were pinned to
-# different vynkor-sdk/wire versions than the rest. Everything now uses
-# vynkor-sdk 0.0.5 / vynkor-wire 0.0.4, so they could join the workspace
-# if they were wanted here (kept standalone for now).
+# graph. plugins/network is out too: it was pinned to different
+# vynkor-sdk/wire versions than the rest. Everything now uses vynkor-sdk
+# 0.0.5 / vynkor-wire 0.0.4, so it could join the workspace (as mqtt did).
 # examples/, reference/ and scripts/vyn-* are standalone crates (own lock).
 # They keep building standalone into their own target/.
 exclude = [
@@ -31,7 +30,6 @@ exclude = [
     "plugins/vector-db",
     "plugins/telegram",
     "plugins/network",
-    "plugins/mqtt",
     "examples/ping-pong-rs",
     "reference/gated-write",
     "scripts/vyn-act",
@@ -40,6 +38,7 @@ exclude = [
 members = [
     "plugins/_shared/dbus-connect",
     "plugins/_shared/plugin-manifest",
+    "plugins/_shared/plugin-runtime",
     "plugins/a11y",
     "plugins/agent",
     "plugins/ai",
@@ -64,6 +63,7 @@ members = [
     "plugins/library",
     "plugins/media",
     "plugins/metrics",
+    "plugins/mqtt",
     "plugins/mic",
     "plugins/notes",
     "plugins/notify",
