@@ -35,6 +35,17 @@
     ],
     "status": "stable"
   },
+  "bluetooth": {
+    "name": "Bluetooth",
+    "description": "Scan, pair, connect and disconnect Bluetooth devices through BlueZ.",
+    "category": "system",
+    "tags": [
+      "bluetooth",
+      "bluez",
+      "devices"
+    ],
+    "status": "stable"
+  },
   "browser": {
     "name": "Browser",
     "description": "Let the agent list, open and read tabs in your real browser through an extension.",

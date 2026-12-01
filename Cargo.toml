@@ -43,6 +43,7 @@ members = [
     "plugins/agent",
     "plugins/ai",
     "plugins/automations",
+    "plugins/bluetooth",
     "plugins/browser",
     "plugins/calendar",
     "plugins/capture",

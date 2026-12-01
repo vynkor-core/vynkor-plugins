@@ -233,6 +233,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bluetooth-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-dbus-connect",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "browser-plugin"
 version = "0.1.0"
 dependencies = [
