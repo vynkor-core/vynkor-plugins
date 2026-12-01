@@ -233,6 +233,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-plugin"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "bufstream"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

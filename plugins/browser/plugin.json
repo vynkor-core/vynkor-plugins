@@ -1,0 +1,602 @@
+{
+  "plugin_id": "browser",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_BROWSER"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "browser",
+  "events": [],
+  "files": [
+    "browser",
+    "browser-native-host",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "browser_status",
+      "description": "Report whether the browser extension is connected to the plugin, which browser it runs in, and the bridge socket path. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "socket": {
+            "type": "string"
+          },
+          "listen_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extension_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connected"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_tabs",
+      "description": "List open browser tabs (id, window, url, title, active/pinned/audible). Private/incognito windows are never listed.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "window_id": {
+                  "type": "integer"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "pinned": {
+                  "type": "boolean"
+                },
+                "audible": {
+                  "type": "boolean"
+                },
+                "incognito": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "url",
+                "title",
+                "active"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "tabs"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_active_tab",
+      "description": "Get the active tab of the focused browser window, or null.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "window_id": {
+                    "type": "integer"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "audible": {
+                    "type": "boolean"
+                  },
+                  "incognito": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "url",
+                  "title",
+                  "active"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tab"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_open",
+      "description": "Open an http(s) URL in a new tab (focused unless background=true). Other schemes are refused.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "background": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "url"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "tab"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_navigate",
+      "description": "Load an http(s) URL in an existing tab (tab_id, default the active tab), replacing what it shows.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tab id from browser_tabs."
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "url"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "tab"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_activate",
+      "description": "Switch to a tab and focus its window.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tab id from browser_tabs."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "tab_id"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "tab"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_close_tab",
+      "description": "Close a browser tab by id. Unsaved form input in that tab is lost.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tab id from browser_tabs."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "tab_id"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "closed": {
+            "type": "boolean"
+          },
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "closed",
+          "tab"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_page_text",
+      "description": "Read the visible text of a page (tab_id, default the active tab), truncated to max_chars (default 20000, max 200000). Returns the user's page content, which may be private.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tab id from browser_tabs."
+          },
+          "max_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200000
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          },
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "total_chars": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tab",
+          "text",
+          "truncated"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "browser_screenshot",
+      "description": "PNG screenshot (base64) of the visible tab of a window (tab_id must be the active one, default the active tab).",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tab id from browser_tabs."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "window_id": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "audible": {
+                "type": "boolean"
+              },
+              "incognito": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": true
+          },
+          "png_base64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "png_base64"
+        ],
+        "additionalProperties": true
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "BROWSER_PLUGIN_SOCKET": {
+        "type": "string",
+        "description": "Bridge socket path shared with browser-native-host; default $XDG_RUNTIME_DIR/vyn-browser.sock. If you change it, the browser must see the same value."
+      }
+    },
+    "additionalProperties": true
+  }
+}
