@@ -58,6 +58,7 @@ members = [
     "plugins/github",
     "plugins/home",
     "plugins/hotkey",
+    "plugins/indexer",
     "plugins/input",
     "plugins/launcher",
     "plugins/library",

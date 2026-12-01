@@ -1,0 +1,216 @@
+{
+  "plugin_id": "indexer",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_FILES_READ",
+    "PERMISSION_STORAGE"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "indexer",
+  "events": [],
+  "files": [
+    "indexer",
+    "plugin.json"
+  ],
+  "requires": [
+    "vector-db"
+  ],
+  "actions": [
+    {
+      "name": "index_search",
+      "description": "Search the user's indexed folders (notes, documents, PDFs, saved web pages) by meaning, not just keywords. Returns the best-matching passages with file path, title, score and the passage text. Use it to answer questions from the user's own files.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What to look for, in natural language."
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25,
+            "default": 5
+          },
+          "path_prefix": {
+            "type": "string",
+            "description": "Only passages from files under this absolute path."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "chunk": {
+                  "type": "integer"
+                },
+                "score": {
+                  "type": "number"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "query",
+          "count",
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "index_status",
+      "description": "Show which folders are indexed, how many files and passages, whether a scan is running, the last scan's counts and recent errors (unreadable files, embedding failures).",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interval_s": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "chunks": {
+            "type": "integer"
+          },
+          "scanning": {
+            "type": "boolean"
+          },
+          "last_scan": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "configured",
+          "files",
+          "chunks",
+          "scanning"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "index_rescan",
+      "description": "Start a scan of the indexed folders now, in the background: new and changed files are embedded, deleted ones dropped. full=true re-embeds every file. Spends embedding compute (the ai plugin's model); check progress with index_status.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "full": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "started": {
+            "type": "boolean"
+          },
+          "full": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "INDEXER_PLUGIN_ROOTS": {
+        "type": "string",
+        "description": "Comma-separated absolute folders to index (~/ allowed), e.g. ~/Documents,~/Notes. Required."
+      },
+      "INDEXER_PLUGIN_EXTENSIONS": {
+        "type": "string",
+        "description": "Comma-separated file extensions. Default: md,markdown,txt,text,rst,org,adoc,html,htm,pdf (PDF needs pdftotext)."
+      },
+      "INDEXER_PLUGIN_EXCLUDE": {
+        "type": "string",
+        "description": "Directory names to skip anywhere. Default: .git,node_modules,target,.cache,.venv,venv,__pycache__,.trash,.Trash."
+      },
+      "INDEXER_PLUGIN_INTERVAL_S": {
+        "type": "string",
+        "description": "Seconds between rescans (min 30). Default 600; 0 = scan once at start and on index_rescan."
+      },
+      "INDEXER_PLUGIN_MAX_FILE_MB": {
+        "type": "string",
+        "description": "Skip files larger than this. Default 10."
+      },
+      "INDEXER_PLUGIN_MAX_FILES": {
+        "type": "string",
+        "description": "Stop walking after this many files. Default 20000."
+      }
+    },
+    "additionalProperties": true
+  }
+}
