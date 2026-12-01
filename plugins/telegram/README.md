@@ -69,8 +69,13 @@ TELEGRAM_PLUGIN_PROXY_URL=socks5://127.0.0.1:1080   # optional, all accounts
 | `TELEGRAM_PLUGIN_SESSION_DIR` | `$VYN_DATA_DIR/telegram`, else `$XDG_DATA_HOME/vyn/telegram`, else `~/.local/share/vyn/telegram` | Where `<account>.session` (SQLite) lives — a session file is a logged-in account. A dir the plugin creates is 0700 and session files are kept 0600; a leading `~/` is expanded; a dir every user can write to (without the sticky bit) is refused. A session left in `/tmp` by the pre-0.1.1 default is copied over once. |
 | `TELEGRAM_PLUGIN_PROXY_URL` | — | SOCKS5 proxy for every account (see "Unreachable DC"). |
 
-Credentials come from env only — the plugin declares `PERMISSION_SECRETS`
-but does not read the `secrets` vault yet (`plugins/telegram/ROADMAP.md`).
+`api_hash` is read **vault-first**: right after registering, the plugin asks
+`secrets` for `TELEGRAM_PLUGIN_API_HASH_<ID>` (`secret_set` it under that
+name) and falls back to the env var of the same name / `TG_API_HASH`. The
+vault value wins when both exist. `api_id` and the phone number are not
+secret and stay env-only. While accounts connect, the plugin keeps
+answering the kernel watchdog and turns early calls away with
+`ERR_TELEGRAM_STARTING`.
 
 ## Antiban (`src/mtproto/antiban.rs`)
 
