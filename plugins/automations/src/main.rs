@@ -4,57 +4,70 @@
 //!
 //! Thin by construction: cron-style triggers come from pairing with the
 //! `scheduler` plugin (subscribe to `plugin.scheduler.fired` and match on its
-//! payload), reactions come from any subscribed event stream. No timers of
-//! its own — the loop is calendar's single-reader select over inbound
-//! envelopes plus an mpsc channel-fronted [`Rpc`] proxy for outbound
-//! `database`/target calls and fire-and-forget publishes, so an in-flight
-//! dispatch can never eat a user request (`send_action`'s
-//! discard-while-waiting problem).
-//!
-//! Safety rails:
-//! - only events the operator subscribed via `AUTOMATIONS_PLUGIN_EVENT_TYPES`
-//!   can reach rules at all (default-deny);
-//! - `requires_confirmation` rules never auto-dispatch — they publish a
-//!   `needs_confirmation` event; approval = `rule_set` flipping the flag;
-//! - cooldowns are marked BEFORE dispatch (at-most-once per window,
-//!   calendar semantics);
-//! - dispatched actions run under this plugin's own JWT grants — T-19 holds,
-//!   no laundering: an ungranted gated target fails into `last_error`.
+//! payload). Served by `vynkor-plugin-runtime`; the engine lives in
+//! `automations_plugin::engine`.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use automations_plugin::{request, store, template, Rpc, RpcCall};
+use async_trait::async_trait;
+use automations_plugin::engine::Engine;
+use automations_plugin::{request, Kernel};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
-use vynkor_sdk::proto::{
-    envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, EventPublish, PluginManifest,
-    Pong,
-};
+use vynkor_plugin_runtime::Registration;
+use vynkor_sdk::proto::PluginManifest;
 use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "automations";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Cap on a rule's params after templating; the stored template is capped
-/// at 32 KiB, but placeholders can pull in arbitrarily large event values.
-const MAX_RENDERED_PARAMS_BYTES: usize = 64 * 1024;
-const ACTIONS: [&str; 4] = ["rule_set", "rule_get", "rule_list", "rule_delete"];
-const DISPATCH_TIMEOUT_MS: u32 = 30_000;
-const DB_TIMEOUT_MS: u32 = 5_000;
+const ACTIONS: [&str; 7] = [
+    "rule_set",
+    "rule_get",
+    "rule_list",
+    "rule_delete",
+    "rule_enable",
+    "rule_history",
+    "rule_test",
+];
+
+/// Permissions the operator lets rule actions use, on top of the two this
+/// plugin needs itself: the kernel checks the caller's permission on gated
+/// actions (`mqtt_publish` needs network, `home_set` home, ...), and rules
+/// dispatch as this plugin (T-19). On a secured kernel the token's claims
+/// and the drop-in's `permissions:` clamp still decide.
+fn granted_permissions() -> Vec<String> {
+    let mut perms = vec![
+        "PERMISSION_STORAGE".to_string(),
+        "PERMISSION_EVENT_PUBLISH".to_string(),
+    ];
+    for p in std::env::var("AUTOMATIONS_PLUGIN_GRANTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let p = if p.starts_with("PERMISSION_") {
+            p.to_string()
+        } else {
+            format!("PERMISSION_{}", p.to_ascii_uppercase())
+        };
+        if !perms.contains(&p) {
+            perms.push(p);
+        }
+    }
+    perms
+}
 
 fn manifest() -> PluginManifest {
     PluginManifest {
-        permissions: vec![
-            "PERMISSION_STORAGE".into(),
-            "PERMISSION_EVENT_PUBLISH".into(),
-        ],
+        permissions: granted_permissions(),
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
     }
 }
 
-/// Operator-declared event streams that may drive rules. Default-deny.
+/// Operator-declared event streams that may drive rules (types or
+/// patterns such as `plugin.presence.*`). Default-deny.
 fn subscribed_event_types() -> Vec<String> {
     std::env::var("AUTOMATIONS_PLUGIN_EVENT_TYPES")
         .unwrap_or_default()
@@ -65,358 +78,194 @@ fn subscribed_event_types() -> Vec<String> {
         .collect()
 }
 
-enum Outbound {
-    Reply(Box<Envelope>),
-    Publish(&'static str, Value),
-}
+struct RuntimeKernel(vynkor_plugin_runtime::Kernel);
 
-async fn handle_action_request(rpc: Rpc, req: ActionRequest) -> Result<Vec<u8>, String> {
-    let parsed = request::parse_request(&req.action, &req.params_json)?;
-    let db = store::Db::new(rpc, DB_TIMEOUT_MS);
-    apply(db, parsed).await
-}
+#[async_trait]
+impl Kernel for RuntimeKernel {
+    async fn call(&self, action: &str, params: Value, timeout_ms: u32) -> Result<Value, String> {
+        self.0.call(action, params, timeout_ms).await
+    }
 
-async fn apply(db: store::Db, parsed: request::AutomationRequest) -> Result<Vec<u8>, String> {
-    match parsed {
-        request::AutomationRequest::RuleSet { mut doc } => {
-            if doc.id.is_empty() {
-                if db.list().await?.len() >= store::MAX_RULES {
-                    return Err(format!("rule cap reached ({})", store::MAX_RULES));
-                }
-                doc.id = db.next_id().await?.to_string();
-            } else if let Some(existing) = db.get(&doc.id).await? {
-                doc.created_at_ms = existing.created_at_ms;
-                doc.last_fired_ms = existing.last_fired_ms;
-                doc.fire_count = existing.fire_count;
-                doc.last_error = existing.last_error;
-                if !doc.enabled && existing.enabled {
-                    doc.enabled = true; // approval happens by explicit enabled flag only
-                }
-            } else {
-                return Err(format!("rule not found: {}", doc.id));
-            }
-            doc.updated_at_ms = store::now_ms();
-            db.put(&doc).await?;
-            serde_json::to_vec(&serde_json::json!({"id": doc.id, "stored": true}))
-                .map_err(|e| format!("failed to encode response: {e}"))
-        }
-        request::AutomationRequest::RuleGet { id } => match db.get(&id).await? {
-            Some(rule) => serde_json::to_vec(&serde_json::json!({"found": true, "rule": rule}))
-                .map_err(|e| format!("failed to encode response: {e}")),
-            None => serde_json::to_vec(&serde_json::json!({"found": false, "rule": null}))
-                .map_err(|e| format!("failed to encode response: {e}")),
-        },
-        request::AutomationRequest::RuleList => {
-            let mut rules = db.list().await?;
-            rules.sort_by(|a, b| b.id.cmp(&a.id));
-            serde_json::to_vec(&serde_json::json!({"total": rules.len(), "rules": rules}))
-                .map_err(|e| format!("failed to encode response: {e}"))
-        }
-        request::AutomationRequest::RuleDelete { id } => {
-            let deleted = db.delete(&id).await?;
-            serde_json::to_vec(&serde_json::json!({"deleted": deleted}))
-                .map_err(|e| format!("failed to encode response: {e}"))
+    fn publish(&self, kind: &str, payload: &Value) {
+        if !self.0.publish(kind, payload) {
+            eprintln!("[{PLUGIN_ID}] event dropped: {kind}");
         }
     }
 }
 
-/// Evaluate one delivered event against every enabled rule and fire matches.
-async fn on_event(
-    rpc: Rpc,
-    subscribed: &[String],
-    event_type: String,
-    payload_json: Vec<u8>,
-    out: mpsc::Sender<Outbound>,
-) {
-    if !subscribed.contains(&event_type) {
-        return;
-    }
-    let payload: Value = serde_json::from_slice(&payload_json).unwrap_or(Value::Null);
-    let db = store::Db::new(rpc.clone(), DB_TIMEOUT_MS);
-    let rules = match db.list().await {
-        Ok(rules) => rules,
-        Err(e) => {
-            eprintln!("[{PLUGIN_ID}] rule listing failed for {event_type}: {e}");
-            return;
-        }
-    };
-    for mut rule in rules {
-        if !rule.enabled || rule.trigger.event_type != event_type {
-            continue;
-        }
-        if !rule.conditions_hold(&payload) || !rule.cooldown_ok(store::now_ms()) {
-            continue;
-        }
-        // Mark before dispatch — at-most-once per cooldown window.
-        rule.last_fired_ms = store::now_ms();
-        rule.fire_count += 1;
-        if rule.requires_confirmation {
-            if let Err(e) = db.put(&rule).await {
-                eprintln!("[{PLUGIN_ID}] persisting hold state failed: {e}");
-            }
-            let _ = out
-                .send(Outbound::Publish(
-                    "needs_confirmation",
-                    serde_json::json!({
-                        "rule_id": rule.id,
-                        "name": rule.name,
-                        "action": rule.action.target_action,
-                        "event_type": event_type,
-                    }),
-                ))
-                .await;
-            continue;
-        }
-        let params = if template::has_placeholders(&rule.action.params_json) {
-            template::render(&rule.action.params_json, &payload)
-        } else {
-            rule.action.params_json.clone()
-        };
-        let dispatched = if serde_json::to_vec(&params).map(|v| v.len()).unwrap_or(0)
-            > MAX_RENDERED_PARAMS_BYTES
-        {
-            Err(format!(
-                "rendered params exceed {} KiB",
-                MAX_RENDERED_PARAMS_BYTES / 1024
-            ))
-        } else {
-            rpc.call_action(&rule.action.target_action, params, DISPATCH_TIMEOUT_MS)
-                .await
-                .map(|_| ())
-        };
-        match dispatched {
-            Ok(()) => rule.last_error.clear(),
-            Err(e) => {
-                rule.last_error = e;
-                eprintln!(
-                    "[{PLUGIN_ID}] rule {} -> '{}' failed: {}",
-                    rule.id, rule.action.target_action, rule.last_error
-                );
-            }
-        }
-        if let Err(e) = db.put(&rule).await {
-            eprintln!(
-                "[{PLUGIN_ID}] persisting fire state for rule {} failed: {e}",
-                rule.id
-            );
-        }
-        let _ = out
-            .send(Outbound::Publish(
-                "triggered",
-                serde_json::json!({
-                    "rule_id": rule.id,
-                    "name": rule.name,
-                    "event_type": event_type,
-                    "ok": rule.last_error.is_empty(),
-                }),
-            ))
-            .await;
+struct Handler(Arc<Engine>);
+
+#[async_trait]
+impl vynkor_plugin_runtime::Handler for Handler {
+    async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        self.0.handle(request::parse_request(action, params)?).await
     }
 }
 
-fn unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
-    let jwt_token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
-    let ack = client
-        .register_full(PLUGIN_ID, PLUGIN_VERSION, manifest(), &jwt_token)
-        .await?;
-    if !ack.accepted {
-        return Err(VynkorError::PermissionDenied(format!(
-            "registration rejected: {}",
-            ack.reject_reason
-        )));
+/// Subscribe, then feed every delivered event to the engine (one task per
+/// event, so a slow dispatch never delays the next event).
+async fn listen(kernel: vynkor_plugin_runtime::Kernel, engine: Arc<Engine>) {
+    let mut events = kernel.events();
+    if !engine.subscribed().is_empty() {
+        kernel.subscribe(engine.subscribed().to_vec()).await;
     }
-
-    let subscribed = subscribed_event_types();
-    if !subscribed.is_empty() {
-        client.subscribe(subscribed.clone()).await?;
-    }
-    println!("[{PLUGIN_ID}] registered; subscribed to {subscribed:?}");
-
-    let (out_tx, mut out_rx) = mpsc::channel::<Outbound>(64);
-    let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
-    let rpc = Arc::new(Rpc::new(rpc_tx));
-
-    let mut pending: HashMap<String, oneshot::Sender<Result<Value, String>>> = HashMap::new();
-
     loop {
-        tokio::select! {
-            env = client.recv() => {
-                let env = match env {
-                    Ok(env) => env,
-                    Err(_) => break,
-                };
-                match env.payload {
-                    Some(envelope::Payload::Ping(ping)) => {
-                        let pong = Envelope {
-                            payload: Some(envelope::Payload::Pong(Pong {
-                                original_timestamp: ping.timestamp,
-                                server_timestamp: unix_millis(),
-                            })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", pong).await;
-                    }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
-                    Some(envelope::Payload::Event(event)) => {
-                        let _ = client.ack_event(&event.event_id).await;
-                        let task_rpc = (*rpc).clone();
-                        let subscribed = subscribed.clone();
-                        let out = out_tx.clone();
-                        tokio::spawn(async move {
-                            on_event(
-                                task_rpc,
-                                &subscribed,
-                                event.event_type.clone(),
-                                event.payload_json.clone(),
-                                out,
-                            )
-                            .await;
-                        });
-                    }
-                    Some(envelope::Payload::ActionRequest(req)) => {
-                        let task_rpc = (*rpc).clone();
-                        let out = out_tx.clone();
-                        tokio::spawn(async move {
-                            let reply =
-                                match handle_action_request(task_rpc, req.clone()).await {
-                                    Ok(data_json) => ActionResponse {
-                                        action_id: req.action_id,
-                                        status: ActionStatus::ActionOk as i32,
-                                        data_json,
-                                        error: String::new(),
-                                    },
-                                    Err(error) => ActionResponse {
-                                        action_id: req.action_id,
-                                        status: ActionStatus::ActionError as i32,
-                                        data_json: Vec::new(),
-                                        error,
-                                    },
-                                };
-                            let _ = out
-                                .send(Outbound::Reply(Box::new(Envelope {
-                                    payload: Some(envelope::Payload::ActionResponse(reply)),
-                                    ..Default::default()
-                                })))
-                                .await;
-                        });
-                    }
-                    Some(envelope::Payload::ActionResponse(resp)) => {
-                        if let Some(waiter) = pending.remove(&resp.action_id) {
-                            let result = if resp.status == ActionStatus::ActionOk as i32 {
-                                serde_json::from_slice::<Value>(&resp.data_json)
-                                    .map_err(|e| format!("malformed payload: {e}"))
-                            } else {
-                                Err(resp.error)
-                            };
-                            let _ = waiter.send(result);
-                        }
-                    }
-                    other => {
-                        println!("[{PLUGIN_ID}] unhandled message: {other:?}");
-                    }
-                }
+        match events.recv().await {
+            Ok(e) => {
+                let engine = engine.clone();
+                tokio::spawn(async move {
+                    engine.on_event(&e.event_type, &e.payload).await;
+                });
             }
-            Some(call) = rpc_rx.recv() => {
-                let action_id = format!("{PLUGIN_ID}-{}", unix_millis());
-                pending.insert(action_id.clone(), call.reply);
-                let req_env = Envelope {
-                    payload: Some(envelope::Payload::ActionRequest(ActionRequest {
-                        action_id,
-                        action: call.action,
-                        params_json: call.params_json,
-                        timeout_ms: call.timeout_ms,
-                        streaming: false,
-                        caller_plugin_id: PLUGIN_ID.to_string(),
-                    })),
-                    ..Default::default()
-                };
-                let _ = client.send("kernel", req_env).await;
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                eprintln!("[{PLUGIN_ID}] fell behind: {n} event(s) skipped");
             }
-            Some(out) = out_rx.recv() => {
-                match out {
-                    Outbound::Reply(env) => {
-                        let _ = client.send("kernel", *env).await;
-                    }
-                    Outbound::Publish(kind, payload) => {
-                        let env = Envelope {
-                            payload: Some(envelope::Payload::EventPublish(EventPublish {
-                                event_type: kind.to_string(),
-                                payload_json: serde_json::to_vec(&payload)
-                                    .unwrap_or_default(),
-                            })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", env).await;
-                    }
-                }
-            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         }
     }
+}
 
+async fn serve(client: VynkorClient) -> Result<(), VynkorError> {
+    let subscribed = subscribed_event_types();
+    let reg = Registration {
+        plugin_id: PLUGIN_ID,
+        version: PLUGIN_VERSION,
+        manifest: manifest(),
+    };
+    let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
+        println!(
+            "[{PLUGIN_ID}] registered; event types {subscribed:?}; permissions {:?}",
+            granted_permissions()
+        );
+        let engine = Arc::new(Engine::new(
+            Arc::new(RuntimeKernel(kernel.clone())),
+            subscribed,
+        ));
+        tokio::spawn(listen(kernel, engine.clone()));
+        Arc::new(Handler(engine))
+    })
+    .await?;
     println!("[{PLUGIN_ID}] shutting down");
-    Ok(())
+    served.exit()
 }
 
 #[tokio::main]
 async fn main() -> Result<(), VynkorError> {
-    let socket_path = std::env::var("VYN_SOCKET_PATH")
-        .unwrap_or_else(|_| vynkor_wire::socket::default_socket_path());
-    let secret = std::env::var("VYN_JWT_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty());
-    let client = match secret {
-        Some(s) => VynkorClient::connect_with_secret(&socket_path, s.as_bytes()).await?,
-        None => VynkorClient::connect(&socket_path).await?,
-    };
+    let client = VynkorClient::connect_from_env().await?;
     serve(client).await
 }
 
 #[cfg(test)]
-mod manifest_specs_tests {
-    use serde_json::Value;
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use vynkor_plugin_runtime::testing;
+    use vynkor_sdk::proto::{envelope, Envelope, Event};
 
-    // Regression guard: an action that reaches the model with an empty
-    // description gets dropped by the agent's embedding filter, and one
-    // with no risk label falls through to the agent's name-shaped
-    // inference instead of this plugin's own judgement.
-    //
-    // Reads the shipped plugin.json directly, not action_specs(): that
-    // resolves the manifest via current_exe(), which in a dev-build test
-    // binary finds nothing and returns an empty list — it cannot tell
-    // correct wiring from no wiring at all.
     #[test]
-    fn shipped_manifest_documents_and_risk_rates_every_declared_action() {
-        let parsed: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
-        let specs = vynkor_plugin_manifest::specs_from_manifest(&parsed);
+    fn grants_extend_the_manifest() {
+        std::env::set_var("AUTOMATIONS_PLUGIN_GRANTS", "network, PERMISSION_HOME,network");
         assert_eq!(
-            specs.len(),
-            parsed["actions"].as_array().unwrap().len(),
-            "every declared action must produce a spec"
+            granted_permissions(),
+            [
+                "PERMISSION_STORAGE",
+                "PERMISSION_EVENT_PUBLISH",
+                "PERMISSION_NETWORK",
+                "PERMISSION_HOME"
+            ]
         );
-        let undocumented: Vec<&str> = specs
+        std::env::remove_var("AUTOMATIONS_PLUGIN_GRANTS");
+    }
+
+    #[test]
+    fn shipped_manifest_matches() {
+        let shipped: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let names: Vec<&str> = shipped["actions"]
+            .as_array()
+            .unwrap()
             .iter()
-            .filter(|s| s.description.is_empty())
-            .map(|s| s.name.as_str())
+            .map(|a| a["name"].as_str().unwrap())
             .collect();
-        assert!(
-            undocumented.is_empty(),
-            "actions missing a description: {undocumented:?}"
-        );
-        let unrisked: Vec<&str> = specs
-            .iter()
-            .filter(|s| s.risk == vynkor_sdk::proto::ActionRisk::Unknown as i32)
-            .map(|s| s.name.as_str())
-            .collect();
-        assert!(
-            unrisked.is_empty(),
-            "actions missing a risk label: {unrisked:?}"
-        );
+        assert_eq!(names, ACTIONS.to_vec());
+        assert_eq!(shipped["version"], PLUGIN_VERSION);
+        let specs = vynkor_plugin_manifest::specs_from_manifest(&shipped);
+        assert_eq!(specs.len(), ACTIONS.len());
+        assert!(specs.iter().all(|s| !s.description.is_empty()
+            && s.risk != vynkor_sdk::proto::ActionRisk::Unknown as i32));
+    }
+
+    /// Over the wire: a rule is stored through `database`, a delivered event
+    /// fires it, and the dispatch goes back through the kernel.
+    #[tokio::test]
+    async fn e2e_event_fires_a_rule() {
+        std::env::set_var("AUTOMATIONS_PLUGIN_EVENT_TYPES", "plugin.presence.*");
+        let (plugin, mut kernel) = testing::pair();
+        tokio::spawn(serve(plugin));
+        kernel.accept_registration().await;
+        let db = std::sync::Mutex::new(serde_json::Map::new());
+        let answer = |req: &vynkor_sdk::proto::ActionRequest| {
+            let p: Value = serde_json::from_slice(&req.params_json).unwrap();
+            let mut db = db.lock().unwrap();
+            Some(Ok(match req.action.as_str() {
+                "db_keys" => json!({"keys": db.keys().cloned().collect::<Vec<_>>()}),
+                "db_batch_get" => json!({"values": db.clone()}),
+                "db_incr" => json!({"value": 1}),
+                "db_set" => {
+                    db.insert(p["key"].as_str().unwrap().into(), p["value"].clone());
+                    json!({"ok": true})
+                }
+                "notify_send" => json!({"sent": true}),
+                other => panic!("unexpected {other}"),
+            }))
+        };
+        let r = kernel
+            .call(
+                "rule_set",
+                json!({"trigger": {"event_type": "plugin.presence.arrived"},
+                       "action": {"target_action": "notify_send",
+                                  "params_json": {"message": "{{/person}} home"}}}),
+                answer,
+            )
+            .await
+            .unwrap();
+        assert_eq!(r["id"], "1");
+        kernel
+            .send(Envelope {
+                payload: Some(envelope::Payload::Event(Event {
+                    event_id: "e1".into(),
+                    event_type: "plugin.presence.arrived".into(),
+                    payload_json: br#"{"person":"Ann"}"#.to_vec(),
+                    retry_count: 0,
+                })),
+                ..Default::default()
+            })
+            .await;
+        // The dispatch arrives as an ActionRequest; answer it.
+        let mut seen = None;
+        for _ in 0..20 {
+            let env = kernel.next().await;
+            match env.payload {
+                Some(envelope::Payload::ActionRequest(req)) if req.action == "notify_send" => {
+                    seen = Some(serde_json::from_slice::<Value>(&req.params_json).unwrap());
+                    kernel
+                        .send(vynkor_plugin_runtime::response(
+                            req.action_id,
+                            Ok(json!({"sent": true})),
+                        ))
+                        .await;
+                    break;
+                }
+                Some(envelope::Payload::ActionRequest(req)) => {
+                    kernel
+                        .send(vynkor_plugin_runtime::response(
+                            req.action_id,
+                            Ok(json!({"ok": true})),
+                        ))
+                        .await;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, Some(json!({"message": "Ann home"})));
     }
 }
