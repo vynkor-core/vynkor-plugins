@@ -187,10 +187,13 @@ vynkor/{device_id}/status       — online/offline (LWT)
 
 ## Permissions
 
-`PERMISSION_SECRETS` (broker password from the vault) and
-`PERMISSION_EVENT_PUBLISH` (events). The broker connection is the
-plugin's own socket, not `network`'s `http_request`, so run it with
-`sandbox: false` (a sandboxed plugin has no network namespace access).
+`PERMISSION_NETWORK`, `PERMISSION_SECRETS` (broker password from the
+vault) and `PERMISSION_EVENT_PUBLISH` (events). `mqtt_connect`,
+`mqtt_publish`, `mqtt_subscribe`, the device commands and OTA declare
+`permission: network`, so the kernel only routes them from callers that
+hold `PERMISSION_NETWORK` — and requires this plugin to hold it as well.
+The broker connection is the plugin's own socket, so run it with
+`sandbox: false` (a sandboxed plugin has no network access).
 
 ## Status
 

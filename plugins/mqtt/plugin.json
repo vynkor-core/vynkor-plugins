@@ -1,7 +1,7 @@
 {
   "plugin_id": "mqtt",
   "version": "0.2.0",
-  "permissions": ["PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
+  "permissions": ["PERMISSION_NETWORK", "PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
     "max": "*"
@@ -275,6 +275,7 @@
     },
     {
       "name": "mqtt_last_message",
+      "permission": "network",
       "description": "Return the last message the plugin received on one exact topic it is subscribed to (payload as utf8 or base64, received_at_ms). With newer_than_ms, only a message received after that time counts, so a caller can publish a request and wait for the fresh answer (e.g. Zigbee2MQTT <device>/get).",
       "risk": "low",
       "input": {

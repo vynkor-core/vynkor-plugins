@@ -267,7 +267,7 @@ mod tests {
                     assert_eq!(reg.plugin_id, PLUGIN_ID);
                     let perms = reg.manifest.unwrap().permissions;
                     assert!(perms.contains(&"PERMISSION_EVENT_PUBLISH".to_string()));
-                    assert!(!perms.iter().any(|p| p.contains("NETWORK")));
+                    assert!(perms.contains(&"PERMISSION_NETWORK".to_string()));
                     let ack = Envelope {
                         payload: Some(envelope::Payload::PluginRegisterAck(PluginRegisterAck {
                             accepted: true,

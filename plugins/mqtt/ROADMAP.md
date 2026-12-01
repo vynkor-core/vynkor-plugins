@@ -34,7 +34,9 @@
 - `mqtt_device_telemetry` honours `stream`/`since`/`limit`; `protobuf`
   dropped from `mqtt_publish`'s advertised encodings.
 - `mqtt_connect` takes `password_secret` (vault name, `MQTT_PLUGIN_…`).
-- Manifest drops `network`; permissions are `SECRETS` + `EVENT_PUBLISH`.
+- `network` stays in the manifest: the kernel gates the broker-touching
+  actions on `permission: network` and requires the provider to hold it
+  too, so dropping it would deny them to every caller.
 
 ## Next
 

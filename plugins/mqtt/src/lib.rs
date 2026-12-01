@@ -435,9 +435,12 @@ impl Default for MqttPlugin {
 
 pub fn manifest() -> PluginManifest {
     PluginManifest {
-        // The broker socket is our own (sandbox: false), not network's
-        // http_request; secret_get for the broker password.
+        // NETWORK: the kernel gates mqtt_connect/publish/subscribe/device
+        // commands on `network` (plugin.json) and requires the provider to
+        // hold that permission too. SECRETS for the broker password,
+        // EVENT_PUBLISH for plugin.mqtt.* events.
         permissions: vec![
+            "PERMISSION_NETWORK".into(),
             "PERMISSION_SECRETS".into(),
             "PERMISSION_EVENT_PUBLISH".into(),
         ],
