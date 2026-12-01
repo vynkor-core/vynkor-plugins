@@ -1,0 +1,185 @@
+{
+  "plugin_id": "telegram-bot",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_NETWORK",
+    "PERMISSION_SECRETS"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "telegram-bot",
+  "events": [],
+  "files": [
+    "telegram-bot",
+    "plugin.json"
+  ],
+  "requires": [
+    "network",
+    "agent"
+  ],
+  "actions": [
+    {
+      "name": "tgbot_status",
+      "description": "Report the Telegram bot client's state: whether it is polling, the bot's @username, how many chats are allowed, the STT mode for voice notes, message/goal counters and the last error. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "polling": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowed_chats": {
+            "type": "integer"
+          },
+          "stt": {
+            "type": "string",
+            "enum": [
+              "sherpa",
+              "openai",
+              "off"
+            ]
+          },
+          "messages": {
+            "type": "integer"
+          },
+          "voice_notes": {
+            "type": "integer"
+          },
+          "goals": {
+            "type": "integer"
+          },
+          "rejected": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the bot is not running (no token, token rejected)."
+          }
+        },
+        "required": [
+          "polling"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "tgbot_send",
+      "description": "Send a text message from the bot to an allowed Telegram chat (chat_id must be in TELEGRAM_BOT_PLUGIN_ALLOWED_CHATS). Use it to notify the user on their phone. Long text is split into several messages.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Telegram chat id from the allowlist."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          }
+        },
+        "required": [
+          "chat_id",
+          "text"
+        ],
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "boolean"
+          },
+          "chat_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "chat_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "TELEGRAM_BOT_PLUGIN_TOKEN": {
+        "type": "string",
+        "description": "Bot token from @BotFather. Prefer storing it in the vault (secret_set name TELEGRAM_BOT_PLUGIN_TOKEN); the env var is the fallback."
+      },
+      "TELEGRAM_BOT_PLUGIN_ALLOWED_CHATS": {
+        "type": "string",
+        "description": "Comma-separated chat ids allowed to talk to the agent. Default-deny: unknown private chats are told their id, groups are ignored."
+      },
+      "TELEGRAM_BOT_PLUGIN_API_BASE": {
+        "type": "string",
+        "description": "Bot API base URL, default https://api.telegram.org (for a local Bot API server)."
+      },
+      "TELEGRAM_BOT_PLUGIN_POLL_TIMEOUT_S": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "description": "Long-poll timeout for getUpdates, default 25."
+      },
+      "TELEGRAM_BOT_PLUGIN_MAX_STEPS": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 16,
+        "description": "goal_start step budget per message, default 6."
+      },
+      "TELEGRAM_BOT_PLUGIN_GOAL_TIMEOUT_MS": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 900000,
+        "description": "How long to wait for one goal, default 180000."
+      },
+      "TELEGRAM_BOT_PLUGIN_STT_PROVIDER": {
+        "type": "string",
+        "enum": [
+          "sherpa",
+          "openai",
+          "off"
+        ],
+        "description": "Voice notes: sherpa (default, local; needs ffmpeg to decode OGG), openai (cloud, takes OGG as-is) or off."
+      },
+      "TELEGRAM_BOT_PLUGIN_STT_API_KEY_ENV": {
+        "type": "string",
+        "description": "Key handle passed to stt_transcribe as api_key_env when the provider is openai."
+      },
+      "TELEGRAM_BOT_PLUGIN_STT_LANGUAGE": {
+        "type": "string",
+        "description": "Optional ISO-639-1 language hint for transcription, e.g. ru."
+      }
+    },
+    "additionalProperties": true
+  }
+}

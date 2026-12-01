@@ -71,6 +71,7 @@ members = [
     "plugins/sync-client",
     "plugins/system",
     "plugins/tasks",
+    "plugins/telegram-bot",
     "plugins/tts",
     "plugins/uptime",
     "plugins/weather",
