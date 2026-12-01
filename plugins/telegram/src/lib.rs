@@ -5,6 +5,7 @@
 pub mod events;
 pub mod manifest;
 pub mod mtproto;
+pub mod session_dir;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,8 +58,13 @@ impl Config {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
-        let session_dir =
-            std::env::var("TELEGRAM_PLUGIN_SESSION_DIR").unwrap_or_else(|_| "/tmp".into());
+        let (session_dir_path, explicit) = session_dir::resolve(|k| std::env::var(k).ok());
+        if let Err(e) = session_dir::prepare(&session_dir_path) {
+            // Accounts still load; opening their session files then fails
+            // with this path in the error, which is what the operator sees.
+            eprintln!("[telegram] session dir: {e}");
+        }
+        let session_dir = session_dir_path.display().to_string();
         let mut accounts = Vec::new();
         for id in ids {
             let upper = id.to_uppercase();
@@ -71,6 +77,12 @@ impl Config {
                 .or_else(|_| std::env::var("TG_API_HASH"))
                 .unwrap_or_default();
             let phone = std::env::var(format!("TELEGRAM_PLUGIN_PHONE_{upper}")).unwrap_or_default();
+            if let Some(legacy) = session_dir::migrate_legacy(&session_dir_path, explicit, &id) {
+                eprintln!(
+                    "[telegram] copied {} into {session_dir}; delete the old file once the account works",
+                    legacy.display()
+                );
+            }
             let session_path = format!("{}/{}.session", session_dir, id);
             if api_id != 0 && !api_hash.is_empty() {
                 accounts.push(AccountConfig {

@@ -6,14 +6,15 @@
 
 The original P0 plan is in `PLANS.md` (historical).
 
+## Done
+
+- **Safer session default** (0.1.1): `$VYN_DATA_DIR/telegram` / XDG default, 0700 dir, 0600 files, `~` expansion, open dirs refused, one-time copy from `/tmp`.
+
 ## Next
 
 - **Vault-first credentials** — `api_hash` (and optionally the session
   itself) via `secrets`' `secret_get`; the plugin already declares
   `PERMISSION_SECRETS` but reads env only.
-- **Safer session default** — default `TELEGRAM_PLUGIN_SESSION_DIR` to
-  `$XDG_DATA_HOME/vyn/telegram` (0700) instead of `/tmp`, and expand `~`;
-  refuse a world-readable session dir.
 - **Bot client** (`telegram-bot`, root `ROADMAP.md` Planned) is a separate
   plugin: two-way chat with `agent` through the Bot API, not this
   user-account client.
