@@ -69,6 +69,39 @@ pub fn parse_allowed_key_envs(raw: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
+/// True for an endpoint on this machine (`localhost`, `127.0.0.0/8`,
+/// `::1`) — a local Ollama or llama.cpp server, which takes no key.
+pub fn is_loopback_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((h, _)) => h,
+            None => return false,
+        },
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// No key needed: `api_key_env` left empty for a loopback endpoint. The
+/// request then goes out without `Authorization`, the key allowlist is not
+/// consulted (no env var or vault entry is read).
+pub fn is_keyless_local(base_url: &str, api_key_env: &str) -> bool {
+    api_key_env.is_empty() && is_loopback_url(base_url)
+}
+
 /// True if `name` is permitted as an `api_key_env` value, per the
 /// operator's [`ALLOWED_KEY_ENVS_ENV`] allowlist.
 pub fn is_allowed_key_env(name: &str, allowed: &std::collections::HashSet<String>) -> bool {
@@ -308,7 +341,7 @@ pub fn parse_request(params_json: &[u8]) -> Result<ChatCompletionParams, String>
     }
 
     let api_key_env = raw.api_key_env.unwrap_or_default();
-    if api_key_env.is_empty() && !from_db {
+    if api_key_env.is_empty() && !from_db && !is_loopback_url(&base_url) {
         return Err("missing required field: api_key_env".to_string());
     }
 
@@ -432,7 +465,7 @@ pub fn parse_embedding_request(params_json: &[u8]) -> Result<EmbeddingParams, St
         return Err("missing required field: model".to_string());
     }
     let api_key_env = raw.api_key_env.unwrap_or_default();
-    if api_key_env.is_empty() && agent_id.is_none() {
+    if api_key_env.is_empty() && agent_id.is_none() && !is_loopback_url(&base_url) {
         return Err("missing required field: api_key_env".to_string());
     }
     let input = raw.input.ok_or("missing required field: input")?;
@@ -925,5 +958,62 @@ mod tests {
     fn embedding_string_input_still_parses() {
         let p = parse_embedding_request(&embed_json(serde_json::json!("hello"))).unwrap();
         assert_eq!(p.input, EmbedInput::One("hello".into()));
+    }
+
+    #[test]
+    fn loopback_urls() {
+        for u in [
+            "http://localhost:11434/v1",
+            "http://LOCALHOST/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://127.9.8.7/v1",
+            "https://[::1]:8080/v1",
+            "http://localhost",
+        ] {
+            assert!(is_loopback_url(u), "{u}");
+        }
+        for u in [
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.1.nip.io/v1",
+            "http://10.0.0.2:11434/v1",
+            "https://api.openai.com/v1",
+            "http://user@127.0.0.1/v1",
+            "http://evil.com/?x=localhost",
+            "ftp://localhost/",
+            "localhost:11434",
+            "",
+        ] {
+            assert!(!is_loopback_url(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn local_endpoint_needs_no_api_key_env() {
+        let local = |url: &str| {
+            serde_json::json!({"provider": "openai", "base_url": url, "model": "m", "input": "hi"})
+                .to_string()
+                .into_bytes()
+        };
+        let p = parse_embedding_request(&local("http://localhost:11434/v1")).unwrap();
+        assert!(p.api_key_env.is_empty());
+        assert!(is_keyless_local(&p.base_url, &p.api_key_env));
+        let err = parse_embedding_request(&local("https://api.openai.com/v1")).unwrap_err();
+        assert!(err.contains("api_key_env"), "{err}");
+
+        let chat = |url: &str| {
+            serde_json::json!({"provider": "openai", "base_url": url, "model": "m",
+                               "messages": [{"role": "user", "content": "hi"}]})
+            .to_string()
+            .into_bytes()
+        };
+        assert!(parse_request(&chat("http://127.0.0.1:11434/v1")).is_ok());
+        assert!(parse_request(&chat("https://api.openai.com/v1"))
+            .unwrap_err()
+            .contains("api_key_env"));
+        // A key name on a local endpoint still goes through the allowlist.
+        assert!(!is_keyless_local(
+            "http://localhost:11434/v1",
+            "OLLAMA_API_KEY"
+        ));
     }
 }

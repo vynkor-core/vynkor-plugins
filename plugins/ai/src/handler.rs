@@ -56,15 +56,18 @@ async fn prepare_chat(
     let allowed_key_envs = request::parse_allowed_key_envs(
         &std::env::var(request::ALLOWED_KEY_ENVS_ENV).unwrap_or_default(),
     );
-    if !request::is_allowed_key_env(&params.api_key_env, &allowed_key_envs) {
-        return Err(format!(
-            "api_key_env '{}' is not in the operator's {} allowlist",
-            params.api_key_env,
-            request::ALLOWED_KEY_ENVS_ENV
-        ));
-    }
-
-    let api_key = crate::key_resolve::resolve_api_key(caller, &params.api_key_env).await?;
+    let api_key = if request::is_keyless_local(&params.base_url, &params.api_key_env) {
+        String::new()
+    } else {
+        if !request::is_allowed_key_env(&params.api_key_env, &allowed_key_envs) {
+            return Err(format!(
+                "api_key_env '{}' is not in the operator's {} allowlist",
+                params.api_key_env,
+                request::ALLOWED_KEY_ENVS_ENV
+            ));
+        }
+        crate::key_resolve::resolve_api_key(caller, &params.api_key_env).await?
+    };
 
     let provider: &'static dyn Provider = match params.provider {
         RequestProvider::Anthropic => &AnthropicProvider,
@@ -375,15 +378,18 @@ pub async fn handle_embedding(
     let allowed_key_envs = request::parse_allowed_key_envs(
         &std::env::var(request::ALLOWED_KEY_ENVS_ENV).unwrap_or_default(),
     );
-    if !request::is_allowed_key_env(&params.api_key_env, &allowed_key_envs) {
-        return Err(format!(
-            "api_key_env '{}' is not in the operator's {} allowlist",
-            params.api_key_env,
-            request::ALLOWED_KEY_ENVS_ENV
-        ));
-    }
-
-    let api_key = crate::key_resolve::resolve_api_key(caller, &params.api_key_env).await?;
+    let api_key = if request::is_keyless_local(&params.base_url, &params.api_key_env) {
+        String::new()
+    } else {
+        if !request::is_allowed_key_env(&params.api_key_env, &allowed_key_envs) {
+            return Err(format!(
+                "api_key_env '{}' is not in the operator's {} allowlist",
+                params.api_key_env,
+                request::ALLOWED_KEY_ENVS_ENV
+            ));
+        }
+        crate::key_resolve::resolve_api_key(caller, &params.api_key_env).await?
+    };
 
     let provider: &dyn EmbeddingProvider = &OpenAiCompatProvider;
 
@@ -485,7 +491,7 @@ fn resolve_embedding_params(params: &mut EmbeddingParams, db: &AiDb) -> Result<(
     if params.base_url.is_empty() {
         return Err("missing required field: base_url".to_string());
     }
-    if params.api_key_env.is_empty() {
+    if params.api_key_env.is_empty() && !request::is_loopback_url(&params.base_url) {
         return Err("missing required field: api_key_env".to_string());
     }
     Ok(())
@@ -550,7 +556,7 @@ fn resolve_params(params: &mut ChatCompletionParams, db: &AiDb) -> Result<(), St
             if params.base_url.is_empty() && params.provider == RequestProvider::OpenAi {
                 return Err("missing required field: base_url".to_string());
             }
-            if params.api_key_env.is_empty() {
+            if params.api_key_env.is_empty() && !request::is_loopback_url(&params.base_url) {
                 return Err("missing required field: api_key_env".to_string());
             }
         }

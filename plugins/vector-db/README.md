@@ -69,8 +69,7 @@ plugins:
     binary: /opt/plugins/ai
     sandbox: true
     env:
-      - AI_PLUGIN_ALLOWED_KEY_ENVS=OLLAMA_API_KEY
-      - OLLAMA_API_KEY=  # пустой — Ollama без auth, но allowlist обязателен
+      # ключ не нужен: ai 0.1.4+ ходит на localhost без api_key_env и allowlist
   - id: vector-db
     binary: /opt/plugins/vector-db
     sandbox: true
@@ -79,7 +78,7 @@ plugins:
       - VECTOR_DB_EMBED_MODEL=nomic-embed-text
       - VECTOR_DB_EMBED_PROVIDER=openai
       - VECTOR_DB_EMBED_BASE_URL=http://localhost:11434/v1
-      - VECTOR_DB_EMBED_API_KEY_ENV=OLLAMA_API_KEY
+      # VECTOR_DB_EMBED_API_KEY_ENV — только для удалённого провайдера
       - VECTOR_DB_EMBED_TIMEOUT_MS=10000
       - VECTOR_DB_DEFAULT_DIM=768  # должен совпадать с dim модели, иначе mismatch
 ```
@@ -88,7 +87,7 @@ plugins:
 ```json
 // 1) напрямую через ai (проверить что Ollama отвечает)
 { "action":"embedding","provider":"openai","base_url":"http://localhost:11434/v1",
-  "model":"nomic-embed-text","api_key_env":"OLLAMA_API_KEY","input":"hello world" }
+  "model":"nomic-embed-text","input":"hello world" }
 // → {"embedding":[0.012,...],"dim":768,"model":"nomic-embed-text","usage":{"input_tokens":2}}
 
 // 2) через vector-db (сам перешлёт в ai)
