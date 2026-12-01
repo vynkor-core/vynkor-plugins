@@ -178,6 +178,19 @@
     ],
     "status": "stable"
   },
+  "home": {
+    "name": "Home",
+    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases.",
+    "category": "iot",
+    "tags": [
+      "home",
+      "esphome",
+      "tasmota",
+      "zigbee",
+      "iot"
+    ],
+    "status": "beta"
+  },
   "hotkey": {
     "name": "Hotkey",
     "description": "Global key combos to kernel events via the XDG GlobalShortcuts portal — push-to-talk and shortcuts.",
