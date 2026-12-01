@@ -17,26 +17,33 @@
 - Vault-first broker password for auto-connect (`secret_get
   MQTT_PLUGIN_PASSWORD`, env fallback), provisioned with `secrets-provision`.
 
+## Done (2026-12-01, 0.2.0)
+
+- Own serve loop: actions run in tasks under one plugin lock, so pings and
+  vault replies keep flowing while a device command waits.
+- Events `plugin.mqtt.device_status` / `.telemetry` / `.message`
+  (`PERMISSION_EVENT_PUBLISH`, token-bucket rate limit, counters in
+  `mqtt_status`); `mqtt_subscribe stream=true` now feeds `.message`.
+- `mqtt_last_message` (per-topic cache, `newer_than_ms`) — Zigbee2MQTT
+  state read-back for `home`.
+- Staleness: offline after `MQTT_PLUGIN_STALE_SECS` (default 180) of
+  silence, with an event.
+- Device registry persisted to `$VYN_DATA_DIR/devices.json`.
+- TLS: top-level `tls`/`ca_cert_path`/`client_*` read as the manifest
+  declares; mTLS client cert + key wired into rustls.
+- `mqtt_device_telemetry` honours `stream`/`since`/`limit`; `protobuf`
+  dropped from `mqtt_publish`'s advertised encodings.
+- `mqtt_connect` takes `password_secret` (vault name, `MQTT_PLUGIN_…`).
+- `network` stays in the manifest: the kernel gates the broker-touching
+  actions on `permission: network` and requires the provider to hold it
+  too, so dropping it would deny them to every caller.
+
 ## Next
 
-- **Manifest/code gaps** — TLS fields are top-level in the schema but read
-  from `params.tls`; mTLS client cert/key are parsed and ignored;
-  `mqtt_device_telemetry` ignores `stream`/`since`/`limit`; `encoding:
-  protobuf` is advertised but rejected; `mqtt_subscribe stream=true` only
-  traces.
-- **Staleness** — mark a device offline when `last_seen` is older than
-  ~2x its reporting interval, not only on LWT.
-- **Vault-first password for `mqtt_connect`** — auto-connect is done; the
-  action still takes a plaintext `password`. Needs a `password_secret` name
-  param, and a kernel client inside `on_message` to call `secret_get`.
-- **Persisted device registry** — survive plugin restarts (`database`).
-- **Events** — telemetry/state changes as `plugin.mqtt.*` events so
-  `automations` can react (INT-09's Zigbee2MQTT/Tasmota use cases).
 - **Firmware** — OTA for `.py`/`.mpy` with rollback (`mqtt_ota_update`
   is declared, firmware answers "not supported"); provisioning AP instead
   of Wi-Fi credentials in `config.json`; only ~17 KB RAM left on ESP8266,
   so freeze modules into a custom build before adding drivers.
-- **Least privilege** — the manifest declares `network`, but the plugin
-  opens its own broker socket (rumqttc, not `network`'s `http_request`).
-  Drop it and keep `secrets` (used by auto-connect); like `email`, it needs
-  `sandbox: false` for the raw socket.
+- **Protobuf payloads** — VDP spec allows them; only JSON is parsed.
+- **Telemetry history** — in memory only (10k points); persist via
+  `database` if anyone needs history across restarts.

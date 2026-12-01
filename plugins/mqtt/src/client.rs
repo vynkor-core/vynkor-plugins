@@ -86,9 +86,30 @@ fn build_transport(tls: Option<&TlsConfig>) -> Result<Transport, MqttError> {
                 roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             }
 
-            let config = rustls::ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+            let builder = rustls::ClientConfig::builder().with_root_certificates(roots);
+            let config = match (&cfg.client_cert_path, &cfg.client_key_path) {
+                (Some(cert_path), Some(key_path)) => {
+                    let cert_pem = std::fs::read(cert_path)
+                        .map_err(|e| MqttError::TlsError(format!("read client cert: {e}")))?;
+                    let chain: Vec<_> = rustls_pemfile::certs(&mut cert_pem.as_slice())
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| MqttError::TlsError(format!("parse client cert: {e}")))?;
+                    if chain.is_empty() {
+                        return Err(MqttError::TlsError(
+                            "client cert file has no certificate".into(),
+                        ));
+                    }
+                    let key_pem = std::fs::read(key_path)
+                        .map_err(|e| MqttError::TlsError(format!("read client key: {e}")))?;
+                    let key = rustls_pemfile::private_key(&mut key_pem.as_slice())
+                        .map_err(|e| MqttError::TlsError(format!("parse client key: {e}")))?
+                        .ok_or_else(|| MqttError::TlsError("client key file has no key".into()))?;
+                    builder
+                        .with_client_auth_cert(chain, key)
+                        .map_err(|e| MqttError::TlsError(format!("client cert/key: {e}")))?
+                }
+                _ => builder.with_no_client_auth(),
+            };
 
             Ok(Transport::Tls(TlsConfiguration::Rustls(Arc::new(config))))
         }

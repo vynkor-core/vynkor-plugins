@@ -27,6 +27,7 @@ The MQTT plugin provides a bridge between Vynkor and IoT devices using the [Vynk
 | `mqtt_publish` | Publish message to topic |
 | `mqtt_subscribe` | Subscribe to topic (R6 streaming) |
 | `mqtt_unsubscribe` | Unsubscribe from topic |
+| `mqtt_last_message` | Last message seen on one exact subscribed topic (optionally only newer than a time) |
 
 ### Devices
 
@@ -51,20 +52,27 @@ the plugin waits for an explicit `mqtt_connect`):
 | `MQTT_PLUGIN_USERNAME` | Broker username |
 | `MQTT_PLUGIN_PASSWORD` | Broker password — only as a fallback, see below |
 | `MQTT_PLUGIN_COMMAND_ALLOWLIST` | Commands `mqtt_device_command` may run unconfirmed |
+| `MQTT_PLUGIN_EVENTS_PER_SEC` | Sustained event rate (burst 100); default 20, `0` = no events |
+| `MQTT_PLUGIN_STALE_SECS` | Silence before a device is marked offline; default 180, `0` = never |
 
-`mqtt_connect` takes the same settings per call, plus TLS files:
+`mqtt_connect` takes the same settings per call, plus TLS:
 
 ```json
 {
   "broker_host": "mqtt.local",
-  "broker_port": 1883,
-  "client_id": "vynkor-mqtt-plugin",
+  "broker_port": 8883,
   "username": "user",
-  "password": "pass",
-  "keepalive_secs": 60,
-  "tls": {"ca_cert_path": "/path/to/ca.pem", "client_cert_path": "...", "client_key_path": "..."}
+  "password_secret": "MQTT_PLUGIN_PASSWORD",
+  "tls": true,
+  "ca_cert_path": "/path/to/ca.pem",
+  "client_cert_path": "/path/to/client.pem",
+  "client_key_path": "/path/to/client.key"
 }
 ```
+
+Any cert path turns TLS on; `tls: true` alone trusts the public web PKI.
+`client_cert_path` and `client_key_path` (mTLS) go together. The older
+nested `"tls": {...}` object still works.
 
 Wrong credentials fail the call. An unreachable broker does not: the call
 returns `connected: false` with `last_error`, and the plugin keeps retrying
@@ -80,8 +88,9 @@ printf %s "$PW" | secrets-provision mqtt MQTT_PLUGIN_PASSWORD  # see plugins/sec
 vyn ... plugin restart secrets                                 # drop its cached vault
 ```
 
-The `password` parameter of `mqtt_connect` is used as given: whoever builds
-that call sees it, so prefer auto-connect.
+`mqtt_connect` takes the password either as `password` (used as given:
+whoever builds the call sees it) or, better, as `password_secret`, the name
+of a vault entry starting with `MQTT_PLUGIN_`, read with `secret_get`.
 
 ### Command allowlist
 
@@ -103,6 +112,30 @@ value, never matches a target rule). Default: `*:get_state,*:ping` (read-only).
 ```
 MQTT_PLUGIN_COMMAND_ALLOWLIST=uesp12e-001:set_pin:led_d1,uesp12e-001:toggle_pin:led_d1,*:get_state,*:ping
 ```
+
+## Events
+
+With `PERMISSION_EVENT_PUBLISH` the plugin publishes to the kernel bus, so
+`automations` and other plugins can react (fire-and-forget, rate-limited;
+`mqtt_status` counts sent and dropped events):
+
+| Event | Payload | When |
+|---|---|---|
+| `plugin.mqtt.device_status` | `{device_id, online, device_type, reason}` | a VDP device goes online/offline: `status` message, first `telemetry` after being offline, or `stale` (silent for `MQTT_PLUGIN_STALE_SECS`) |
+| `plugin.mqtt.telemetry` | `{device_id, stream, data, timestamp}` | every VDP telemetry message |
+| `plugin.mqtt.message` | `{topic, subscription, payload, encoding, size}` | a message on a filter subscribed with `stream: true` (default); payloads over 16 KiB carry `truncated: true` instead |
+
+`stream: false` subscriptions emit nothing but still fill the
+`mqtt_last_message` cache (last message per topic, 512 topics, 16 KiB
+each). That is how `home` reads Zigbee2MQTT state: subscribe to the device
+topic, publish `<device>/get`, then ask for the message newer than the
+publish time.
+
+## Device registry
+
+VDP devices seen on `vynkor/+/status` and `vynkor/+/telemetry` are saved to
+`$VYN_DATA_DIR/devices.json` (0600) and restored on start, offline until
+they report again.
 
 ## Quick Start
 
@@ -154,13 +187,18 @@ vynkor/{device_id}/status       — online/offline (LWT)
 
 ## Permissions
 
-Requires `PERMISSION_NETWORK` (for MQTT connection) and optionally `PERMISSION_SECRETS` (for password vault).
+`PERMISSION_NETWORK`, `PERMISSION_SECRETS` (broker password from the
+vault) and `PERMISSION_EVENT_PUBLISH` (events). `mqtt_connect`,
+`mqtt_publish`, `mqtt_subscribe`, the device commands and OTA declare
+`permission: network`, so the kernel only routes them from callers that
+hold `PERMISSION_NETWORK` — and requires this plugin to hold it as well.
+The broker connection is the plugin's own socket, so run it with
+`sandbox: false` (a sandboxed plugin has no network access).
 
 ## Status
 
-**Stage:** MVP (Phase 1)  
-**Actions:** 12 registered  
-**Streaming:** Supported via R6
+**Version:** 0.2.0  
+**Actions:** 13 registered
 
 ## See Also
 

@@ -23,14 +23,24 @@ pub async fn handle_connect(
             format!("vynkor-mqtt-{}", uuid::Uuid::new_v4().simple())
         });
     let username = params["username"].as_str();
-    let password = params["password"].as_str();
+    let mut password = params["password"].as_str().map(String::from);
+    if let Some(name) = params["password_secret"].as_str() {
+        if password.is_some() {
+            return Err(MqttError::InvalidParams(
+                "give password or password_secret, not both".into(),
+            ));
+        }
+        let rpc = plugin.rpc.as_ref().ok_or_else(|| {
+            MqttError::InvalidParams("password_secret needs the kernel (secrets plugin)".into())
+        })?;
+        password = Some(
+            crate::credentials::named_secret(rpc, name)
+                .await
+                .map_err(MqttError::InvalidParams)?,
+        );
+    }
     let keepalive = params["keepalive_secs"].as_u64().unwrap_or(60) as u16;
-
-    let tls = params.get("tls").map(|tls_val| crate::client::TlsConfig {
-        ca_cert_path: tls_val["ca_cert_path"].as_str().map(String::from),
-        client_cert_path: tls_val["client_cert_path"].as_str().map(String::from),
-        client_key_path: tls_val["client_key_path"].as_str().map(String::from),
-    });
+    let tls = tls_config(&params)?;
 
     // Close the previous session first: with an explicit client_id the old
     // and new connection would otherwise keep kicking each other off.
@@ -43,7 +53,7 @@ pub async fn handle_connect(
         broker_port,
         &client_id,
         username,
-        password,
+        password.as_deref(),
         keepalive,
         tls,
     )
@@ -72,6 +82,47 @@ pub async fn handle_connect(
         "broker": format!("{host}:{port}"),
         "last_error": last_error,
     }))
+}
+
+/// TLS from the top-level `tls` / `ca_cert_path` / `client_cert_path` /
+/// `client_key_path` fields (the manifest's shape), or the older nested
+/// `tls: {...}` object. Any path implies TLS; `tls: true` alone uses the
+/// public web PKI roots. A client cert needs its key and vice versa.
+pub(crate) fn tls_config(params: &Value) -> Result<Option<crate::client::TlsConfig>, MqttError> {
+    let src = if params["tls"].is_object() {
+        &params["tls"]
+    } else {
+        params
+    };
+    let path = |k: &str| -> Result<Option<String>, MqttError> {
+        match &src[k] {
+            Value::Null => Ok(None),
+            Value::String(s) if !s.trim().is_empty() => Ok(Some(s.clone())),
+            _ => Err(MqttError::InvalidParams(format!(
+                "{k} must be a non-empty path"
+            ))),
+        }
+    };
+    let cfg = crate::client::TlsConfig {
+        ca_cert_path: path("ca_cert_path")?,
+        client_cert_path: path("client_cert_path")?,
+        client_key_path: path("client_key_path")?,
+    };
+    if cfg.client_cert_path.is_some() != cfg.client_key_path.is_some() {
+        return Err(MqttError::InvalidParams(
+            "client_cert_path and client_key_path go together".into(),
+        ));
+    }
+    let flag = match &params["tls"] {
+        Value::Bool(b) => *b,
+        Value::Object(_) => true,
+        Value::Null => false,
+        _ => return Err(MqttError::InvalidParams("tls must be a boolean".into())),
+    };
+    let any_path = cfg.ca_cert_path.is_some()
+        || cfg.client_cert_path.is_some()
+        || cfg.client_key_path.is_some();
+    Ok((flag || any_path).then_some(cfg))
 }
 
 pub async fn handle_disconnect(
@@ -151,20 +202,32 @@ pub async fn handle_subscribe(
 
     client.subscribe(topic, qos).await?;
 
+    let stream = params["stream"].as_bool().unwrap_or(true);
     let mut rx = plugin.stream_manager.add_subscription(topic, qos).await;
+    let events = plugin.events.clone();
+    let filter = topic.to_string();
     tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            tracing::trace!(
-                topic = %msg.topic,
-                payload_len = msg.payload.len(),
-                "stream message"
-            );
+            if !stream {
+                continue;
+            }
+            let size = msg.payload.len();
+            let mut ev = json!({ "topic": msg.topic, "subscription": filter, "size": size });
+            if size <= crate::MAX_LAST_PAYLOAD {
+                let (payload, encoding) = crate::encode_payload(&msg.payload);
+                ev["payload"] = json!(payload);
+                ev["encoding"] = json!(encoding);
+            } else {
+                ev["truncated"] = json!(true);
+            }
+            events.emit("message", ev);
         }
     });
 
     Ok(json!({
         "subscribed": true,
-        "subscription_id": topic
+        "subscription_id": topic,
+        "stream": stream,
     }))
 }
 
@@ -208,8 +271,59 @@ pub async fn handle_status(plugin: &MqttPlugin, _params_json: &[u8]) -> Result<V
         "uptime_ms": uptime_ms,
         "subscriptions": subscriptions,
         "messages_sent": plugin.messages_sent,
-        "messages_received": plugin.registry().messages_received
+        "messages_received": plugin.registry().messages_received,
+        "events_enabled": plugin.events.enabled(),
+        "events_sent": plugin.events.counters().0,
+        "events_dropped": plugin.events.counters().1,
     }))
+}
+
+/// The last message seen on one exact topic (any topic this plugin is
+/// subscribed to), optionally only if newer than `newer_than_ms`.
+pub async fn handle_last_message(
+    plugin: &MqttPlugin,
+    params_json: &[u8],
+) -> Result<Value, MqttError> {
+    let params: Value =
+        serde_json::from_slice(params_json).map_err(|e| MqttError::InvalidParams(e.to_string()))?;
+    let topic = params["topic"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| MqttError::InvalidParams("topic is required".into()))?;
+    if topic.contains(['+', '#']) {
+        return Err(MqttError::InvalidParams(
+            "topic must be exact, without + or # wildcards".into(),
+        ));
+    }
+    let newer_than = match &params["newer_than_ms"] {
+        Value::Null => 0,
+        v => v
+            .as_u64()
+            .ok_or_else(|| MqttError::InvalidParams("newer_than_ms must be an integer".into()))?,
+    };
+    let reg = plugin.registry();
+    let Some(m) = reg
+        .last
+        .get(topic)
+        .filter(|m| m.received_at_ms > newer_than)
+    else {
+        return Ok(json!({ "found": false, "topic": topic }));
+    };
+    let mut out = json!({
+        "found": true,
+        "topic": topic,
+        "received_at_ms": m.received_at_ms,
+        "size": m.size,
+    });
+    match &m.payload {
+        Some(bytes) => {
+            let (payload, encoding) = crate::encode_payload(bytes);
+            out["payload"] = json!(payload);
+            out["encoding"] = json!(encoding);
+        }
+        None => out["truncated"] = json!(true),
+    }
+    Ok(out)
 }
 
 pub async fn handle_device_list(
@@ -387,11 +501,20 @@ pub async fn handle_device_telemetry(
         .as_str()
         .ok_or_else(|| MqttError::InvalidParams("device_id is required".into()))?;
 
-    let telemetry: Vec<Value> = plugin
-        .registry()
+    let stream = params["stream"].as_str();
+    let since = params["since"].as_u64().unwrap_or(0);
+    let limit = params["limit"].as_u64().unwrap_or(100).clamp(1, 1000) as usize;
+    let reg = plugin.registry();
+    let matching: Vec<&crate::TelemetryPoint> = reg
         .telemetry
         .iter()
         .filter(|t| t.device_id == device_id)
+        .filter(|t| stream.is_none_or(|s| t.stream == s))
+        .filter(|t| t.timestamp >= since)
+        .collect();
+    // Newest `limit` points, oldest first.
+    let telemetry: Vec<Value> = matching[matching.len().saturating_sub(limit)..]
+        .iter()
         .map(|t| {
             json!({
                 "timestamp": t.timestamp,
@@ -680,6 +803,92 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tls_config_shapes() {
+        assert!(tls_config(&json!({})).unwrap().is_none());
+        let t = tls_config(&json!({"tls": true})).unwrap().unwrap();
+        assert!(t.ca_cert_path.is_none());
+        let t = tls_config(&json!({"ca_cert_path": "/ca.pem"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.ca_cert_path.as_deref(), Some("/ca.pem"));
+        let t = tls_config(&json!({"tls": {"client_cert_path": "/c", "client_key_path": "/k"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.client_key_path.as_deref(), Some("/k"));
+        assert!(tls_config(&json!({"client_cert_path": "/c"})).is_err());
+        assert!(tls_config(&json!({"tls": "yes"})).is_err());
+        assert!(tls_config(&json!({"tls": false})).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn telemetry_filters() {
+        let plugin = MqttPlugin::new();
+        {
+            let mut reg = plugin.registry();
+            for (ts, stream) in [(10, "a"), (20, "b"), (30, "a"), (40, "a")] {
+                reg.telemetry.push(crate::TelemetryPoint {
+                    device_id: "d".into(),
+                    timestamp: ts,
+                    stream: stream.into(),
+                    data: json!({"ts": ts}),
+                });
+            }
+        }
+        let ts = |p: Value| -> Vec<u64> {
+            p["telemetry"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["timestamp"].as_u64().unwrap())
+                .collect()
+        };
+        let all = handle_device_telemetry(&plugin, br#"{"device_id":"d"}"#)
+            .await
+            .unwrap();
+        assert_eq!(ts(all), [10, 20, 30, 40]);
+        let a = handle_device_telemetry(&plugin, br#"{"device_id":"d","stream":"a","since":20}"#)
+            .await
+            .unwrap();
+        assert_eq!(ts(a), [30, 40]);
+        let last = handle_device_telemetry(&plugin, br#"{"device_id":"d","limit":2}"#)
+            .await
+            .unwrap();
+        assert_eq!(ts(last), [30, 40]);
+    }
+
+    #[tokio::test]
+    async fn last_message_params() {
+        let plugin = MqttPlugin::new();
+        let r = handle_last_message(&plugin, br#"{"topic":"a/b"}"#)
+            .await
+            .unwrap();
+        assert_eq!(r["found"], false);
+        assert!(handle_last_message(&plugin, br#"{"topic":"a/#"}"#)
+            .await
+            .is_err());
+        assert!(handle_last_message(&plugin, br#"{}"#).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn password_secret_needs_kernel_and_excludes_password() {
+        let mut plugin = MqttPlugin::new();
+        let e = handle_connect(
+            &mut plugin,
+            br#"{"broker_host":"127.0.0.1","password":"p","password_secret":"MQTT_PLUGIN_X"}"#,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("not both"), "{e}");
+        let e = handle_connect(
+            &mut plugin,
+            br#"{"broker_host":"127.0.0.1","password_secret":"MQTT_PLUGIN_X"}"#,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("needs the kernel"), "{e}");
+    }
+
     mod live {
         use super::*;
         use crate::policy::CommandPolicy;
@@ -706,6 +915,65 @@ mod tests {
             };
             assert!(wait_port(port, true).await, "broker did not open its port");
             Some((broker, port))
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn subscribed_messages_become_events_and_last_message() {
+            let Some((_broker, port)) = live_broker().await else {
+                return;
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            let mut plugin = MqttPlugin::new();
+            plugin.events = crate::events::EventSink::new(tx, 100.0);
+            let params =
+                json!({"broker_host": "127.0.0.1", "broker_port": port, "client_id": "ev-sut"});
+            handle_connect(&mut plugin, params.to_string().as_bytes())
+                .await
+                .unwrap();
+            handle_subscribe(&mut plugin, br#"{"topic":"zigbee2mqtt/+"}"#)
+                .await
+                .unwrap();
+            handle_subscribe(&mut plugin, br#"{"topic":"quiet/x","stream":false}"#)
+                .await
+                .unwrap();
+            let before = crate::unix_millis();
+            let pubr = handle_publish(
+                &mut plugin,
+                br#"{"topic":"zigbee2mqtt/lamp","payload":"{\"state\":\"ON\"}"}"#,
+            );
+            pubr.await.unwrap();
+            handle_publish(&mut plugin, br#"{"topic":"quiet/x","payload":"hush"}"#)
+                .await
+                .unwrap();
+            let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .expect("message event")
+                .unwrap();
+            assert_eq!(ev.kind, "message");
+            assert_eq!(ev.payload["topic"], "zigbee2mqtt/lamp");
+            assert_eq!(ev.payload["subscription"], "zigbee2mqtt/+");
+            assert_eq!(ev.payload["payload"], r#"{"state":"ON"}"#);
+            let mut quiet = None;
+            for _ in 0..50 {
+                let r = handle_last_message(&plugin, br#"{"topic":"quiet/x"}"#)
+                    .await
+                    .unwrap();
+                if r["found"] == true {
+                    quiet = Some(r);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let quiet = quiet.expect("quiet/x cached");
+            assert_eq!(quiet["payload"], "hush");
+            assert!(quiet["received_at_ms"].as_u64().unwrap() >= before);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(rx.try_recv().is_err(), "stream:false emits no event");
+            let newer = json!({"topic": "quiet/x", "newer_than_ms": quiet["received_at_ms"]});
+            let r = handle_last_message(&plugin, newer.to_string().as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(r["found"], false);
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
