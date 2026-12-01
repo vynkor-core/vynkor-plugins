@@ -16,6 +16,10 @@ event deliveries; actions are kernel-routed action calls.
 
 - **Trigger** — fully-qualified event type; must be in the operator's
   `AUTOMATIONS_PLUGIN_EVENT_TYPES` (default-deny).
+  Kernels that allowlist subscriptions also need the same types (or a
+  pattern such as `plugin.presence.*`) in the plugin's drop-in under
+  `allowed_events:`; otherwise the kernel drops the subscription and logs
+  `subscription refused`.
 - **Conditions** — up to 8 JSON-pointer equality checks against the event
   payload (AND); empty = always fire.
 - **Templating** — string values in `action.params_json` may hold

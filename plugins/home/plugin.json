@@ -1,6 +1,6 @@
 {
   "plugin_id": "home",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "permissions": [
     "PERMISSION_HOME",
     "PERMISSION_NETWORK",
@@ -11,7 +11,9 @@
     "max": "*"
   },
   "binary": "home",
-  "events": [],
+  "events": [
+    "plugin.mqtt.message"
+  ],
   "files": [
     "home",
     "plugin.json"

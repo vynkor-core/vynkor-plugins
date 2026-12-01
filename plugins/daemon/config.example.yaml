@@ -41,6 +41,9 @@ DAEMON_PLUGIN_STREAM_ID=7
 # plugin.<slug>.*). `stt` for the standalone plugin, `speech` for the merged
 # one. mic's MIC_PLUGIN_IPC_TARGETS must list the same slug — otherwise the
 # kernel drops the audio and every turn fails with "no audio buffered".
+# plugin.json allows the VAD events of `stt`; with another slug, add
+# plugin.<slug>.stt_speech_started / _ended to the drop-in's
+# `allowed_events:` (kernels that allowlist subscriptions).
 DAEMON_PLUGIN_STT_TARGET=stt
 
 # Speech output (tts_synthesize → sound_play). sherpa is fully offline;

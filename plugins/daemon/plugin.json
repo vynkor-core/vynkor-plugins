@@ -1,6 +1,6 @@
 {
   "plugin_id": "daemon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_AUDIO",
     "PERMISSION_EVENT_PUBLISH"
@@ -10,7 +10,12 @@
     "max": "*"
   },
   "binary": "daemon",
-  "events": [],
+  "events": [
+    "plugin.stt.stt_speech_started",
+    "plugin.stt.stt_speech_ended",
+    "plugin.hotkey.hotkey_pressed",
+    "plugin.hotkey.hotkey_released"
+  ],
   "files": [
     "daemon",
     "plugin.json"
