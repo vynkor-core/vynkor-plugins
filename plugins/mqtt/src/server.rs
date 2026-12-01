@@ -1,28 +1,23 @@
-//! The serve loop.
+//! The serve loop, on `vynkor-plugin-runtime`.
 //!
-//! One task owns the `VynkorClient`. Action requests run in spawned tasks
-//! that take the plugin lock one at a time (actions stay sequential, as
-//! before), so the loop keeps answering pings and routing replies while a
-//! device command waits on its device. The same loop forwards:
+//! Action requests run in their own tasks and take the plugin lock one at a
+//! time (actions stay sequential), so pings and replies keep flowing while
+//! a device command waits on its device. Alongside run:
 //!
-//! - events from the consumer / streams / staleness ticker as
-//!   fire-and-forget `EventPublish` envelopes;
-//! - [`Rpc`] calls (`secret_get`) as outbound `ActionRequest`s.
+//! - the event forwarder: rate-limited events from the consumer, streams
+//!   and staleness ticker go out as fire-and-forget `EventPublish`;
+//! - auto-connect on start, and the staleness / persistence ticker.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot, Mutex};
-use vynkor_sdk::proto::{
-    envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, EventPublish, Pong,
-};
+use tokio::sync::{mpsc, Mutex};
 use vynkor_sdk::{VynkorClient, VynkorError};
 
 use crate::events::{Event, EventSink};
-use crate::kernel::{Rpc, RpcCall};
-use crate::{actions, credentials, manifest, unix_millis, unix_secs, MqttPlugin, PLUGIN_ID};
+use crate::kernel::Rpc;
+use crate::{actions, credentials, manifest, unix_secs, MqttPlugin, PLUGIN_ID};
 
 pub const STALE_ENV: &str = "MQTT_PLUGIN_STALE_SECS";
 /// A device that sent nothing for this long is marked offline. VDP firmware
@@ -38,37 +33,6 @@ fn stale_secs() -> u64 {
         .unwrap_or(DEFAULT_STALE_SECS)
 }
 
-fn response(action_id: String, result: Result<Value, String>) -> Envelope {
-    let (status, data_json, error) = match result {
-        Ok(v) => (
-            ActionStatus::ActionOk,
-            v.to_string().into_bytes(),
-            String::new(),
-        ),
-        Err(e) => (ActionStatus::ActionError, Vec::new(), e),
-    };
-    Envelope {
-        payload: Some(envelope::Payload::ActionResponse(ActionResponse {
-            action_id,
-            status: status as i32,
-            data_json,
-            error,
-        })),
-        ..Default::default()
-    }
-}
-
-fn event_envelope(e: Event) -> Envelope {
-    Envelope {
-        payload: Some(envelope::Payload::EventPublish(EventPublish {
-            event_type: e.kind.to_string(),
-            payload_json: e.payload.to_string().into_bytes(),
-        })),
-        ..Default::default()
-    }
-}
-
-/// Startup auto-connect from `MQTT_PLUGIN_BROKER_*`, password vault-first.
 async fn auto_connect(plugin: Arc<Mutex<MqttPlugin>>, rpc: Rpc) {
     let Ok(host) = std::env::var("MQTT_PLUGIN_BROKER_HOST") else {
         return;
@@ -117,25 +81,30 @@ async fn maintenance(
 }
 
 /// Register, then serve until the kernel shuts us down or disconnects.
-pub async fn serve(mut client: VynkorClient, mut plugin: MqttPlugin) -> Result<(), VynkorError> {
-    let jwt_token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
-    let ack = client
-        .register_full(PLUGIN_ID, crate::PLUGIN_VERSION, manifest(), &jwt_token)
-        .await?;
-    if !ack.accepted {
-        return Err(VynkorError::PermissionDenied(format!(
-            "registration rejected: {}",
-            ack.reject_reason
-        )));
-    }
-    tracing::info!("registered with kernel");
+struct MqttHandler(Arc<Mutex<MqttPlugin>>);
 
-    let (out_tx, mut out_rx) = mpsc::channel::<Envelope>(64);
-    let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(256);
-    let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
-    let rpc = Rpc::new(rpc_tx);
+#[async_trait::async_trait]
+impl vynkor_plugin_runtime::Handler for MqttHandler {
+    async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        let mut p = self.0.lock().await;
+        crate::handle_action(action, params, &mut p)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Forwards rate-limited events from the [`EventSink`] to the kernel.
+async fn forward_events(mut rx: mpsc::Receiver<Event>, kernel: vynkor_plugin_runtime::Kernel) {
+    while let Some(e) = rx.recv().await {
+        if !kernel.publish(e.kind, &e.payload) {
+            tracing::debug!(kind = e.kind, "event dropped: outbound queue full");
+        }
+    }
+}
+
+pub async fn serve(client: VynkorClient, mut plugin: MqttPlugin) -> Result<(), VynkorError> {
+    let (ev_tx, ev_rx) = mpsc::channel::<Event>(256);
     plugin.events = EventSink::new(ev_tx, EventSink::rate_from_env());
-    plugin.rpc = Some(rpc.clone());
 
     let path = crate::registry_path();
     if let Some(p) = &path {
@@ -147,103 +116,53 @@ pub async fn serve(mut client: VynkorClient, mut plugin: MqttPlugin) -> Result<(
     }
     let registry = plugin.registry.clone();
     let events = plugin.events.clone();
-    let plugin = Arc::new(Mutex::new(plugin));
-
-    let connect = tokio::spawn(auto_connect(plugin.clone(), rpc));
-    let ticker = tokio::spawn(maintenance(registry.clone(), events, path.clone()));
-
-    let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
-        HashMap::new();
-    let mut seq: u64 = 0;
-    loop {
-        tokio::select! {
-            env = client.recv() => {
-                let Ok(env) = env else { break };
-                match env.payload {
-                    Some(envelope::Payload::Ping(p)) => {
-                        let pong = Envelope {
-                            payload: Some(envelope::Payload::Pong(Pong {
-                                original_timestamp: p.timestamp,
-                                server_timestamp: unix_millis(),
-                            })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", pong).await;
-                    }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
-                    Some(envelope::Payload::Event(e)) => {
-                        let _ = client.ack_event(&e.event_id).await;
-                    }
-                    Some(envelope::Payload::EventPublishAck(_)) => {}
-                    Some(envelope::Payload::ActionRequest(req)) => {
-                        let plugin = plugin.clone();
-                        let out = out_tx.clone();
-                        tokio::spawn(async move {
-                            let mut p = plugin.lock().await;
-                            let r = crate::handle_action(&req.action, &req.params_json, &mut p)
-                                .await
-                                .map_err(|e| e.to_string());
-                            drop(p);
-                            let _ = out.send(response(req.action_id, r)).await;
-                        });
-                    }
-                    Some(envelope::Payload::ActionResponse(resp)) => {
-                        if let Some((action, reply)) = pending.remove(&resp.action_id) {
-                            let r = if resp.status == ActionStatus::ActionOk as i32 {
-                                serde_json::from_slice::<Value>(&resp.data_json)
-                                    .map_err(|e| format!("{action}: malformed reply: {e}"))
-                            } else {
-                                Err(format!("{action} failed: {}", resp.error))
-                            };
-                            let _ = reply.send(r);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Some(env) = out_rx.recv() => { let _ = client.send("kernel", env).await; }
-            Some(ev) = ev_rx.recv() => { let _ = client.send("kernel", event_envelope(ev)).await; }
-            Some(call) = rpc_rx.recv() => {
-                seq += 1;
-                let action_id = format!("mqtt-rpc-{seq}");
-                pending.retain(|_, (_, tx)| !tx.is_closed());
-                pending.insert(action_id.clone(), (call.action.clone(), call.reply));
-                let env = Envelope {
-                    payload: Some(envelope::Payload::ActionRequest(ActionRequest {
-                        action_id,
-                        action: call.action,
-                        params_json: call.params.to_string().into_bytes(),
-                        timeout_ms: call.timeout_ms,
-                        ..Default::default()
-                    })),
-                    ..Default::default()
-                };
-                let _ = client.send("kernel", env).await;
-            }
-        }
+    let reg = vynkor_plugin_runtime::Registration {
+        plugin_id: PLUGIN_ID,
+        version: crate::PLUGIN_VERSION,
+        manifest: manifest(),
+    };
+    let mut tasks = Vec::new();
+    let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
+        tracing::info!("registered with kernel");
+        let rpc = Rpc::new(kernel.clone());
+        plugin.rpc = Some(rpc.clone());
+        let plugin = Arc::new(Mutex::new(plugin));
+        tasks.push(tokio::spawn(forward_events(ev_rx, kernel)));
+        tasks.push(tokio::spawn(auto_connect(plugin.clone(), rpc)));
+        tasks.push(tokio::spawn(maintenance(
+            registry.clone(),
+            events,
+            path.clone(),
+        )));
+        Arc::new(MqttHandler(plugin))
+    })
+    .await?;
+    for t in tasks {
+        t.abort();
     }
-    connect.abort();
-    ticker.abort();
     if let Some(p) = &path {
         let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
         if reg.dirty {
             let _ = reg.save(p);
         }
     }
-    if let Ok(mut p) = tokio::time::timeout(Duration::from_secs(2), plugin.lock()).await {
+    if let Ok(mut p) = tokio::time::timeout(Duration::from_secs(2), served.handler.0.lock()).await {
         if let Some(c) = p.client.take() {
             c.disconnect().await;
         }
     }
     tracing::info!("shutting down");
-    Ok(())
+    served.exit()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::net::UnixStream;
-    use vynkor_sdk::proto::{Ping, PluginRegisterAck};
+    use vynkor_plugin_runtime::response;
+    use vynkor_sdk::proto::{
+        envelope, ActionRequest, ActionStatus, Envelope, Ping, PluginRegisterAck,
+    };
 
     /// mqtt_connect with password_secret round-trips secret_get through the
     /// loop, and pings are answered while that action waits on the vault.
