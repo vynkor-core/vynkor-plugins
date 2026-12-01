@@ -91,7 +91,7 @@ fn event_envelope(event_type: &str, payload: &Value) -> Envelope {
     }
 }
 
-async fn serve(mut client: VynkorClient, config: Config, mut global_event_rx: mpsc::Receiver<telegram_plugin::EventToPublish>) -> Result<(), VynkorError> {
+async fn register(client: &mut VynkorClient) -> Result<(), VynkorError> {
     let jwt_token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
     let ack = client
         .register_full(PLUGIN_ID, PLUGIN_VERSION, manifest(), &jwt_token)
@@ -102,6 +102,34 @@ async fn serve(mut client: VynkorClient, config: Config, mut global_event_rx: mp
             ack.reject_reason
         )));
     }
+    Ok(())
+}
+
+/// Read each account's api_hash from the `secrets` vault (`secret_get`,
+/// name `TELEGRAM_PLUGIN_API_HASH_<ID>`). Runs right after registration,
+/// before the serve loop owns the connection, so `send_action` can wait for
+/// its reply directly. A missing `secrets` plugin just means env only.
+async fn vault_hashes(client: &mut VynkorClient, config: &Config) -> std::collections::HashMap<String, String> {
+    let mut found = std::collections::HashMap::new();
+    for a in &config.accounts {
+        let params = serde_json::json!({ "name": Config::api_hash_handle(&a.id) }).to_string();
+        match client.send_action("secret_get", params.as_bytes(), 5_000).await {
+            Ok(resp) if resp.status == ActionStatus::ActionOk as i32 => {
+                let v: serde_json::Value = serde_json::from_slice(&resp.data_json).unwrap_or_default();
+                if v["found"].as_bool() == Some(true) {
+                    if let Some(h) = v["value"].as_str() {
+                        found.insert(a.id.clone(), h.to_string());
+                    }
+                }
+            }
+            Ok(resp) => tracing::debug!(account = %a.id, error = %resp.error, "secret_get refused; using env"),
+            Err(e) => tracing::debug!(account = %a.id, "secret_get unavailable ({e}); using env"),
+        }
+    }
+    found
+}
+
+async fn serve(mut client: VynkorClient, config: Config, mut global_event_rx: mpsc::Receiver<telegram_plugin::EventToPublish>) -> Result<(), VynkorError> {
     tracing::info!(
         accounts = ?config.accounts.iter().map(|a| &a.id).collect::<Vec<_>>(),
         "registered"
@@ -160,7 +188,52 @@ async fn main() -> Result<(), VynkorError> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let mut config = Config::from_env();
-    let updates_receivers = match config.connect_all().await {
+    // Register first so the api_hash can come from the vault before any
+    // account connects.
+    let mut client = VynkorClient::connect_from_env().await?;
+    register(&mut client).await?;
+    let vault = vault_hashes(&mut client, &config).await;
+    for id in config.apply_vault_hashes(&vault) {
+        tracing::warn!(account = %id, "no api_hash in the vault or env; account skipped");
+    }
+    // The plugin is registered now, so the kernel's watchdog expects pongs
+    // (deadline: interval + timeout, 40 s by default) while MTProto connects,
+    // which can take longer on a blocked DC. Keep answering pings, and turn
+    // early action calls away instead of leaving them to time out.
+    let connected = {
+        let connect = config.connect_all();
+        tokio::pin!(connect);
+        loop {
+            tokio::select! {
+                r = &mut connect => break r,
+                env = client.recv() => match env {
+                    Ok(env) => match env.payload {
+                        Some(envelope::Payload::Ping(ping)) => {
+                            let pong = Envelope { payload: Some(envelope::Payload::Pong(Pong {
+                                original_timestamp: ping.timestamp,
+                                server_timestamp: unix_millis(),
+                            })), ..Default::default() };
+                            let _ = client.send("kernel", pong).await;
+                        }
+                        Some(envelope::Payload::ActionRequest(req)) => {
+                            let reply = action_response(
+                                req.action_id,
+                                ActionStatus::ActionError,
+                                Vec::new(),
+                                "ERR_TELEGRAM_STARTING: accounts are still connecting; retry in a few seconds".into(),
+                            );
+                            let _ = client.send("kernel", reply).await;
+                        }
+                        Some(envelope::Payload::Event(e)) => { let _ = client.ack_event(&e.event_id).await; }
+                        Some(envelope::Payload::PluginShutdown(_)) => return Ok(()),
+                        _ => {}
+                    },
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    let updates_receivers = match connected {
         Ok(rx) => rx,
         Err(e) => {
             tracing::error!("failed to connect telegram accounts: {e}");
@@ -179,7 +252,6 @@ async fn main() -> Result<(), VynkorError> {
         }
     }
 
-    let client = VynkorClient::connect_from_env().await?;
     serve(client, config, global_event_rx).await
 }
 
