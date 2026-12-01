@@ -1425,6 +1425,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "input-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3551,6 +3562,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dcd9d09a39985f5344844e66b0c530a33843579125f23e21e9f0f220850f22a"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wifi-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-dbus-connect",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+ "zbus",
+ "zvariant",
 ]
 
 [[package]]

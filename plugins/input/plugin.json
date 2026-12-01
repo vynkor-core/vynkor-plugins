@@ -1,0 +1,263 @@
+{
+  "plugin_id": "input",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_INPUT"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.4",
+    "max": "*"
+  },
+  "binary": "input",
+  "events": [],
+  "files": [
+    "input",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "input_status",
+      "description": "Report the graphical session (wayland/x11) and which tools are available for keyboard and pointer input. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keyboard": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pointer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "keyboard",
+          "pointer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "input_type",
+      "description": "Type text into whatever window has keyboard focus, as if the user typed it (up to 2000 characters). Focus the right window first (window_focus). Anything typed into a terminal or form is acted on.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "text"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "typed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "typed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "input_key",
+      "description": "Press a key or shortcut in the focused window: keys like ctrl+c, ctrl+shift+t, alt+F4, Return, Escape, Left (modifiers ctrl/shift/alt/super), optionally repeated (repeat 1..50).",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "keys"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "pressed": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pressed",
+          "repeat"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "input_click",
+      "description": "Click a mouse button (left/right/middle, default left), optionally after moving the pointer to absolute screen coordinates x,y.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ]
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "clicked": {
+            "type": "string"
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "clicked"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "input_move",
+      "description": "Move the mouse pointer to absolute screen coordinates x,y, or by x,y when relative=true. Does not click.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          },
+          "relative": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          },
+          "relative": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "relative"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "input_scroll",
+      "description": "Scroll the mouse wheel under the pointer by steps (-50..50, positive scrolls down).",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "integer",
+            "minimum": -50,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "steps"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "scrolled": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scrolled"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+  }
+}

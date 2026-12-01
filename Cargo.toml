@@ -55,6 +55,7 @@ members = [
     "plugins/filesystem",
     "plugins/github",
     "plugins/hotkey",
+    "plugins/input",
     "plugins/launcher",
     "plugins/library",
     "plugins/media",
@@ -77,5 +78,6 @@ members = [
     "plugins/tts",
     "plugins/uptime",
     "plugins/weather",
+    "plugins/wifi",
     "plugins/window",
 ]

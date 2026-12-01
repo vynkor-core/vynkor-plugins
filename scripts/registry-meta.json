@@ -178,6 +178,18 @@
     ],
     "status": "stable"
   },
+  "input": {
+    "name": "Input",
+    "description": "Type text, press shortcuts and click for the agent (wtype/ydotool/xdotool), every keystroke confirmed.",
+    "category": "desktop",
+    "tags": [
+      "input",
+      "keyboard",
+      "mouse",
+      "automation"
+    ],
+    "status": "stable"
+  },
   "launcher": {
     "name": "Launcher",
     "description": "Launch desktop apps and Steam games by name.",
@@ -468,6 +480,17 @@
     "tags": [
       "weather",
       "forecast"
+    ],
+    "status": "stable"
+  },
+  "wifi": {
+    "name": "Wi-Fi",
+    "description": "Scan, connect, disconnect and toggle Wi-Fi through NetworkManager; passwords stay in NetworkManager.",
+    "category": "system",
+    "tags": [
+      "wifi",
+      "network",
+      "networkmanager"
     ],
     "status": "stable"
   },
