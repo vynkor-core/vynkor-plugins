@@ -105,6 +105,7 @@ impl SessionPool {
                 )
             })?,
         );
+        crate::session_dir::restrict_file(std::path::Path::new(&account.session_path));
         let proxy_url = std::env::var("TELEGRAM_PLUGIN_PROXY_URL")
             .ok()
             .filter(|s| !s.trim().is_empty());

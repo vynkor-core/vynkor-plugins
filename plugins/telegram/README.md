@@ -66,7 +66,7 @@ TELEGRAM_PLUGIN_PROXY_URL=socks5://127.0.0.1:1080   # optional, all accounts
 |---|---|---|
 | `TELEGRAM_PLUGIN_ACCOUNTS` | `default` | Comma-separated account ids. |
 | `TELEGRAM_PLUGIN_API_ID_<ID>` / `_API_HASH_<ID>` / `_PHONE_<ID>` | — | Per-account credentials. `<ID>` is the account id **upper-cased** (`default` → `_DEFAULT`); a lower-case suffix is silently ignored. `TG_API_ID` / `TG_API_HASH` are a shared fallback. |
-| `TELEGRAM_PLUGIN_SESSION_DIR` | `/tmp` | Where `<account>.session` (SQLite) lives. Use an absolute path — the plugin does not expand `~` — and never leave the `/tmp` default in production: a session file is a logged-in account. |
+| `TELEGRAM_PLUGIN_SESSION_DIR` | `$VYN_DATA_DIR/telegram`, else `$XDG_DATA_HOME/vyn/telegram`, else `~/.local/share/vyn/telegram` | Where `<account>.session` (SQLite) lives — a session file is a logged-in account. A dir the plugin creates is 0700 and session files are kept 0600; a leading `~/` is expanded; a dir every user can write to (without the sticky bit) is refused. A session left in `/tmp` by the pre-0.1.1 default is copied over once. |
 | `TELEGRAM_PLUGIN_PROXY_URL` | — | SOCKS5 proxy for every account (see "Unreachable DC"). |
 
 Credentials come from env only — the plugin declares `PERMISSION_SECRETS`
