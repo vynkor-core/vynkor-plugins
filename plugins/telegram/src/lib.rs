@@ -84,7 +84,9 @@ impl Config {
                 );
             }
             let session_path = format!("{}/{}.session", session_dir, id);
-            if api_id != 0 && !api_hash.is_empty() {
+            // An empty api_hash may still come from the vault
+            // (apply_vault_hashes); incomplete accounts are dropped there.
+            if api_id != 0 {
                 accounts.push(AccountConfig {
                     id: id.clone(),
                     api_id,
@@ -106,6 +108,39 @@ impl Config {
             start_instant: Instant::now(),
             metrics: Arc::new(Metrics::default()),
         }
+    }
+
+    /// Vault handle holding an account's api_hash (`secret_get` name).
+    pub fn api_hash_handle(account_id: &str) -> String {
+        format!("TELEGRAM_PLUGIN_API_HASH_{}", account_id.to_uppercase())
+    }
+
+    /// Apply api_hash values read from the `secrets` vault (they win over
+    /// env, like every vault-first plugin), then drop accounts that still
+    /// have no api_hash and re-pick the default account. Returns the ids
+    /// that were dropped.
+    pub fn apply_vault_hashes(
+        &mut self,
+        vault: &std::collections::HashMap<String, String>,
+    ) -> Vec<String> {
+        for a in &mut self.accounts {
+            if let Some(h) = vault.get(&a.id).filter(|h| !h.trim().is_empty()) {
+                a.api_hash = h.trim().to_string();
+            }
+        }
+        let dropped: Vec<String> = self
+            .accounts
+            .iter()
+            .filter(|a| a.api_hash.is_empty())
+            .map(|a| a.id.clone())
+            .collect();
+        self.accounts.retain(|a| !a.api_hash.is_empty());
+        self.default_account = self
+            .accounts
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|| "default".into());
+        dropped
     }
 
     pub async fn connect_all(
@@ -1613,6 +1648,35 @@ async fn resolve_peer(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn vault_api_hash_wins_and_incomplete_accounts_drop() {
+        let acct = |id: &str, hash: &str| AccountConfig {
+            id: id.into(),
+            api_id: 1,
+            api_hash: hash.into(),
+            phone: String::new(),
+            session_path: format!("/x/{id}.session"),
+        };
+        let mut cfg = Config {
+            accounts: vec![acct("work", ""), acct("home", "envhash"), acct("spare", "")],
+            default_account: "work".into(),
+            session_dir: "/x".into(),
+            pool: None,
+            start_instant: Instant::now(),
+            metrics: Arc::new(Metrics::default()),
+        };
+        let mut vault = std::collections::HashMap::new();
+        vault.insert("work".to_string(), "vaulthash".to_string());
+        vault.insert("home".to_string(), "vaulthome".to_string());
+        let dropped = cfg.apply_vault_hashes(&vault);
+        assert_eq!(dropped, vec!["spare".to_string()]);
+        assert_eq!(cfg.accounts.len(), 2);
+        assert_eq!(cfg.accounts[0].api_hash, "vaulthash");
+        assert_eq!(cfg.accounts[1].api_hash, "vaulthome", "vault beats env");
+        assert_eq!(cfg.default_account, "work");
+        assert_eq!(Config::api_hash_handle("work"), "TELEGRAM_PLUGIN_API_HASH_WORK");
+    }
     use super::*;
     use serde_json::json;
 
