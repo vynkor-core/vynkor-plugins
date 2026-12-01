@@ -78,5 +78,6 @@ members = [
     "plugins/tts",
     "plugins/uptime",
     "plugins/weather",
+    "plugins/wifi",
     "plugins/window",
 ]
