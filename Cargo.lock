@@ -1425,6 +1425,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "input-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
