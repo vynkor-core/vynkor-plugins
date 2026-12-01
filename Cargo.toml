@@ -55,6 +55,7 @@ members = [
     "plugins/filesystem",
     "plugins/github",
     "plugins/hotkey",
+    "plugins/input",
     "plugins/launcher",
     "plugins/library",
     "plugins/media",
