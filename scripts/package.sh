@@ -177,6 +177,11 @@ if jq -e 'has("files")' "$manifest" >/dev/null; then
             file_path="$manifest"
         else
             file_path="$plugin_dir/$entry"
+            # A second [[bin]] of the same crate (e.g. browser's
+            # browser-native-host) is a build output, not a source file.
+            if [[ ! -f "$file_path" && -f "$(dirname "$bin_path")/$entry" ]]; then
+                file_path="$(dirname "$bin_path")/$entry"
+            fi
         fi
         if [[ ! -f "$file_path" ]]; then
             echo "error: files entry '$entry' not found in $plugin_dir" >&2
