@@ -1,20 +1,14 @@
 {
   "plugin_id": "mqtt",
-  "version": "0.1.0",
-  "permissions": [
-    "network",
-    "secrets"
-  ],
+  "version": "0.2.0",
+  "permissions": ["PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
     "max": "*"
   },
   "binary": "mqtt",
   "events": [],
-  "files": [
-    "mqtt",
-    "plugin.json"
-  ],
+  "files": ["mqtt", "plugin.json"],
   "actions": [
     {
       "name": "mqtt_connect",
@@ -43,7 +37,7 @@
           },
           "password": {
             "type": "string",
-            "description": "MQTT password, used as given and visible to whoever builds the call; prefer auto-connect, which reads it from the secrets vault"
+            "description": "MQTT password, used as given and visible to whoever builds the call; prefer password_secret or auto-connect, which read it from the secrets vault"
           },
           "keepalive_secs": {
             "type": "integer",
@@ -52,15 +46,24 @@
           },
           "ca_cert_path": {
             "type": "string",
-            "description": "Path to CA certificate for TLS"
+            "description": "Path to a PEM CA certificate for TLS (implies tls)"
           },
           "client_cert_path": {
             "type": "string",
-            "description": "Path to client certificate for mTLS"
+            "description": "Path to a PEM client certificate chain for mTLS; needs client_key_path"
           },
           "client_key_path": {
             "type": "string",
-            "description": "Path to client key for mTLS"
+            "description": "Path to the PEM private key for client_cert_path"
+          },
+          "password_secret": {
+            "type": "string",
+            "description": "Name of a secrets-vault entry holding the broker password (must start with MQTT_PLUGIN_). Mutually exclusive with password."
+          },
+          "tls": {
+            "type": "boolean",
+            "default": false,
+            "description": "Use TLS. Implied by any of the cert paths; alone it trusts the public web PKI roots."
           }
         },
         "required": ["broker_host"],
@@ -131,7 +134,7 @@
           },
           "encoding": {
             "type": "string",
-            "enum": ["utf8", "base64", "protobuf"],
+            "enum": ["utf8", "base64"],
             "default": "utf8",
             "description": "Payload encoding"
           }
@@ -173,7 +176,7 @@
           "stream": {
             "type": "boolean",
             "default": true,
-            "description": "Stream messages via R6 streaming"
+            "description": "Publish every message on this filter as a plugin.mqtt.message event ({topic, payload, encoding, subscription}). false: only keep the last message per topic for mqtt_last_message."
           }
         },
         "required": ["topic"],
@@ -187,6 +190,9 @@
           },
           "subscription_id": {
             "type": "string"
+          },
+          "stream": {
+            "type": "boolean"
           }
         },
         "required": ["subscribed"]
@@ -252,9 +258,69 @@
           },
           "messages_received": {
             "type": "integer"
+          },
+          "events_enabled": {
+            "type": "boolean"
+          },
+          "events_sent": {
+            "type": "integer"
+          },
+          "events_dropped": {
+            "type": "integer",
+            "description": "Events dropped by the rate limit or a full queue."
           }
         },
         "required": ["connected"]
+      }
+    },
+    {
+      "name": "mqtt_last_message",
+      "description": "Return the last message the plugin received on one exact topic it is subscribed to (payload as utf8 or base64, received_at_ms). With newer_than_ms, only a message received after that time counts, so a caller can publish a request and wait for the fresh answer (e.g. Zigbee2MQTT <device>/get).",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "Exact topic, no + or # wildcards"
+          },
+          "newer_than_ms": {
+            "type": "integer",
+            "description": "Unix ms; ignore older messages"
+          }
+        },
+        "required": ["topic"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": ["utf8", "base64"]
+          },
+          "received_at_ms": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Payload over 16 KiB, not kept"
+          }
+        },
+        "required": ["found", "topic"],
+        "additionalProperties": false
       }
     },
     {
@@ -456,7 +522,8 @@
             "type": "string"
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "Only points from this stream"
           },
           "since": {
             "type": "integer",
@@ -464,7 +531,10 @@
           },
           "limit": {
             "type": "integer",
-            "default": 100
+            "default": 100,
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Newest points to return (oldest first)"
           }
         },
         "required": ["device_id"],
@@ -558,8 +628,22 @@
       "MQTT_PLUGIN_COMMAND_ALLOWLIST": {
         "type": "string",
         "description": "Comma-separated device:command[:target] rules that mqtt_device_command may run without confirmation; * matches any device or command, target matches params.name or params.pin. Default: *:get_state,*:ping."
+      },
+      "MQTT_PLUGIN_EVENTS_PER_SEC": {
+        "type": "string",
+        "description": "Sustained rate of plugin.mqtt.* events (burst 100). Default 20; 0 turns events off."
+      },
+      "MQTT_PLUGIN_STALE_SECS": {
+        "type": "string",
+        "description": "Mark a device offline (and emit device_status) after this many seconds without status or telemetry. Default 180; 0 disables."
       }
     },
-    "additionalProperties": true
+    "additionalProperties": true,
+    "patternProperties": {
+      "^MQTT_PLUGIN_[A-Z0-9_]+$": {
+        "type": "string",
+        "description": "Vault entries named by mqtt_connect's password_secret (read with secret_get, never from env)."
+      }
+    }
   }
 }
