@@ -12,6 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 # a range, not a pin: each plugin unifies it with its own vynkor-sdk
 # version, so plugins can move to a newer SDK one at a time
-vynkor-sdk = ">=0.0.3, <0.0.6"
+vynkor-sdk = "0.0.7"
 serde_json = "1"
 tracing = "0.1"
