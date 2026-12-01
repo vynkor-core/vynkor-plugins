@@ -1,0 +1,560 @@
+{
+  "plugin_id": "bluetooth",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_BLUETOOTH"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.4",
+    "max": "*"
+  },
+  "binary": "bluetooth",
+  "events": [],
+  "files": [
+    "bluetooth",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "bt_status",
+      "description": "Bluetooth adapter state (powered, discovering, name, address), how many devices are paired and which are connected. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "adapter": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "powered": {
+                "type": "boolean"
+              },
+              "discovering": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "powered"
+            ],
+            "additionalProperties": false
+          },
+          "paired": {
+            "type": "integer"
+          },
+          "connected": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "adapter",
+          "paired",
+          "connected"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_devices",
+      "description": "List known Bluetooth devices with paired/connected state, battery level and kind. Defaults to paired (or connected) devices; paired_only=false includes everything BlueZ has seen, connected_only=true only connected ones.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "paired_only": {
+            "type": "boolean",
+            "default": true
+          },
+          "connected_only": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "BlueZ icon hint, e.g. audio-headset, input-keyboard, phone."
+                },
+                "paired": {
+                  "type": "boolean"
+                },
+                "trusted": {
+                  "type": "boolean"
+                },
+                "connected": {
+                  "type": "boolean"
+                },
+                "battery": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "rssi": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "address",
+                "name",
+                "paired",
+                "connected"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_scan",
+      "description": "Discover nearby unpaired Bluetooth devices for a few seconds (seconds 1..30, default 8) and list them strongest signal first.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "BlueZ icon hint, e.g. audio-headset, input-keyboard, phone."
+                },
+                "paired": {
+                  "type": "boolean"
+                },
+                "trusted": {
+                  "type": "boolean"
+                },
+                "connected": {
+                  "type": "boolean"
+                },
+                "battery": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "rssi": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "address",
+                "name",
+                "paired",
+                "connected"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_connect",
+      "description": "Connect a paired Bluetooth device (headphones, speaker, keyboard) by address or name. No-op when already connected.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Device address (AA:BB:CC:DD:EE:FF) or name; a name matching several devices fails with ERR_BT_AMBIGUOUS."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "device"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "BlueZ icon hint, e.g. audio-headset, input-keyboard, phone."
+                  },
+                  "paired": {
+                    "type": "boolean"
+                  },
+                  "trusted": {
+                    "type": "boolean"
+                  },
+                  "connected": {
+                    "type": "boolean"
+                  },
+                  "battery": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "rssi": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "address",
+                  "name",
+                  "paired",
+                  "connected"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "device"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_disconnect",
+      "description": "Disconnect a Bluetooth device by address or name; it stays paired. No-op when not connected.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Device address (AA:BB:CC:DD:EE:FF) or name; a name matching several devices fails with ERR_BT_AMBIGUOUS."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "device"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "BlueZ icon hint, e.g. audio-headset, input-keyboard, phone."
+                  },
+                  "paired": {
+                    "type": "boolean"
+                  },
+                  "trusted": {
+                    "type": "boolean"
+                  },
+                  "connected": {
+                    "type": "boolean"
+                  },
+                  "battery": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "rssi": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "address",
+                  "name",
+                  "paired",
+                  "connected"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "device"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_pair",
+      "description": "Pair with a discovered Bluetooth device and mark it trusted so it can reconnect automatically. Devices that need a PIN or passkey confirmation require a desktop pairing agent.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Device address (AA:BB:CC:DD:EE:FF) or name; a name matching several devices fails with ERR_BT_AMBIGUOUS."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "device"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "BlueZ icon hint, e.g. audio-headset, input-keyboard, phone."
+                  },
+                  "paired": {
+                    "type": "boolean"
+                  },
+                  "trusted": {
+                    "type": "boolean"
+                  },
+                  "connected": {
+                    "type": "boolean"
+                  },
+                  "battery": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "rssi": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "address",
+                  "name",
+                  "paired",
+                  "connected"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "device"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_forget",
+      "description": "Remove a Bluetooth device's pairing (unpair and forget it). Using it again requires pairing anew.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Device address (AA:BB:CC:DD:EE:FF) or name; a name matching several devices fails with ERR_BT_AMBIGUOUS."
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "device"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "forgotten": {
+            "type": "boolean"
+          },
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "forgotten",
+          "address"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bt_power",
+      "description": "Turn the Bluetooth adapter on, off or toggle it (state, default toggle). Turning it off disconnects every Bluetooth device, including input devices.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "toggle"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "powered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "powered"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "BLUETOOTH_PLUGIN_ADAPTER": {
+        "type": "string",
+        "description": "Adapter to control, e.g. hci1. Default: the first one BlueZ reports."
+      }
+    },
+    "additionalProperties": true
+  }
+}
