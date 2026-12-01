@@ -1,0 +1,195 @@
+{
+  "plugin_id": "presence",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_NETWORK",
+    "PERMISSION_EVENT_PUBLISH"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "presence",
+  "events": [],
+  "files": [
+    "presence",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "presence_status",
+      "description": "Who is home right now: each configured person's state (home, away, unknown just after start), since when, and when each of their devices was last seen on the LAN.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "anyone_home": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null while someone is still unknown right after start"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "home",
+                    "away",
+                    "unknown"
+                  ]
+                },
+                "since_ms": {
+                  "type": "integer"
+                },
+                "devices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "interval_s": {
+            "type": "integer"
+          },
+          "away_after_s": {
+            "type": "integer"
+          },
+          "last_check_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "anyone_home",
+          "people",
+          "configured"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "presence_check",
+      "description": "Probe every configured device on the LAN now (instead of waiting for the next interval) and return the updated who-is-home state. Sends a few TCP connection attempts to each device.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "anyone_home": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null while someone is still unknown right after start"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "home",
+                    "away",
+                    "unknown"
+                  ]
+                },
+                "since_ms": {
+                  "type": "integer"
+                },
+                "devices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "interval_s": {
+            "type": "integer"
+          },
+          "away_after_s": {
+            "type": "integer"
+          },
+          "last_check_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "anyone_home",
+          "people",
+          "configured"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "PRESENCE_PLUGIN_DEVICES": {
+        "type": "string",
+        "description": "JSON array of devices: [{\"person\":\"Ann\",\"name\":\"phone\",\"mac\":\"aa:bb:cc:dd:ee:ff\",\"ip\":\"192.168.1.50\"}]. mac and/or ip; use the MAC the phone shows for this Wi-Fi (private MACs are per network)."
+      },
+      "PRESENCE_PLUGIN_INTERVAL_S": {
+        "type": "string",
+        "description": "Seconds between probe rounds (min 5). Default 30."
+      },
+      "PRESENCE_PLUGIN_AWAY_AFTER_S": {
+        "type": "string",
+        "description": "Seconds of silence before a person counts as away (min 30). Default 600; phones sleep their Wi-Fi."
+      }
+    },
+    "additionalProperties": true
+  }
+}
