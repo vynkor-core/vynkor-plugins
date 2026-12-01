@@ -1,0 +1,396 @@
+{
+  "plugin_id": "wifi",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_WIFI"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.4",
+    "max": "*"
+  },
+  "binary": "wifi",
+  "events": [],
+  "files": [
+    "wifi",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "wifi_status",
+      "description": "Current Wi-Fi state: radio on/off (software and hardware switch), interface, connection state, connected SSID and signal. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "radio_enabled": {
+            "type": "boolean"
+          },
+          "hardware_enabled": {
+            "type": "boolean"
+          },
+          "interface": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "ssid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strength": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "radio_enabled",
+          "hardware_enabled",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_scan",
+      "description": "List Wi-Fi networks in range (one entry per SSID, strongest first) with signal, band, security, whether a saved profile exists (known) and whether it is the current one (in_use). rescan (default true) asks NetworkManager for a fresh scan first.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "rescan": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ssid": {
+                  "type": "string"
+                },
+                "bssid": {
+                  "type": "string"
+                },
+                "strength": {
+                  "type": "integer"
+                },
+                "frequency_mhz": {
+                  "type": "integer"
+                },
+                "security": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "wep",
+                    "wpa",
+                    "wpa2",
+                    "wpa3",
+                    "enterprise",
+                    "owe"
+                  ]
+                },
+                "known": {
+                  "type": "boolean"
+                },
+                "in_use": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ssid",
+                "strength",
+                "security",
+                "known",
+                "in_use"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "networks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_known",
+      "description": "List Wi-Fi networks NetworkManager has saved profiles for, most recently used first. Never returns passwords.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ssid": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": "string"
+                },
+                "autoconnect": {
+                  "type": "boolean"
+                },
+                "last_used": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ssid",
+                "name",
+                "uuid"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "networks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_connect",
+      "description": "Connect to a Wi-Fi network by SSID: activates its saved profile, or joins it directly when it is open. Secured networks without a saved profile fail with ERR_WIFI_NEEDS_SECRET — the plugin never handles passphrases. Switching networks can briefly drop connectivity.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ssid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "ssid"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "radio_enabled": {
+                "type": "boolean"
+              },
+              "hardware_enabled": {
+                "type": "boolean"
+              },
+              "interface": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "ssid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "strength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "radio_enabled",
+              "hardware_enabled",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "connected",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_disconnect",
+      "description": "Disconnect the Wi-Fi device from its current network. The machine may lose network access (including any remote control of it) until it reconnects.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "disconnected": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "radio_enabled": {
+                "type": "boolean"
+              },
+              "hardware_enabled": {
+                "type": "boolean"
+              },
+              "interface": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "ssid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "strength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "radio_enabled",
+              "hardware_enabled",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "disconnected",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_forget",
+      "description": "Delete every saved NetworkManager profile for an SSID (and its stored password). Reconnecting later needs the password again.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "ssid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "ssid"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "forgotten": {
+            "type": "integer"
+          },
+          "ssid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "forgotten",
+          "ssid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wifi_radio",
+      "description": "Turn the Wi-Fi radio on, off or toggle it (state, default toggle). Turning it off drops every wireless connection, possibly including remote access to this machine.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "toggle"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "radio_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "radio_enabled"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "WIFI_PLUGIN_INTERFACE": {
+        "type": "string",
+        "description": "Wi-Fi interface to control, e.g. wlan0. Default: the first Wi-Fi device NetworkManager manages."
+      }
+    },
+    "additionalProperties": true
+  }
+}
