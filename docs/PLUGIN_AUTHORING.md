@@ -44,8 +44,17 @@ into the loop's channel like sync-client's heartbeat. Choose by shape:
 | Plugin shape | Loop |
 |---|---|
 | hot path, no outbound IPC | SDK `serve_concurrent` / `ConcurrentHandler` |
-| thin wrapper calling other plugins | sequential loop + RPC proxy (notes) |
-| timer/background activity + outbound RPC | single-reader select loop + RPC proxy + spawned tasks (calendar) |
+| calls other plugins, publishes or receives events, background tasks | `plugins/_shared/plugin-runtime` (home, mqtt, indexer, presence, cloud-sync) |
+| older plugins, same shape | hand-written select loop + RPC proxy (notes, calendar) — new code uses the runtime |
+
+`vynkor-plugin-runtime` is that select loop written once: `serve(client,
+registration, |kernel| handler)` gives a cloneable `Kernel` with `call`
+(another plugin's action), `publish` (fire-and-forget event), `subscribe`
+and `events()` (a broadcast of delivered events). It answers pings, acks
+events, and returns `Served`; end `main` with `served.exit()`, which is an
+error when the connection dropped without `PluginShutdown`, so the
+supervisor restarts the plugin instead of reading exit 0 as a stop.
+`vynkor_plugin_runtime::testing::pair()` is the fake kernel for it (§3).
 
 ## 2. Kernel routing facts — what a caller must declare
 
@@ -184,6 +193,13 @@ return `elapsed`. Plugins with lazy engines (speech, vector-db) set
 registered action, polled via ordinary `send_action` to each plugin.
 
 ## 8. Running against a live secured kernel
+
+For a quick live run on a dev machine (no auth, plugins unsandboxed unless
+asked), `scripts/test-kernel.sh up NAME PLUGIN... -e PLUGIN:KEY=VALUE`
+builds the plugins, starts a kernel in `/tmp/vyn-NAME` and leaves your
+real config alone; `act NAME ACTION JSON` calls an action, `logs`,
+`restart` and `down` do what they say. The rest of this section is about
+the secured setup that script skips.
 
 Lessons from the first full audit (`LIVE_KERNEL_AUDIT_2026-08-22.md`,
 harness snapshot in `scripts/live-audit/`). The fake kernel (§3) proves

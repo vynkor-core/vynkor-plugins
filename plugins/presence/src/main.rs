@@ -1,21 +1,20 @@
 //! `presence` plugin binary — who is home, from phones on the LAN.
 //!
-//! One loop owns the `VynkorClient`: it answers pings, runs actions in
-//! tasks and forwards tracker events as fire-and-forget `EventPublish`
-//! (`plugin.presence.arrived/left/home_occupied/home_empty`). A ticker
-//! probes every device each interval.
+//! Served by `vynkor-plugin-runtime`. Tracker events go out as
+//! `plugin.presence.arrived/left/home_occupied/home_empty`; a ticker probes
+//! every device each interval.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use presence_plugin::config::Config;
 use presence_plugin::probe::{self, Lan, RealLan};
 use presence_plugin::tracker::{Event, Tracker};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, Mutex};
-use vynkor_sdk::proto::{
-    envelope, ActionResponse, ActionStatus, Envelope, EventPublish, PluginManifest, Pong,
-};
+use tokio::sync::Mutex;
+use vynkor_plugin_runtime::{Handler, Kernel, Registration};
+use vynkor_sdk::proto::PluginManifest;
 use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "presence";
@@ -101,124 +100,68 @@ impl Engine {
     }
 }
 
-fn response(action_id: String, result: Result<Value, String>) -> Envelope {
-    let (status, data_json, error) = match result {
-        Ok(v) => (
-            ActionStatus::ActionOk,
-            v.to_string().into_bytes(),
-            String::new(),
-        ),
-        Err(e) => (ActionStatus::ActionError, Vec::new(), e),
-    };
-    Envelope {
-        payload: Some(envelope::Payload::ActionResponse(ActionResponse {
-            action_id,
-            status: status as i32,
-            data_json,
-            error,
-        })),
-        ..Default::default()
-    }
-}
-
-async fn handle(
-    engine: &Engine,
-    action: &str,
-    events: &mpsc::Sender<Event>,
-) -> Result<Value, String> {
-    match action {
-        "presence_status" => Ok(engine.snapshot().await),
-        "presence_check" => {
-            if engine.cfg.devices.is_empty() {
-                return Err("ERR_PRESENCE_NOT_CONFIGURED: set PRESENCE_PLUGIN_DEVICES".into());
-            }
-            for e in engine.check().await {
-                let _ = events.try_send(e);
-            }
-            Ok(engine.snapshot().await)
+fn publish(kernel: &Kernel, events: Vec<Event>, log: bool) {
+    for e in events {
+        if log {
+            println!("[{PLUGIN_ID}] {} {}", e.kind, e.payload);
         }
-        other => Err(format!("unknown action: {other}")),
+        if !kernel.publish(e.kind, &e.payload) {
+            eprintln!("[{PLUGIN_ID}] event dropped: {}", e.kind);
+        }
     }
 }
 
-async fn serve(mut client: VynkorClient, engine: Arc<Engine>) -> Result<(), VynkorError> {
-    let jwt = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
-    let ack = client
-        .register_full(PLUGIN_ID, PLUGIN_VERSION, manifest(), &jwt)
-        .await?;
-    if !ack.accepted {
-        return Err(VynkorError::PermissionDenied(format!(
-            "registration rejected: {}",
-            ack.reject_reason
-        )));
-    }
-    println!(
-        "[{PLUGIN_ID}] registered, {} device(s)",
-        engine.cfg.devices.len()
-    );
-    let (out_tx, mut out_rx) = mpsc::channel::<Envelope>(64);
-    let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
+struct Presence {
+    engine: Arc<Engine>,
+    kernel: Kernel,
+}
 
-    let ticker = {
-        let engine = engine.clone();
-        let ev = ev_tx.clone();
-        tokio::spawn(async move {
-            if engine.cfg.devices.is_empty() {
-                return;
-            }
-            let mut tick = tokio::time::interval(Duration::from_secs(engine.cfg.interval_s));
-            loop {
-                tick.tick().await;
-                for e in engine.check().await {
-                    println!("[{PLUGIN_ID}] {} {}", e.kind, e.payload);
-                    let _ = ev.try_send(e);
+#[async_trait]
+impl Handler for Presence {
+    async fn handle(&self, action: &str, _params: &[u8]) -> Result<Value, String> {
+        match action {
+            "presence_status" => Ok(self.engine.snapshot().await),
+            "presence_check" => {
+                if self.engine.cfg.devices.is_empty() {
+                    return Err("ERR_PRESENCE_NOT_CONFIGURED: set PRESENCE_PLUGIN_DEVICES".into());
                 }
+                publish(&self.kernel, self.engine.check().await, false);
+                Ok(self.engine.snapshot().await)
             }
-        })
-    };
+            other => Err(format!("unknown action: {other}")),
+        }
+    }
+}
 
+/// Probes every device each interval and publishes what changed.
+async fn ticker(engine: Arc<Engine>, kernel: Kernel) {
+    if engine.cfg.devices.is_empty() {
+        return;
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(engine.cfg.interval_s));
     loop {
-        tokio::select! {
-            env = client.recv() => {
-                let Ok(env) = env else { break };
-                match env.payload {
-                    Some(envelope::Payload::Ping(p)) => {
-                        let pong = Envelope {
-                            payload: Some(envelope::Payload::Pong(Pong { original_timestamp: p.timestamp, server_timestamp: now_ms() })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", pong).await;
-                    }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
-                    Some(envelope::Payload::Event(e)) => { let _ = client.ack_event(&e.event_id).await; }
-                    Some(envelope::Payload::ActionRequest(req)) => {
-                        let engine = engine.clone();
-                        let out = out_tx.clone();
-                        let ev = ev_tx.clone();
-                        tokio::spawn(async move {
-                            let r = handle(&engine, &req.action, &ev).await;
-                            let _ = out.send(response(req.action_id, r)).await;
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            Some(env) = out_rx.recv() => { let _ = client.send("kernel", env).await; }
-            Some(e) = ev_rx.recv() => {
-                let env = Envelope {
-                    payload: Some(envelope::Payload::EventPublish(EventPublish {
-                        event_type: e.kind.to_string(),
-                        payload_json: e.payload.to_string().into_bytes(),
-                    })),
-                    ..Default::default()
-                };
-                let _ = client.send("kernel", env).await;
-            }
-        }
+        tick.tick().await;
+        publish(&kernel, engine.check().await, true);
     }
-    ticker.abort();
+}
+
+async fn serve(client: VynkorClient, engine: Arc<Engine>) -> Result<(), VynkorError> {
+    let reg = Registration {
+        plugin_id: PLUGIN_ID,
+        version: PLUGIN_VERSION,
+        manifest: manifest(),
+    };
+    let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
+        println!(
+            "[{PLUGIN_ID}] registered, {} device(s)",
+            engine.cfg.devices.len()
+        );
+        tokio::spawn(ticker(engine.clone(), kernel.clone()));
+        Arc::new(Presence { engine, kernel })
+    })
+    .await?;
     println!("[{PLUGIN_ID}] shutting down");
-    Ok(())
+    served.exit()
 }
 
 fn engine(cfg: Config, lan: Arc<dyn Lan>) -> Arc<Engine> {
@@ -248,8 +191,7 @@ async fn main() -> Result<(), VynkorError> {
 mod tests {
     use super::*;
     use presence_plugin::config::parse_devices;
-    use tokio::net::UnixStream;
-    use vynkor_sdk::proto::{ActionRequest, PluginRegisterAck};
+    use vynkor_plugin_runtime::testing;
 
     #[test]
     fn shipped_manifest_matches() {
@@ -285,47 +227,13 @@ mod tests {
             interval_s: 3600,
             away_after_s: 600,
         };
-        let (plugin_side, kernel_side) = UnixStream::pair().unwrap();
-        let plugin = VynkorClient::from_stream(plugin_side, None);
-        let mut kernel = VynkorClient::from_stream(kernel_side, None);
+        let (plugin, mut kernel) = testing::pair();
         tokio::spawn(serve(plugin, engine(cfg, Arc::new(Lo))));
-        let mut reply = None;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while reply.is_none() && tokio::time::Instant::now() < deadline {
-            let env = tokio::time::timeout(Duration::from_secs(5), kernel.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            match env.payload {
-                Some(envelope::Payload::PluginRegister(reg)) => {
-                    assert_eq!(reg.plugin_id, PLUGIN_ID);
-                    let ack = Envelope {
-                        payload: Some(envelope::Payload::PluginRegisterAck(PluginRegisterAck {
-                            accepted: true,
-                            ..Default::default()
-                        })),
-                        ..Default::default()
-                    };
-                    kernel.send(PLUGIN_ID, ack).await.unwrap();
-                    let req = Envelope {
-                        payload: Some(envelope::Payload::ActionRequest(ActionRequest {
-                            action_id: "t1".into(),
-                            action: "presence_check".into(),
-                            params_json: b"{}".to_vec(),
-                            ..Default::default()
-                        })),
-                        ..Default::default()
-                    };
-                    kernel.send(PLUGIN_ID, req).await.unwrap();
-                }
-                Some(envelope::Payload::ActionResponse(resp)) if resp.action_id == "t1" => {
-                    assert_eq!(resp.status, ActionStatus::ActionOk as i32, "{}", resp.error);
-                    reply = Some(serde_json::from_slice::<Value>(&resp.data_json).unwrap());
-                }
-                _ => {}
-            }
-        }
-        let r = reply.expect("no reply");
+        assert_eq!(kernel.accept_registration().await.plugin_id, PLUGIN_ID);
+        let r = kernel
+            .call("presence_check", json!({}), |_| None)
+            .await
+            .unwrap();
         assert_eq!(r["anyone_home"], true);
         assert_eq!(r["people"][0]["state"], "home");
         assert_eq!(r["people"][0]["devices"][0]["ip"], "10.0.0.2");

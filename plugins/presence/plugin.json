@@ -1,6 +1,6 @@
 {
   "plugin_id": "presence",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_NETWORK",
     "PERMISSION_EVENT_PUBLISH"
