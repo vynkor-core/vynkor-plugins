@@ -9,7 +9,7 @@ reached over the transport it speaks:
 | `esphome` | Wi-Fi, direct | ESPHome [`web_server`](https://esphome.io/components/web_server) REST: `GET /<domain>/<id>`, `POST /<domain>/<id>/turn_on` … |
 | `tasmota` | Wi-Fi, direct | Tasmota HTTP console: `GET /cm?cmnd=Power1 On`, `Dimmer 40` |
 | `vdp` | Wi-Fi via MQTT | Vynkor Device Protocol firmware (e.g. `plugins/mqtt/firmware/vynkor-gpio`), through the `mqtt` plugin's `mqtt_device_command` |
-| `zigbee2mqtt` | Zigbee | a Zigbee coordinator running Zigbee2MQTT, through the `mqtt` plugin's `mqtt_publish` to `<base>/<friendly_name>/set` |
+| `zigbee2mqtt` | Zigbee | a Zigbee coordinator running Zigbee2MQTT, through the `mqtt` plugin: `mqtt_publish` to `<base>/<friendly_name>/set` or `/get`, state read back with `mqtt_last_message` (mqtt 0.2.0+) |
 
 Thread/Matter is not supported yet (see Roadmap).
 
@@ -101,7 +101,15 @@ env:
 ```
 
 `vdp` and `zigbee2mqtt` devices need the `mqtt` plugin running and
-connected to the broker. Wi-Fi devices work without it.
+connected to the broker. Wi-Fi devices work without it. The kernel gates
+`mqtt`'s broker actions on `PERMISSION_NETWORK`, which is why `home`
+declares it.
+
+Zigbee state: `home_state` subscribes to `<base>/<friendly_name>`
+(`stream: false`), publishes `/get` and waits up to 3 s for a state report
+newer than the request; `home_set` reads the report the device sends after
+`/set` the same way. With `mqtt` older than 0.2.0 the command still goes
+out and the reply carries a note instead of the state.
 
 ## Errors
 
@@ -113,8 +121,6 @@ connected to the broker. Wi-Fi devices work without it.
 
 ## Roadmap
 
-- Zigbee2MQTT state read-back: needs `mqtt` to hand subscribed messages to
-  other plugins.
 - ESPHome `web_server` basic auth.
 - Thread/Matter through a Matter controller (`python-matter-server`
   WebSocket API) once there is a border router.

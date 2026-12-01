@@ -240,6 +240,11 @@ mod tests {
             Ok(json!({"success": true, "data": {"value": 1}})),
         );
         k.reply("mqtt_publish", Ok(json!({"published": true})));
+        k.reply("mqtt_subscribe", Ok(json!({"subscribed": true})));
+        k.reply(
+            "mqtt_last_message",
+            Ok(json!({"found": true, "encoding": "utf8", "payload": r#"{"state":"OFF"}"#})),
+        );
         let out = h
             .handle("home_set", &json!({"device": "desk led", "command": "ON"}))
             .await
@@ -260,6 +265,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out["sent"], json!({"state": "OFF"}));
+        assert_eq!(out["state"], "off");
         let list = h
             .handle("home_devices", &json!({"room": "OFFICE"}))
             .await

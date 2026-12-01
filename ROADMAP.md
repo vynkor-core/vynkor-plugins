@@ -64,7 +64,7 @@ file is the cross-plugin picture only.
 | `input` | `plugins/input/` | — | synthetic keyboard/pointer (v0.1.0): `input_status/type/key/click/move/scroll`. Wayland keyboard via `wtype`, pointer via `ydotool`; X11 both via `xdotool`; argv-only, typed text through stdin. type/key/click are high-risk with confirmation (they act on whatever has focus). `PERMISSION_INPUT` (protocol 1.8, needs a kernel on it) |
 | `browser` | `plugins/browser/` | — | read/control the user's real browser (v0.1.0): MV3 extension (Chromium-family + Firefox) ⇄ `browser-native-host` (native messaging, relay only) ⇄ per-user unix socket ⇄ the kernel-spawned plugin. `browser_status/tabs/active_tab/open/navigate/activate/close_tab/page_text/screenshot`; http(s)-only navigation, incognito never exposed, close gated with confirmation; `browser --install-native-host` registers the host. `PERMISSION_BROWSER`, sandboxed; live-tested with Chromium |
 | `bluetooth` | `plugins/bluetooth/` | — | BlueZ over D-Bus (v0.1.0): `bt_status/devices/scan/connect/disconnect/pair/forget/power`, devices by address or unambiguous name, battery level via Battery1; pair/forget gated with confirmation. `PERMISSION_BLUETOOTH` (protocol 1.8, needs a kernel on it). Audio-profile select stays open |
-| `home` | `plugins/home/` | `mqtt` (VDP/Zigbee2MQTT only), `secrets` | one home device registry (v0.1.0): `home_devices/state/set/set_confirmed/status` over an operator device file (ids, rooms, aliases). Wi-Fi devices directly — ESPHome `web_server` REST and Tasmota `cm?cmnd=` HTTP, LAN-only (private literals or `.local`/`.lan`/`.home.arpa` names, resolved addresses re-checked); VDP firmware via `mqtt_device_command` (mqtt's allowlist still applies) and Zigbee via Zigbee2MQTT `mqtt_publish`. Locks and operator-marked `sensitive` devices only through the confirmed action. `PERMISSION_HOME`, `sandbox: false` (own LAN sockets; `network` blocks private ranges by design) |
+| `home` | `plugins/home/` | `mqtt` (VDP/Zigbee2MQTT only), `secrets` | one home device registry (v0.1.1): `home_devices/state/set/set_confirmed/status` over an operator device file (ids, rooms, aliases). Wi-Fi devices directly — ESPHome `web_server` REST and Tasmota `cm?cmnd=` HTTP, LAN-only (private literals or `.local`/`.lan`/`.home.arpa` names, resolved addresses re-checked); VDP firmware via `mqtt_device_command` (mqtt's allowlist still applies) and Zigbee via Zigbee2MQTT (`mqtt_publish` set/get, state read back with `mqtt_last_message`). Locks and operator-marked `sensitive` devices only through the confirmed action. `PERMISSION_HOME`+`NETWORK` (the mqtt actions are network-gated), `sandbox: false` (own LAN sockets; `network` blocks private ranges by design) |
 
 ## Planned
 
@@ -156,10 +156,10 @@ the narrow-permission-per-plugin model every other plugin follows —
 browse files" use case without an exec surface).
 
 `home` speaks to devices over Wi-Fi (ESPHome/Tasmota HTTP) and, through
-`mqtt`, to VDP firmware and Zigbee (Zigbee2MQTT). Next: Zigbee2MQTT state
-read-back (needs `mqtt` to expose subscribed messages), ESPHome web_server
-auth, and Thread/Matter through a Matter controller (`python-matter-server`
-WebSocket) once a border router is in the home.
+`mqtt`, to VDP firmware and Zigbee (Zigbee2MQTT, state read back through
+`mqtt_last_message`). Next: ESPHome web_server auth, and Thread/Matter
+through a Matter controller (`python-matter-server` WebSocket) once a
+border router is in the home.
 
 `browser` is an extension, not CDP-driven — works against the user's real
 browser/profile/logged-in sessions, no `--remote-debugging-port` launch
