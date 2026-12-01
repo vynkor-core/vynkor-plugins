@@ -393,6 +393,18 @@
     ],
     "status": "stable"
   },
+  "telegram-bot": {
+    "name": "Telegram Bot",
+    "description": "Chat with the agent from Telegram: text and voice notes, confirmations as buttons.",
+    "category": "integration",
+    "tags": [
+      "telegram",
+      "bot",
+      "chat",
+      "voice"
+    ],
+    "status": "stable"
+  },
   "tts": {
     "name": "TTS (legacy)",
     "description": "Standalone text-to-speech — superseded by the speech plugin; kept for existing installs.",
