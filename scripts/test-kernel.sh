@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Throwaway kernel with chosen plugins, for live tests on a dev machine.
 #
-#   scripts/test-kernel.sh up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]...
+#   scripts/test-kernel.sh up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]... [--allow PLUGIN:EVENT]...
 #   scripts/test-kernel.sh act NAME ACTION ['{"json": "params"}'] [TIMEOUT_MS]
 #   scripts/test-kernel.sh logs NAME [LINES]       # kernel log, colours stripped
 #   scripts/test-kernel.sh restart NAME            # rebuild + restart, same plugins
@@ -12,7 +12,9 @@
 # with their plugin.json. They run unsandboxed unless --sandbox names them
 # (the sandbox needs the plugin.json permissions to be right — test that
 # too before shipping); --sandbox-net sandboxes them but keeps the host
-# network (`sandbox_network: true`, kernels with that option). Your real
+# network (`sandbox_network: true`, kernels with that option). --allow
+# adds an `allowed_events` entry (kernels with the subscribe allowlist,
+# 0.1.4+). Your real
 # ~/.config/vyn is never read or touched.
 #
 # Kernel binary: $VYN_BIN or ~/.local/bin/vyn. Action client: $VYN_ACT,
@@ -96,16 +98,18 @@ stop_kernel() {
 cmd=${1:-}; shift || true
 case "$cmd" in
   up)
-    [ $# -ge 2 ] || die "usage: up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]..."
+    [ $# -ge 2 ] || die "usage: up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]... [--allow PLUGIN:EVENT]..."
     name=$1; shift; T=$(dir_of "$name")
     [ -x "$VYN_BIN" ] || die "no kernel binary at $VYN_BIN (set VYN_BIN)"
-    plugins=(); declare -A envs=(); declare -A sandboxed=(); declare -A sandbox_net=()
+    plugins=(); declare -A envs=(); declare -A sandboxed=(); declare -A sandbox_net=(); declare -A allows=()
     while [ $# -gt 0 ]; do
       case "$1" in
         -e) [[ ${2:-} == *:*=* ]] || die "-e wants PLUGIN:KEY=VALUE"
             envs[${2%%:*}]+="  - ${2#*:}"$'\n'; shift 2 ;;
         --sandbox) sandboxed[${2:?}]=1; shift 2 ;;
         --sandbox-net) sandboxed[${2:?}]=1; sandbox_net[$2]=1; shift 2 ;;
+        --allow) [[ ${2:-} == *:* ]] || die "--allow wants PLUGIN:EVENT"
+            allows[${2%%:*}]+="  - ${2#*:}"$'\n'; shift 2 ;;
         *) plugins+=("$1"); shift ;;
       esac
     done
@@ -133,6 +137,7 @@ EOF
         echo "sandbox: $sb"
         if [ -n "${sandbox_net[$p]:-}" ]; then echo "sandbox_network: true"; fi
         if [ -n "${envs[$p]:-}" ]; then echo "env:"; printf '%s' "${envs[$p]}"; fi
+        if [ -n "${allows[$p]:-}" ]; then echo "allowed_events:"; printf '%s' "${allows[$p]}"; fi
       } >"$T/plugins.d/$p.yaml"
       chmod 600 "$T/plugins.d/$p.yaml"
     done

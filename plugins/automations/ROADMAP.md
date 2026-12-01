@@ -10,14 +10,18 @@
   `action.params_json` resolved from the triggering event, so an alert can
   say *which* URL is down without routing through the agent.
 
+- 0.2.0 — richer conditions (`not_equals`, `exists`, `gt/gte/lt/lte`, `in`,
+  `contains`, OR via `any_conditions`), multi-action rules (`actions[]`),
+  `rule_test` dry run, `rule_history` (last 10 fires), `rule_enable`,
+  trigger families (`plugin.presence.*`), a `warning` for triggers outside
+  the subscribed set. Engine: rules cached in memory (no database round-trip
+  per event), cooldown race fixed (two simultaneous events fired twice),
+  `rule_set` with `enabled: false` no longer re-enables a rule, RPC ids no
+  longer collide within one millisecond (a lost reply hung the call 30 s),
+  on `vynkor-plugin-runtime`.
+
 ## Next
 
-- **Richer conditions** — `not_equals`, `exists`, numeric `gt`/`lt`, `in`,
-  and OR groups; still no scripting surface.
-- **Multi-action rules** — ordered `actions[]`, so a playbook like focus
-  mode is one rule instead of four.
-- **`rule_test {id, payload}`** — dry-run: evaluate conditions and show the
-  resolved action without dispatching.
-- **Fire log** — `rule_history {id}` (last N fires with ok/error), beyond
-  the single `last_error`.
-- **`rule_enable {id, enabled}`** convenience (today: full `rule_set`).
+- **Scenes / shared action lists** — reuse one action list across rules.
+- **Time windows** — `active_between` (e.g. 22:00–07:00) without a
+  scheduler pairing.

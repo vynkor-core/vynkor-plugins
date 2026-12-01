@@ -2,9 +2,25 @@
 //! action from the CLI and print the response data_json. Credentials come
 //! from VYN_JWT_TOKEN (+ VYN_JWT_SECRET for frame MACs); `@path` reads the
 //! params from a file so big payloads (audio_base64) skip ARG_MAX.
+//! VYN_ACT_PERMISSIONS (comma-separated, e.g. PERMISSION_NETWORK) goes into
+//! the registration manifest — for actions gated on the caller's
+//! permission on a no-auth dev kernel; a token's claims override it.
 use std::time::Instant;
 use vynkor_sdk::proto::{Envelope, PluginManifest};
 use vynkor_sdk::VynkorClient;
+
+fn manifest() -> PluginManifest {
+    PluginManifest {
+        permissions: std::env::var("VYN_ACT_PERMISSIONS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        ..Default::default()
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -18,7 +34,7 @@ async fn main() {
         .expect("connect to kernel socket");
     let token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
     let ack = client
-        .register_full("vyn-act", "0.1.0", PluginManifest::default(), &token)
+        .register_full("vyn-act", "0.1.0", manifest(), &token)
         .await
         .expect("register");
     if !ack.accepted {
