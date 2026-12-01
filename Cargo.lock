@@ -3,6 +3,21 @@
 version = 4
 
 [[package]]
+name = "a11y-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-dbus-connect",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
