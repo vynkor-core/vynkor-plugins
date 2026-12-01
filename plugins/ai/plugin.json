@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": [
     "network",
     "secrets"
@@ -46,7 +46,7 @@
           },
           "api_key_env": {
             "type": "string",
-            "description": "Name of an env var the ai process reads at call time (never a literal key). Must be on the operator's AI_PLUGIN_ALLOWED_KEY_ENVS allowlist. Required when the model is not resolved from the database."
+            "description": "Name of an env var the ai process reads at call time (never a literal key). Must be on the operator's AI_PLUGIN_ALLOWED_KEY_ENVS allowlist. Required when the model is not resolved from the database, except for a local endpoint (base_url on localhost, 127.0.0.0/8 or ::1), which is called without a key when this is empty."
           },
           "messages": {
             "type": "array",
@@ -248,7 +248,7 @@
           },
           "api_key_env": {
             "type": "string",
-            "description": "Name of env var holding the key, must be in AI_PLUGIN_ALLOWED_KEY_ENVS allowlist."
+            "description": "Name of env var holding the key, must be in AI_PLUGIN_ALLOWED_KEY_ENVS allowlist. Leave empty for a local endpoint (localhost, 127.0.0.0/8, ::1): no key is sent."
           },
           "input": {
             "oneOf": [

@@ -144,7 +144,6 @@ Request:
   "provider": "openai",
   "base_url": "http://localhost:11434/v1",
   "model": "nomic-embed-text",
-  "api_key_env": "OLLAMA_API_KEY",
   "input": "hello world",
   "timeout_ms": 10000
 }
@@ -165,7 +164,8 @@ Response:
 ```bash
 ollama pull nomic-embed-text  # 768 dim
 ollama pull mxbai-embed-large  # 1024 dim
-# в ai config: base_url http://localhost:11434/v1, api_key_env OLLAMA_API_KEY="" (пустой, но в allowlist)
+# в ai config: base_url http://localhost:11434/v1, api_key_env не нужен (0.1.4+:
+# для localhost/127.0.0.0/8/::1 пустой api_key_env = запрос без ключа, allowlist не нужен)
 # + network: NETWORK_PLUGIN_ALLOWED_HOSTS=localhost,127.0.0.1
 ```
 
@@ -238,7 +238,6 @@ Point `base_url` at Ollama's OpenAI-compatible endpoint and use `provider:
   "provider": "openai",
   "base_url": "http://localhost:11434/v1",
   "model": "deepseek-coder:1.3b",
-  "api_key_env": "OLLAMA_API_KEY",
   "messages": [{"role": "user", "content": "hi"}]
 }
 ```
