@@ -1,0 +1,258 @@
+{
+  "plugin_id": "cloud-sync",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_NETWORK",
+    "PERMISSION_SECRETS"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "cloud-sync",
+  "events": [],
+  "files": [
+    "cloud-sync",
+    "plugin.json"
+  ],
+  "requires": [
+    "sync",
+    "network"
+  ],
+  "actions": [
+    {
+      "name": "cloud_sync_push",
+      "description": "Upload the current sync state snapshot to the configured WebDAV file or S3 object, encrypted with ChaCha20-Poly1305 unless plaintext was explicitly allowed. Skips when nothing changed since the last push unless force=true. Overwrites the previous remote snapshot.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "Upload even if the local version did not change."
+          }
+        },
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "pushed": {
+            "type": "boolean"
+          },
+          "skipped": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "keys": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "encrypted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pushed",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cloud_sync_pull",
+      "description": "Download the remote snapshot and add every key the local sync state does not have yet (restores a new machine). Keys that exist locally are never overwritten: on conflict the host wins. Nothing is deleted.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "pulled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "added_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "First 50 added keys."
+          },
+          "kept_local": {
+            "type": "integer"
+          },
+          "remote_version": {
+            "type": "integer"
+          },
+          "remote_pushed_at_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pulled",
+          "added"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cloud_sync_status",
+      "description": "Report the cloud-sync configuration (backend, timer) and the last push/pull times, versions and error. No parameters, no network access.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "webdav",
+              "s3",
+              null
+            ]
+          },
+          "config_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "interval_s": {
+            "type": "integer"
+          },
+          "last_push_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_push_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_pull_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_pull_added": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remote_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "CLOUD_SYNC_PLUGIN_BACKEND": {
+        "type": "string",
+        "enum": [
+          "webdav",
+          "s3"
+        ],
+        "description": "Remote kind. Required."
+      },
+      "CLOUD_SYNC_PLUGIN_URL": {
+        "type": "string",
+        "description": "webdav: full URL of the snapshot file (its folder must exist). s3: endpoint, e.g. https://s3.eu-central-1.amazonaws.com or https://<account>.r2.cloudflarestorage.com."
+      },
+      "CLOUD_SYNC_PLUGIN_USERNAME": {
+        "type": "string",
+        "description": "WebDAV user for Basic auth. Without it the password is sent as a Bearer token."
+      },
+      "CLOUD_SYNC_PLUGIN_PASSWORD": {
+        "type": "string",
+        "description": "WebDAV password/app token. Vault-first: secret_set name CLOUD_SYNC_PLUGIN_PASSWORD; env is the fallback."
+      },
+      "CLOUD_SYNC_PLUGIN_S3_BUCKET": {
+        "type": "string"
+      },
+      "CLOUD_SYNC_PLUGIN_S3_KEY": {
+        "type": "string",
+        "description": "Object key, default vynkor/sync-state.bin."
+      },
+      "CLOUD_SYNC_PLUGIN_S3_REGION": {
+        "type": "string",
+        "description": "Signing region, default us-east-1 (R2: auto)."
+      },
+      "CLOUD_SYNC_PLUGIN_S3_PATH_STYLE": {
+        "type": "boolean",
+        "description": "Path-style URLs (default true; MinIO/R2). false = virtual-hosted bucket.host."
+      },
+      "CLOUD_SYNC_PLUGIN_S3_ACCESS_KEY_ID": {
+        "type": "string",
+        "description": "Vault-first, env fallback."
+      },
+      "CLOUD_SYNC_PLUGIN_S3_SECRET_ACCESS_KEY": {
+        "type": "string",
+        "description": "Vault-first, env fallback."
+      },
+      "CLOUD_SYNC_PLUGIN_ENCRYPTION_KEY": {
+        "type": "string",
+        "description": "32-byte key (64 hex chars or base64) sealing the snapshot. Vault-first. Without it push/pull refuse unless CLOUD_SYNC_PLUGIN_ALLOW_PLAINTEXT is set."
+      },
+      "CLOUD_SYNC_PLUGIN_ALLOW_PLAINTEXT": {
+        "type": "boolean",
+        "description": "Allow unencrypted snapshots (default false)."
+      },
+      "CLOUD_SYNC_PLUGIN_INTERVAL_S": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Push-if-changed timer; 0 (default) = manual only, otherwise >= 60."
+      },
+      "CLOUD_SYNC_PLUGIN_PULL_ON_START": {
+        "type": "boolean",
+        "description": "Merge the remote snapshot once at startup (default true)."
+      }
+    },
+    "additionalProperties": true
+  }
+}

@@ -47,6 +47,7 @@ members = [
     "plugins/capture",
     "plugins/chats",
     "plugins/clipboard",
+    "plugins/cloud-sync",
     "plugins/contacts",
     "plugins/daemon",
     "plugins/email",
