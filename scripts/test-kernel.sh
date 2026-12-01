@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Throwaway kernel with chosen plugins, for live tests on a dev machine.
 #
-#   scripts/test-kernel.sh up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]...
+#   scripts/test-kernel.sh up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]...
 #   scripts/test-kernel.sh act NAME ACTION ['{"json": "params"}'] [TIMEOUT_MS]
 #   scripts/test-kernel.sh logs NAME [LINES]       # kernel log, colours stripped
 #   scripts/test-kernel.sh restart NAME            # rebuild + restart, same plugins
@@ -11,7 +11,9 @@
 # vyn.sock, kernel.out. Plugins are debug builds of this checkout, copied
 # with their plugin.json. They run unsandboxed unless --sandbox names them
 # (the sandbox needs the plugin.json permissions to be right — test that
-# too before shipping). Your real ~/.config/vyn is never read or touched.
+# too before shipping); --sandbox-net sandboxes them but keeps the host
+# network (`sandbox_network: true`, kernels with that option). Your real
+# ~/.config/vyn is never read or touched.
 #
 # Kernel binary: $VYN_BIN or ~/.local/bin/vyn. Action client: $VYN_ACT,
 # ~/.local/bin/vyn-act, or scripts/vyn-act built on first use.
@@ -94,15 +96,16 @@ stop_kernel() {
 cmd=${1:-}; shift || true
 case "$cmd" in
   up)
-    [ $# -ge 2 ] || die "usage: up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]..."
+    [ $# -ge 2 ] || die "usage: up NAME PLUGIN... [-e PLUGIN:KEY=VALUE]... [--sandbox PLUGIN]... [--sandbox-net PLUGIN]..."
     name=$1; shift; T=$(dir_of "$name")
     [ -x "$VYN_BIN" ] || die "no kernel binary at $VYN_BIN (set VYN_BIN)"
-    plugins=(); declare -A envs=(); declare -A sandboxed=()
+    plugins=(); declare -A envs=(); declare -A sandboxed=(); declare -A sandbox_net=()
     while [ $# -gt 0 ]; do
       case "$1" in
         -e) [[ ${2:-} == *:*=* ]] || die "-e wants PLUGIN:KEY=VALUE"
             envs[${2%%:*}]+="  - ${2#*:}"$'\n'; shift 2 ;;
         --sandbox) sandboxed[${2:?}]=1; shift 2 ;;
+        --sandbox-net) sandboxed[${2:?}]=1; sandbox_net[$2]=1; shift 2 ;;
         *) plugins+=("$1"); shift ;;
       esac
     done
@@ -128,6 +131,7 @@ EOF
         echo "binary: $bin"
         echo "restart: never"
         echo "sandbox: $sb"
+        if [ -n "${sandbox_net[$p]:-}" ]; then echo "sandbox_network: true"; fi
         if [ -n "${envs[$p]:-}" ]; then echo "env:"; printf '%s' "${envs[$p]}"; fi
       } >"$T/plugins.d/$p.yaml"
       chmod 600 "$T/plugins.d/$p.yaml"
