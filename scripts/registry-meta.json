@@ -460,6 +460,17 @@
     ],
     "status": "stable"
   },
+  "wifi": {
+    "name": "Wi-Fi",
+    "description": "Scan, connect, disconnect and toggle Wi-Fi through NetworkManager; passwords stay in NetworkManager.",
+    "category": "system",
+    "tags": [
+      "wifi",
+      "network",
+      "networkmanager"
+    ],
+    "status": "stable"
+  },
   "window": {
     "name": "Window",
     "description": "List, focus, minimize, maximize, fullscreen, close and move windows on Hyprland, sway and X11.",
