@@ -10,6 +10,8 @@ use std::time::Duration;
 use vynkor_sdk::proto::ActionStatus;
 use vynkor_sdk::VynkorClient;
 
+use crate::kernel::Rpc;
+
 pub const PASSWORD_NAME: &str = "MQTT_PLUGIN_PASSWORD";
 
 const SECRETS_TIMEOUT_MS: u32 = 3000;
@@ -41,6 +43,52 @@ pub(crate) trait Vault {
 impl Vault for VynkorClient {
     async fn ask(&mut self, name: &str) -> VaultAnswer {
         ask_vault(self, name).await
+    }
+}
+
+impl Vault for Rpc {
+    async fn ask(&mut self, name: &str) -> VaultAnswer {
+        match self
+            .call(
+                "secret_get",
+                serde_json::json!({ "name": name }),
+                SECRETS_TIMEOUT_MS,
+            )
+            .await
+        {
+            Ok(v) => match v["value"].as_str() {
+                Some(s) if v["found"] == true && !s.is_empty() => VaultAnswer::Found(s.to_string()),
+                _ => VaultAnswer::Missing,
+            },
+            Err(e) => VaultAnswer::Unavailable(e),
+        }
+    }
+}
+
+/// Auto-connect password through the serve loop's RPC: vault, then env.
+pub async fn resolve_password_rpc(rpc: &Rpc) -> Option<(String, &'static str)> {
+    let env = std::env::var(PASSWORD_NAME).ok();
+    resolve_with(&mut rpc.clone(), env, VAULT_RETRY).await
+}
+
+/// A named vault entry for `mqtt_connect`'s `password_secret`. The name
+/// must be one of this plugin's (`MQTT_PLUGIN_…`), so a caller can't use
+/// the broker as an oracle for other plugins' secrets.
+pub async fn named_secret(rpc: &Rpc, name: &str) -> Result<String, String> {
+    let ok = name.starts_with("MQTT_PLUGIN_")
+        && name.len() <= 96
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if !ok {
+        return Err(format!(
+            "password_secret {name:?} must be an MQTT_PLUGIN_[A-Z0-9_] vault name"
+        ));
+    }
+    match rpc.clone().ask(name).await {
+        VaultAnswer::Found(v) => Ok(v),
+        VaultAnswer::Missing => Err(format!("vault has no {name}")),
+        VaultAnswer::Unavailable(e) => Err(format!("secrets vault unreachable: {e}")),
     }
 }
 
