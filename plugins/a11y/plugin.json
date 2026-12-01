@@ -1,0 +1,499 @@
+{
+  "plugin_id": "a11y",
+  "version": "0.1.0",
+  "permissions": [
+    "PERMISSION_SYSTEM"
+  ],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "a11y",
+  "events": [],
+  "files": [
+    "a11y",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "a11y_status",
+      "description": "Check the accessibility (AT-SPI) bus: how many applications expose their UI and whether toolkit accessibility is on (GTK 3 and Qt apps only show up when it is).",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "bus": {
+            "type": "boolean"
+          },
+          "toolkit_accessibility": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "applications": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bus",
+          "applications"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_enable",
+      "description": "Turn toolkit accessibility on (or off) for the desktop session (org.a11y.Status.IsEnabled), so GTK 3 and Qt applications started afterwards expose their UI. Running apps must be restarted to pick it up.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "toolkit_accessibility": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "toolkit_accessibility"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_apps",
+      "description": "List applications on the accessibility bus with their top-level windows (id, title, role, active, showing).",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "applications": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "applications"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_tree",
+      "description": "Dump the UI tree of an application (or below one node) breadth-first: each element's id, depth, role (push button, text, menu item…), name, states (focused, enabled, checked…) and whether it can be pressed or edited. Off-screen subtrees are skipped unless showing_only=false. Bounded by depth, max_nodes and an 8 s deadline.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "Application name or window title as a11y_apps lists them (case-insensitive; a unique substring also matches). A window title starts at that window."
+          },
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 8
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000,
+            "default": 300
+          },
+          "showing_only": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "states": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "actionable": {
+                  "type": "boolean"
+                },
+                "editable_text": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "truncated": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the walk stopped early: max_nodes, limit, children (a node had too many), deadline (an app was slow), or null."
+          }
+        },
+        "required": [
+          "root",
+          "count",
+          "nodes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_find",
+      "description": "Find UI elements by name and/or role (case-insensitive substrings), in one application, below a node, or on the whole desktop. Returns ids with the path of ancestor names, ready for a11y_read / a11y_do / a11y_set_text.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "Application name or window title as a11y_apps lists them (case-insensitive; a unique substring also matches). A window title starts at that window."
+          },
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          },
+          "name": {
+            "type": "string",
+            "description": "Substring of the element's accessible name (button label, field label, menu text)."
+          },
+          "role": {
+            "type": "string",
+            "description": "Substring of the role, e.g. button, text, check box, menu item, link."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "showing_only": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "states": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "actionable": {
+                  "type": "boolean"
+                },
+                "editable_text": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "truncated": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the walk stopped early: max_nodes, limit, children (a node had too many), deadline (an app was slow), or null."
+          }
+        },
+        "required": [
+          "count",
+          "matches"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_read",
+      "description": "Read one UI element: role, name, description, states, available actions, its text content (text fields, labels, documents; up to 20,000 characters) and numeric value (sliders, progress bars).",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "children": {
+            "type": "integer"
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string"
+          },
+          "text_length": {
+            "type": "integer"
+          },
+          "text_truncated": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "name",
+          "states"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "a11y_focus",
+      "description": "Move keyboard focus to one UI element (Component.GrabFocus). Changes nothing else in the application.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "focused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "focused"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_do",
+      "description": "Perform an element's accessible action — press a button, toggle a check box, activate a menu item or link — in any application. Acts with the user's privileges on whatever the element does (send, delete, buy…), so it needs confirmation. The application handles it asynchronously: read the result again after a moment.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          },
+          "action": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Action name (click, press, activate, toggle…) or index; default the first one."
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "done"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "a11y_set_text",
+      "description": "Replace the whole text of an editable field (EditableText.SetTextContents) in any application, without typing keystrokes. Overwrites what was there, so it needs confirmation.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Node id from a11y_tree / a11y_find / a11y_apps (\"<bus name><object path>\", e.g. \":1.42/org/a11y/atspi/accessible/12\"). Ids are only valid while the window exists."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 10000
+          }
+        },
+        "required": [
+          "node",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "set": {
+            "type": "boolean"
+          },
+          "length": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "set"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+  }
+}

@@ -18,6 +18,9 @@ use crate::lan::{self, AddrPolicy};
 use crate::registry::{Device, Kind};
 
 const MQTT_TIMEOUT_MS: u32 = 8_000;
+/// How long a Zigbee device gets to report its state after a get/set.
+const Z2M_WAIT: Duration = Duration::from_secs(3);
+const Z2M_POLL: Duration = Duration::from_millis(150);
 const SECRET_TIMEOUT_MS: u32 = 5_000;
 /// ESP8266 PWM full scale (VDP firmware `set_pwm`).
 const VDP_PWM_MAX: u32 = 1023;
@@ -159,10 +162,17 @@ impl Backends<'_> {
                     .await?;
                 Ok(vdp_state(dev, &data))
             }
-            Kind::Zigbee2mqtt { .. } => Ok(json!({
-                "state": null,
-                "note": "zigbee2mqtt state reads are not supported yet (needs an mqtt subscription); set commands work",
-            })),
+            Kind::Zigbee2mqtt {
+                base_topic,
+                friendly_name,
+            } => {
+                self.z2m_exchange(base_topic, friendly_name, "get", json!({ "state": "" }))
+                    .await??
+                    .map(|v| z2m_state(&v))
+                    .ok_or_else(|| {
+                        format!("ERR_HOME_UNREACHABLE: {friendly_name} did not answer zigbee2mqtt /get within 3 s")
+                    })
+            }
         }
     }
 
@@ -241,28 +251,94 @@ impl Backends<'_> {
                 if let Some(b) = req.brightness {
                     payload["brightness"] = json!(pct_to(b, 254));
                 }
-                let r = self
-                    .kernel
-                    .call(
-                        "mqtt_publish",
-                        json!({
-                            "topic": format!("{base_topic}/{friendly_name}/set"),
-                            "payload": payload.to_string(),
-                            "qos": 1,
-                        }),
-                        MQTT_TIMEOUT_MS,
-                    )
-                    .await
-                    .map_err(mqtt_err)?;
-                if r["published"] != true {
-                    return Err(format!(
-                        "ERR_HOME_DEVICE: mqtt_publish did not publish: {r}"
-                    ));
+                match self
+                    .z2m_exchange(base_topic, friendly_name, "set", payload.clone())
+                    .await?
+                {
+                    Ok(Some(v)) => {
+                        let mut out = z2m_state(&v);
+                        out["sent"] = payload;
+                        Ok(out)
+                    }
+                    Ok(None) => Ok(json!({
+                        "state": null,
+                        "sent": payload,
+                        "note": "sent to zigbee2mqtt; no state report within 3 s",
+                    })),
+                    // The command went out; only the read-back failed.
+                    Err(e) => Ok(json!({ "state": null, "sent": payload, "note": e })),
                 }
-                Ok(
-                    json!({ "state": null, "sent": payload, "note": "sent to zigbee2mqtt; state not read back" }),
-                )
             }
+        }
+    }
+
+    /// Publish `<base>/<name>/<suffix>` and wait for the device's state
+    /// report on `<base>/<name>` newer than the publish (via the `mqtt`
+    /// plugin's last-message cache). `Ok(None)` when none arrives in time.
+    async fn z2m_exchange(
+        &self,
+        base: &str,
+        name: &str,
+        suffix: &str,
+        payload: Value,
+    ) -> Result<Result<Option<Value>, String>, String> {
+        let state_topic = format!("{base}/{name}");
+        self.kernel
+            .call(
+                "mqtt_subscribe",
+                json!({ "topic": state_topic, "qos": 0, "stream": false }),
+                MQTT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(mqtt_err)?;
+        let since = unix_millis().saturating_sub(1);
+        let r = self
+            .kernel
+            .call(
+                "mqtt_publish",
+                json!({
+                    "topic": format!("{state_topic}/{suffix}"),
+                    "payload": payload.to_string(),
+                    "qos": 1,
+                }),
+                MQTT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(mqtt_err)?;
+        if r["published"] != true {
+            return Err(format!(
+                "ERR_HOME_DEVICE: mqtt_publish did not publish: {r}"
+            ));
+        }
+        let deadline = tokio::time::Instant::now() + Z2M_WAIT;
+        loop {
+            let m = match self
+                .kernel
+                .call(
+                    "mqtt_last_message",
+                    json!({ "topic": state_topic, "newer_than_ms": since }),
+                    MQTT_TIMEOUT_MS,
+                )
+                .await
+            {
+                Ok(m) => m,
+                Err(e) => return Ok(Err(format!(
+                    "ERR_HOME_MQTT: reading state back needs mqtt 0.2.0+ (mqtt_last_message): {e}"
+                ))),
+            };
+            if m["found"] == true {
+                if let Some(v) = m["payload"]
+                    .as_str()
+                    .filter(|_| m["encoding"] == "utf8")
+                    .and_then(|p| serde_json::from_str::<Value>(p).ok())
+                {
+                    return Ok(Ok(Some(v)));
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(Ok(None));
+            }
+            tokio::time::sleep(Z2M_POLL).await;
         }
     }
 
@@ -403,6 +479,35 @@ fn esphome_state(domain: &str, r: &lan::HttpResponse) -> Value {
             }
         }
         _ => {}
+    }
+    out
+}
+
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Zigbee2MQTT state JSON → `{state, brightness?}` (plus sensor-ish
+/// fields some devices report, kept under `attributes`).
+fn z2m_state(v: &Value) -> Value {
+    let mut out = json!({ "state": v["state"].as_str().map(|s| s.to_ascii_lowercase()) });
+    if let Some(b) = v["brightness"].as_f64() {
+        out["brightness"] = json!(to_pct(b, 254.0));
+    }
+    let attrs: serde_json::Map<String, Value> = v
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "state" | "brightness"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !attrs.is_empty() {
+        out["attributes"] = Value::Object(attrs);
     }
     out
 }
@@ -659,12 +764,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn zigbee2mqtt_publishes_set() {
+    async fn zigbee2mqtt_set_and_get_read_the_state_back() {
         let k = FakeKernel::default();
+        k.reply("mqtt_subscribe", Ok(json!({"subscribed": true})));
         k.reply("mqtt_publish", Ok(json!({"published": true})));
+        k.reply(
+            "mqtt_last_message",
+            Ok(json!({"found": true, "encoding": "utf8",
+                      "payload": r#"{"state":"ON","brightness":127,"linkquality":80}"#})),
+        );
         let d =
             dev(r#"{"id":"z","kind":"zigbee2mqtt","friendly_name":"living/lamp","dimmable":true}"#);
-        be(&k)
+        let out = be(&k)
             .set(
                 &d,
                 SetRequest {
@@ -674,11 +785,50 @@ mod tests {
             )
             .await
             .unwrap();
-        let (a, p) = k.calls.lock().unwrap()[0].clone();
-        assert_eq!(a, "mqtt_publish");
-        assert_eq!(p["topic"], "zigbee2mqtt/living/lamp/set");
-        let payload: Value = serde_json::from_str(p["payload"].as_str().unwrap()).unwrap();
-        assert_eq!(payload, json!({"state": "ON", "brightness": 254}));
-        assert!(be(&k).state(&d).await.unwrap()["state"].is_null());
+        assert_eq!(out["state"], "on");
+        assert_eq!(out["brightness"], 50);
+        assert_eq!(out["attributes"], json!({"linkquality": 80}));
+        assert_eq!(out["sent"], json!({"state": "ON", "brightness": 254}));
+        let calls = k.calls.lock().unwrap().clone();
+        assert_eq!(calls[0].0, "mqtt_subscribe");
+        assert_eq!(
+            calls[0].1,
+            json!({"topic": "zigbee2mqtt/living/lamp", "qos": 0, "stream": false})
+        );
+        assert_eq!(calls[1].0, "mqtt_publish");
+        assert_eq!(calls[1].1["topic"], "zigbee2mqtt/living/lamp/set");
+        let since = calls[2].1["newer_than_ms"].as_u64().unwrap();
+        assert!(since > 0);
+        assert_eq!(calls[2].1["topic"], "zigbee2mqtt/living/lamp");
+
+        let st = be(&k).state(&d).await.unwrap();
+        assert_eq!(st["state"], "on");
+        assert_eq!(
+            k.calls.lock().unwrap()[4].1["topic"],
+            "zigbee2mqtt/living/lamp/get"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn zigbee2mqtt_silence_is_a_note_on_set_and_an_error_on_get() {
+        let k = FakeKernel::default();
+        k.reply("mqtt_subscribe", Ok(json!({"subscribed": true})));
+        k.reply("mqtt_publish", Ok(json!({"published": true})));
+        k.reply("mqtt_last_message", Ok(json!({"found": false})));
+        let d = dev(r#"{"id":"z","kind":"zigbee2mqtt","friendly_name":"lamp"}"#);
+        let out = be(&k).set(&d, ON).await.unwrap();
+        assert!(out["state"].is_null());
+        assert!(out["note"].as_str().unwrap().contains("no state report"));
+        let e = be(&k).state(&d).await.unwrap_err();
+        assert!(e.starts_with("ERR_HOME_UNREACHABLE"), "{e}");
+        k.reply(
+            "mqtt_subscribe",
+            Err("no plugin handles mqtt_subscribe".into()),
+        );
+        assert!(be(&k)
+            .state(&d)
+            .await
+            .unwrap_err()
+            .starts_with("ERR_HOME_MQTT"));
     }
 }

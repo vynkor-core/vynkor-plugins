@@ -32,8 +32,13 @@ const ACTIONS: [&str; 5] = [
 
 fn manifest() -> PluginManifest {
     PluginManifest {
-        // Home devices; secret_get for Tasmota web passwords.
-        permissions: vec!["PERMISSION_HOME".into(), "PERMISSION_SECRETS".into()],
+        // Home devices; NETWORK because the kernel gates the mqtt actions
+        // VDP/Zigbee go through on it; secret_get for Tasmota passwords.
+        permissions: vec![
+            "PERMISSION_HOME".into(),
+            "PERMISSION_NETWORK".into(),
+            "PERMISSION_SECRETS".into(),
+        ],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
