@@ -1204,6 +1204,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "home-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "hostname"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
