@@ -38,6 +38,19 @@ pub async fn system() -> Result<Connection, String> {
     retry(first, system_socket_path(), "system").await
 }
 
+/// A bus at an explicit D-Bus address (e.g. the AT-SPI accessibility bus
+/// from `org.a11y.Bus.GetAddress`), same sandbox fallback as [`session`].
+pub async fn address(addr: &str) -> Result<Connection, String> {
+    let first = match zbus::connection::Builder::address(addr) {
+        Ok(b) => match b.build().await {
+            Ok(c) => return Ok(c),
+            Err(e) => e.to_string(),
+        },
+        Err(e) => e.to_string(),
+    };
+    retry(first, parse_unix_path(addr), "requested").await
+}
+
 async fn retry(first: String, path: Option<String>, bus: &str) -> Result<Connection, String> {
     let path =
         path.ok_or_else(|| format!("{first} (and no unix:path {bus} bus address to retry)"))?;

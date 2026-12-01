@@ -1,5 +1,17 @@
 {
   "_comment": "Display metadata for every plugin under plugins/: the store shows name, description, category, tags and status from here. release.yml and scripts/release-all.sh read it when packaging; registry.json is generated from it and never edited by hand.",
+  "a11y": {
+    "name": "Accessibility",
+    "description": "Read and operate desktop application UIs through AT-SPI: find buttons and fields by name, read text, press and fill them with confirmation.",
+    "category": "desktop",
+    "tags": [
+      "accessibility",
+      "at-spi",
+      "automation",
+      "gui"
+    ],
+    "status": "beta"
+  },
   "agent": {
     "name": "Agent",
     "description": "Multi-step goal loop: plans a natural-language goal and calls other plugins' actions as tools, with long-term memory on vector-db.",
@@ -201,6 +213,18 @@
       "push-to-talk"
     ],
     "status": "stable"
+  },
+  "indexer": {
+    "name": "Indexer",
+    "description": "Semantic search over your own folders: notes, documents, PDFs and saved pages, re-embedded as they change.",
+    "category": "data",
+    "tags": [
+      "search",
+      "rag",
+      "embeddings",
+      "documents"
+    ],
+    "status": "beta"
   },
   "input": {
     "name": "Input",

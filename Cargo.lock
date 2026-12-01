@@ -3,6 +3,21 @@
 version = 4
 
 [[package]]
+name = "a11y-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-dbus-connect",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1205,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "home-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -1429,6 +1444,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25f6af35c6a517aea5c72314abe90134980d2ae6a763809b50c208b3e429d71f"
 dependencies = [
  "nom 7.1.3",
+]
+
+[[package]]
+name = "indexer-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
 ]
 
 [[package]]

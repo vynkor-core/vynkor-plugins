@@ -40,6 +40,7 @@ exclude = [
 members = [
     "plugins/_shared/dbus-connect",
     "plugins/_shared/plugin-manifest",
+    "plugins/a11y",
     "plugins/agent",
     "plugins/ai",
     "plugins/automations",
@@ -57,6 +58,7 @@ members = [
     "plugins/github",
     "plugins/home",
     "plugins/hotkey",
+    "plugins/indexer",
     "plugins/input",
     "plugins/launcher",
     "plugins/library",

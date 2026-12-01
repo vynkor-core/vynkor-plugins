@@ -1,8 +1,9 @@
 {
   "plugin_id": "home",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_HOME",
+    "PERMISSION_NETWORK",
     "PERMISSION_SECRETS"
   ],
   "kernel_compatibility_range": {
@@ -59,7 +60,7 @@
     },
     {
       "name": "home_state",
-      "description": "Read one device's current state from the device itself: on/off, brightness, cover position, lock state or a sensor value. Zigbee2MQTT devices can't be read back yet (state is null).",
+      "description": "Read one device's current state from the device itself: on/off, brightness, cover position, lock state or a sensor value. Zigbee2MQTT devices are asked with <device>/get and read back through mqtt (needs mqtt 0.2.0+).",
       "risk": "low",
       "input": {
         "type": "object",
