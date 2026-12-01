@@ -2174,6 +2174,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "presence-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "prettyplease"
 version = "0.2.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"

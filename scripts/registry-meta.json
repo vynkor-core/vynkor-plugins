@@ -346,6 +346,18 @@
     ],
     "status": "experimental"
   },
+  "presence": {
+    "name": "Presence",
+    "description": "Who is home from phones on the Wi-Fi: arrived/left events for automations, no root needed.",
+    "category": "automation",
+    "tags": [
+      "presence",
+      "home",
+      "automation",
+      "wifi"
+    ],
+    "status": "beta"
+  },
   "rss": {
     "name": "RSS",
     "description": "Subscribe to RSS/Atom feeds, fetch and query deduplicated articles.",
