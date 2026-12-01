@@ -202,6 +202,18 @@
     ],
     "status": "stable"
   },
+  "indexer": {
+    "name": "Indexer",
+    "description": "Semantic search over your own folders: notes, documents, PDFs and saved pages, re-embedded as they change.",
+    "category": "data",
+    "tags": [
+      "search",
+      "rag",
+      "embeddings",
+      "documents"
+    ],
+    "status": "beta"
+  },
   "input": {
     "name": "Input",
     "description": "Type text, press shortcuts and click for the agent (wtype/ydotool/xdotool), every keystroke confirmed.",
