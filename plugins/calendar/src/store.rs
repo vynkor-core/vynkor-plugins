@@ -36,6 +36,10 @@ pub struct EventDoc {
     pub ics_uid: Option<String>,
     #[serde(default)]
     pub rrule: Option<String>,
+    /// Recurring events: start of the last occurrence reminded (or skipped
+    /// as already past). `reminder_fired` only applies to one-shot events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reminded_ms: Option<i64>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }

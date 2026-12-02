@@ -15,20 +15,25 @@ deferred and what comes next.
   `notify_send` delivery.
 - Channel-fronted RPC proxy so the serve loop stays the single reader of the
   connection (timer-driven scans must not eat user requests mid-flight).
+  Replaced in v0.2 by the shared `vynkor-plugin-runtime`.
+
+## Implemented (v0.2)
+
+- Recurrence (`rrule`, RFC 5545 RRULE via the `rrule` crate) stored on the
+  event as virtual occurrences: expanded inside the requested window
+  (`recur.rs`), one reminder per occurrence (`last_reminded_ms`), RRULE kept
+  on ICS export, `rrule: null` clears it.
+- `event_upcoming` (next N across a horizon).
+- `CALENDAR_PLUGIN_MAX_LATE_MS` lateness cutoff.
+- Reminder scans never overlap and re-read each event before marking it.
 
 ## Non-goals (v1)
 
-- **No recurrence rules (RRULE).** The biggest deferred feature; needs a
-  storage-shape decision (expanded instances vs virtual occurrences) before
-  any code.
 - **No timezone conversion helpers.** Times are UTC unix-ms only; rendering
   and tz math belong to clients (web UI / agent prompts).
 - **No multiple reminder leads per event** (e.g. day-before + 15-min).
   One opt-in lead covers v1 use cases; multiple leads want a per-event
   reminders array and a different fired-tracking shape.
-- **No maximum-lateness cutoff window.** Overdue reminders always fire once,
-  however old. If that gets noisy after long downtimes, add
-  `CALENDAR_PLUGIN_MAX_LATE_MS` (skip-and-mark-stale past it).
 - **No scheduler-plugin integration yet.** The scan loop is internal and
   self-contained. When the planned `scheduler` plugin ships, firing could
   migrate to it (one-shot schedule per reminder) — revisit then; until that
@@ -36,9 +41,9 @@ deferred and what comes next.
 
 ## Near-term ideas
 
-- Recurrence rules (see above).
 - ICS import/export actions for interop — **shipped (v0.2, 2026-08-26)**.
-- `upcoming` convenience action (next N events across a horizon) — trivially
-  composed client-side today via `event_list`, worth an action once agents
-  need it often.
+- `upcoming` convenience action — **shipped (v0.2)** as `event_upcoming`.
+- ICS import stores recurring events as expanded instances (one document
+  per occurrence in the import window); storing the RRULE instead would
+  keep imported series going past the window.
 - Digest mode: one grouped notification per scan instead of one per reminder.

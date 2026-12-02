@@ -639,6 +639,9 @@ pub fn generate_ics(docs: &[crate::store::EventDoc]) -> String {
                 out.push_str(&prop("DTEND", fmt_dt(end, false)));
             }
         }
+        if let Some(rule) = &doc.rrule {
+            out.push_str(&prop("RRULE", rule.clone()));
+        }
         if let Some(remind) = doc.remind_before_ms {
             out.push_str("BEGIN:VALARM\r\nACTION:DISPLAY\r\n");
             out.push_str(&prop("TRIGGER", fmt_duration_before(remind)));
@@ -863,6 +866,7 @@ mod tests {
             remind_before_ms: Some(900_000),
             reminder_fired: false,
             tags: vec![],
+            last_reminded_ms: None,
             created_at_ms: 0,
             updated_at_ms: 1_787_700_000_000,
             ics_uid: Some("round-trip@test".to_string()),
@@ -894,6 +898,7 @@ mod tests {
             remind_before_ms: None,
             reminder_fired: false,
             tags: vec![],
+            last_reminded_ms: None,
             created_at_ms: 0,
             updated_at_ms: 0,
             ics_uid: None,
