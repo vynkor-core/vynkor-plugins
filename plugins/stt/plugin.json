@@ -1,6 +1,6 @@
 {
   "plugin_id": "stt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "permissions": [
     "network",
     "secrets",
@@ -20,7 +20,7 @@
   "actions": [
     {
       "name": "stt_listen_start",
-      "description": "Begin transcribing an inbound live audio stream (matched by stream_id, at sample_rate_hz). Open-ended capture of whatever the far-end microphone hears until stt_listen_stop.",
+      "description": "Begin transcribing an inbound live audio stream (matched by stream_id, at sample_rate_hz). Open-ended capture of whatever the far-end microphone hears until stt_listen_stop. Optional live modes: partial publishes interim transcripts (stt_text_partial) while you speak; wake listens utterance by utterance for a configured wake phrase and publishes stt_wake_detected and stt_command.",
       "risk": "high",
       "requires_confirmation": true,
       "input": {
@@ -46,6 +46,16 @@
           "language": {
             "type": "string",
             "description": "Optional ISO-639-1 hint applied at transcription time."
+          },
+          "partial": {
+            "type": "boolean",
+            "default": false,
+            "description": "Publish stt_text_partial {stream_id, text} every STT_PLUGIN_PARTIAL_MS while audio arrives (local sherpa model). Exclusive with wake."
+          },
+          "wake": {
+            "type": "boolean",
+            "default": false,
+            "description": "Wake listening: keep only the current utterance, transcribe each one, and react to STT_PLUGIN_WAKE_PHRASES: stt_wake_detected {stream_id, phrase, text}, then stt_command {stream_id, text} with what followed the phrase or the next utterance within STT_PLUGIN_WAKE_ARMED_MS. Speech without a wake phrase publishes nothing. Needs the local sherpa model and STT_PLUGIN_WAKE_PHRASES."
           }
         },
         "required": [
@@ -64,6 +74,12 @@
             "enum": [
               "listening"
             ]
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "wake": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -328,6 +344,24 @@
         "maximum": 5000,
         "default": 240,
         "description": "Minimum speech length for an ending to count (clamped 50..5000)."
+      },
+      "STT_PLUGIN_WAKE_PHRASES": {
+        "type": "string",
+        "description": "Wake phrases for wake streams, comma or semicolon separated, e.g. 'эй вин, hey vyn'. Matched at the start of an utterance, ignoring case, punctuation, spaces and small recognition slips. Add the variants your model actually hears for rare words (check with stt_transcribe)."
+      },
+      "STT_PLUGIN_WAKE_ARMED_MS": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 60000,
+        "default": 8000,
+        "description": "After a bare wake phrase, how long the next utterance counts as the command."
+      },
+      "STT_PLUGIN_PARTIAL_MS": {
+        "type": "integer",
+        "minimum": 200,
+        "maximum": 10000,
+        "default": 800,
+        "description": "Interim transcript cadence for partial streams (one decode in flight per stream; at most the newest 30 s are decoded)."
       }
     },
     "additionalProperties": true
