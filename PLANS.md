@@ -82,7 +82,7 @@
 | EXI-10 | Мелочи: media Raise/Quit, sound devices, launcher fuzzy/recents | Существующие | P3 | S | — | 🟡 media Raise/Quit, `sound_devices`, fuzzy в launcher — есть; recents — нет |
 | INT-20 | Провайдер-рецепты `ai`: Gemini/Groq/OpenRouter (почти только доки) | Интеграции | **P0** | S | — | ✅ |
 | INT-19 | `tasks` локально + google-tasks синк | Интеграции | P1 | M | INT-03 (OAuth-инфраструктура) | 🟡 локальный `tasks` есть; google-tasks синк — нет |
-| CAP-08 | Dictation mode — системный голосовой ввод (hold-hotkey → речь → текст в курсор) | Режим daemon'а | P1 | M | CAP-05 (`input`) | — |
+| CAP-08 | Dictation mode — системный голосовой ввод (hold-hotkey → речь → текст в курсор) | Режим daemon'а | P1 | M | CAP-05 (`input`) | ✅ `daemon` 0.2.0: `DAEMON_PLUGIN_DICTATE_BINDING` + `daemon_dictate` |
 | PLAY-01 | Sleep timer («подкаст на полчаса») | Плейбук | P1 | S | scheduler+sound | ✅ |
 | PLAY-02 | Умный будильник (крон + нарастающий volume + брифинг) | Плейбук | P1 | S | PLAY-01, INT-08 | ✅ |
 | PLAY-03 | Focus mode («не беспокоить час» → silent-inbox + таймер) | Плейбук | P2 | S | notify inbox | ✅ |

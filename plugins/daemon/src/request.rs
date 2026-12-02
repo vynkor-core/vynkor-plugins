@@ -29,7 +29,16 @@ pub enum DaemonRequest {
     Ask {
         prompt: String,
     },
+    /// Dictation without a hotkey: listen for `listen_ms`, type the
+    /// transcript into the focused window.
+    Dictate {
+        listen_ms: Option<u64>,
+    },
 }
+
+/// Bounds of `daemon_dictate`'s `listen_ms`.
+pub const DICTATE_MIN_MS: u64 = 500;
+pub const DICTATE_MAX_MS: u64 = 120_000;
 
 pub fn parse_request(action: &str, params_json: &[u8]) -> Result<DaemonRequest, String> {
     let params: Value = if params_json.is_empty() {
@@ -77,6 +86,23 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<DaemonRequest, 
                 .ok_or_else(|| "ERR_DAEMON_BAD_PARAMS: missing required field: text".to_string())?;
             Ok(DaemonRequest::Say {
                 text: validate_text("text", &text)?,
+            })
+        }
+        "daemon_dictate" => {
+            #[derive(Deserialize)]
+            struct DictateParams {
+                listen_ms: Option<u64>,
+            }
+            let p: DictateParams = parse_params(&params)?;
+            if let Some(ms) = p.listen_ms {
+                if !(DICTATE_MIN_MS..=DICTATE_MAX_MS).contains(&ms) {
+                    return Err(format!(
+                        "ERR_DAEMON_BAD_PARAMS: listen_ms must be {DICTATE_MIN_MS}..={DICTATE_MAX_MS}"
+                    ));
+                }
+            }
+            Ok(DaemonRequest::Dictate {
+                listen_ms: p.listen_ms,
             })
         }
         "daemon_ask" => {

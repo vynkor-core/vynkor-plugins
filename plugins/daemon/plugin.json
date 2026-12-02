@@ -1,6 +1,6 @@
 {
   "plugin_id": "daemon",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "permissions": [
     "PERMISSION_AUDIO",
     "PERMISSION_EVENT_PUBLISH"
@@ -310,6 +310,59 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "daemon_dictate",
+      "description": "Dictation: listen for listen_ms, transcribe, and type the text into the window that has keyboard focus (input_type). No agent, nothing spoken back. For hold-to-talk dictation, bind a hotkey and set DAEMON_PLUGIN_DICTATE_BINDING instead.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "listen_ms": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 120000,
+            "description": "How long to listen. Default DAEMON_PLUGIN_DICTATE_WINDOW_MS (5000)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "typed",
+              "empty",
+              "error"
+            ],
+            "description": "typed = text went to the focused window; empty = nothing was said; error = capture, transcription or typing failed."
+          },
+          "text": {
+            "type": "string",
+            "description": "The transcript (kept on a typing failure)."
+          },
+          "chars": {
+            "type": "integer",
+            "description": "Chars typed."
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "chars",
+          "elapsed_ms"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "config_schema": {
@@ -432,6 +485,17 @@
         "maximum": 600000,
         "default": 60000,
         "description": "ptt mode: auto-release after the key has been held this long (clamped 500..600000)."
+      },
+      "DAEMON_PLUGIN_DICTATE_BINDING": {
+        "type": "string",
+        "description": "Hotkey binding id (hotkey plugin) for hold-to-dictate: hold it, speak, release, and the text is typed into the focused window. Works in every mode, also with the voice loop disabled. Empty = off. Needs the input plugin."
+      },
+      "DAEMON_PLUGIN_DICTATE_WINDOW_MS": {
+        "type": "integer",
+        "minimum": 500,
+        "maximum": 120000,
+        "default": 5000,
+        "description": "daemon_dictate listen window when the caller gives none."
       }
     },
     "additionalProperties": true
