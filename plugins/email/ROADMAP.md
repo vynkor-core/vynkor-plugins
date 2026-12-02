@@ -79,18 +79,24 @@ surfaces).
   non-secret debug fields.
 - **No kernel special-casing for "email"** — an ordinary plugin like any other.
 
-## Next — inbound (INT-07, audit 2026-09-27)
+## v0.2.0 — inbound (INT-07)
 
-`email_list` returns headers + a snippet only, so the agent can see *that*
-mail arrived but not act on it. In order:
+- `email_read {uid}`: decoded headers, text body (HTML converted),
+  attachment metadata; 4 MiB fetch cap, `max_chars` text cap; read-only
+  unless `mark_seen`.
+- `email_move {uid|uids, to_mailbox}`: UID MOVE, else UIDPLUS
+  COPY+STORE+UID EXPUNGE, else refused; confirmation required.
+- `email_flag {uid|uids, seen?, flagged?}`.
+- `email_list`: newest first, `unseen_only`, RFC 2047-decoded subjects
+  (were raw `=?UTF-8?B?…?=`), a real body snippet (was the subject again),
+  `seen`/`flagged`, `from_name`, `message_id`; EXAMINE + PEEK so listing
+  never marks mail read.
+- Triage recipe for the agent in the README.
 
-- **`email_read {uid, mailbox?}`** — full body (text/plain preferred,
-  HTML → text fallback), attachment names/sizes without contents. Needs a
-  body-size cap like `network`'s.
+## Next — inbound
+
 - **`email_search {query, since?, from?, unseen?}`** — IMAP `SEARCH`
   mapped from a small safe grammar (no raw IMAP passthrough).
-- **`email_flag {uid, seen?, flagged?}`** and **`email_move {uid, to}`**
-  (archive/trash) — `risk: medium`, `requires_confirmation` for move.
 - **Reply** — `email_send {in_reply_to}` setting `In-Reply-To`/`References`
   so threads stay intact.
 - **Mailbox profiles** — `EMAIL_PLUGIN_ACCOUNTS` with per-account
@@ -99,3 +105,6 @@ mail arrived but not act on it. In order:
 - **New-mail event** — periodic `UNSEEN` poll publishing
   `plugin.email.received {uid, from, subject}` so `automations` can react
   (INT-14, INT-22 build on this).
+- **STARTTLS** on port 143; today a non-993 port is plain TCP.
+- Mailbox names with `/` (Gmail's `[Gmail]/All Mail`) are refused by the
+  traversal check; IMAP names aren't paths, so this can be relaxed.
