@@ -1,15 +1,15 @@
 [package]
-name = "wifi-plugin"
+name = "connectivity-plugin"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
 [lib]
-name = "wifi_plugin"
+name = "connectivity_plugin"
 path = "src/lib.rs"
 
 [[bin]]
-name = "wifi"
+name = "connectivity"
 path = "src/main.rs"
 
 [dependencies]

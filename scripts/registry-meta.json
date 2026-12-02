@@ -47,17 +47,6 @@
     ],
     "status": "stable"
   },
-  "bluetooth": {
-    "name": "Bluetooth",
-    "description": "Scan, pair, connect and disconnect Bluetooth devices through BlueZ.",
-    "category": "system",
-    "tags": [
-      "bluetooth",
-      "bluez",
-      "devices"
-    ],
-    "status": "stable"
-  },
   "browser": {
     "name": "Browser",
     "description": "Let the agent list, open and read tabs in your real browser through an extension.",
@@ -123,6 +112,20 @@
       "backup",
       "webdav",
       "s3"
+    ],
+    "status": "stable"
+  },
+  "connectivity": {
+    "name": "Connectivity",
+    "description": "Wi-Fi through NetworkManager and Bluetooth through BlueZ: scan, connect, pair, toggle; Wi-Fi passwords stay in NetworkManager.",
+    "category": "system",
+    "tags": [
+      "wifi",
+      "bluetooth",
+      "network",
+      "networkmanager",
+      "bluez",
+      "devices"
     ],
     "status": "stable"
   },
@@ -540,17 +543,6 @@
     "tags": [
       "weather",
       "forecast"
-    ],
-    "status": "stable"
-  },
-  "wifi": {
-    "name": "Wi-Fi",
-    "description": "Scan, connect, disconnect and toggle Wi-Fi through NetworkManager; passwords stay in NetworkManager.",
-    "category": "system",
-    "tags": [
-      "wifi",
-      "network",
-      "networkmanager"
     ],
     "status": "stable"
   },

@@ -249,21 +249,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bluetooth-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "tokio",
- "vynkor-dbus-connect",
- "vynkor-plugin-manifest",
- "vynkor-sdk",
- "zbus",
- "zvariant",
-]
-
-[[package]]
 name = "browser-plugin"
 version = "0.1.0"
 dependencies = [
@@ -539,6 +524,21 @@ checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "connectivity-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-dbus-connect",
+ "vynkor-plugin-manifest",
+ "vynkor-sdk",
+ "zbus",
+ "zvariant",
 ]
 
 [[package]]
@@ -3900,21 +3900,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dcd9d09a39985f5344844e66b0c530a33843579125f23e21e9f0f220850f22a"
 dependencies = [
  "rustls-pki-types",
-]
-
-[[package]]
-name = "wifi-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "tokio",
- "vynkor-dbus-connect",
- "vynkor-plugin-manifest",
- "vynkor-sdk",
- "zbus",
- "zvariant",
 ]
 
 [[package]]
