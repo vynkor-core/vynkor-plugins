@@ -16,6 +16,7 @@ pub const MAX_TAGS: usize = 32;
 pub const MAX_TAG_BYTES: usize = 64;
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 500;
+pub const MAX_QUERY_BYTES: usize = 256;
 
 #[derive(Debug)]
 pub enum NotesRequest {
@@ -23,12 +24,17 @@ pub enum NotesRequest {
         title: String,
         body: String,
         tags: Vec<String>,
+        pinned: bool,
     },
     Get {
         id: String,
     },
     List {
         tag: Option<String>,
+        /// Case-insensitive substring of title or body.
+        query: Option<String>,
+        /// `false` (default): active notes only; `true`: archived only.
+        archived: bool,
         limit: usize,
         offset: usize,
     },
@@ -37,7 +43,11 @@ pub enum NotesRequest {
         title: Option<String>,
         body: Option<String>,
         tags: Option<Vec<String>>,
+        pinned: Option<bool>,
+        archived: Option<bool>,
     },
+    /// Distinct tags with usage counts.
+    Tags,
     Delete {
         id: String,
     },
@@ -51,6 +61,8 @@ struct CreateParams {
     body: String,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    pinned: bool,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +74,10 @@ struct IdParams {
 struct ListParams {
     #[serde(default)]
     tag: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    archived: bool,
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
@@ -77,6 +93,10 @@ struct UpdateParams {
     body: Option<String>,
     #[serde(default)]
     tags: Option<Vec<String>>,
+    #[serde(default)]
+    pinned: Option<bool>,
+    #[serde(default)]
+    archived: Option<bool>,
 }
 
 fn check_size(field: &str, value: &str, max: usize) -> Result<(), String> {
@@ -139,6 +159,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 title: p.title,
                 body: p.body,
                 tags: sanitize_tags(&p.tags)?,
+                pinned: p.pinned,
             })
         }
         "note_get" => {
@@ -150,7 +171,10 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
         }
         "note_list" => {
             let p: ListParams = serde_json::from_slice(params_json).map_err(|e| {
-                format!("invalid params for note_list, expected {{tag?, limit?, offset?}}: {e}")
+                format!(
+                    "invalid params for note_list, expected \
+                     {{tag?, query?, archived?, limit?, offset?}}: {e}"
+                )
             })?;
             let limit = p.limit.unwrap_or(DEFAULT_LIMIT);
             if limit == 0 || limit > MAX_LIMIT {
@@ -168,17 +192,39 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 }
                 None => None,
             };
-            Ok(NotesRequest::List { tag, limit, offset })
+            let query = match p.query.map(|q| q.trim().to_string()) {
+                Some(q) if !q.is_empty() => {
+                    check_size("query", &q, MAX_QUERY_BYTES)?;
+                    Some(q)
+                }
+                _ => None,
+            };
+            Ok(NotesRequest::List {
+                tag,
+                query,
+                archived: p.archived,
+                limit,
+                offset,
+            })
         }
         "note_update" => {
             let p: UpdateParams = serde_json::from_slice(params_json).map_err(|e| {
                 format!(
-                    "invalid params for note_update, expected {{id, title?, body?, tags?}}: {e}"
+                    "invalid params for note_update, expected \
+                     {{id, title?, body?, tags?, pinned?, archived?}}: {e}"
                 )
             })?;
             let id = require_nonempty_id(p.id)?;
-            if p.title.is_none() && p.body.is_none() && p.tags.is_none() {
-                return Err("note_update requires at least one of title, body, tags".to_string());
+            if p.title.is_none()
+                && p.body.is_none()
+                && p.tags.is_none()
+                && p.pinned.is_none()
+                && p.archived.is_none()
+            {
+                return Err(
+                    "note_update requires at least one of title, body, tags, pinned, archived"
+                        .to_string(),
+                );
             }
             if let Some(title) = &p.title {
                 check_size("title", title, MAX_TITLE_BYTES)?;
@@ -195,6 +241,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 title: p.title,
                 body: p.body,
                 tags,
+                pinned: p.pinned,
+                archived: p.archived,
             })
         }
         "note_delete" => {
@@ -204,6 +252,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 id: require_nonempty_id(p.id)?,
             })
         }
+        "note_tags" => Ok(NotesRequest::Tags),
         other => Err(format!("unknown action: {other}")),
     }
 }
@@ -216,7 +265,9 @@ mod tests {
     fn parses_create_with_defaults() {
         let req = parse_request("note_create", br#"{"body": "hello"}"#).unwrap();
         match req {
-            NotesRequest::Create { title, body, tags } => {
+            NotesRequest::Create {
+                title, body, tags, ..
+            } => {
                 assert_eq!(title, "");
                 assert_eq!(body, "hello");
                 assert!(tags.is_empty());
@@ -299,7 +350,9 @@ mod tests {
     #[test]
     fn list_defaults_limit_and_offset() {
         match parse_request("note_list", b"{}").unwrap() {
-            NotesRequest::List { tag, limit, offset } => {
+            NotesRequest::List {
+                tag, limit, offset, ..
+            } => {
                 assert_eq!(tag, None);
                 assert_eq!(limit, DEFAULT_LIMIT);
                 assert_eq!(offset, 0);
@@ -332,6 +385,7 @@ mod tests {
                 title,
                 body,
                 tags,
+                ..
             } => {
                 assert_eq!(id, "1");
                 assert_eq!(title, None);
