@@ -1,6 +1,6 @@
 {
   "plugin_id": "calendar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
@@ -293,6 +293,51 @@
       }
     },
     {
+      "name": "event_upcoming",
+      "description": "Next calendar events from now, soonest first: one-shot events plus the occurrences of recurring events (synthetic ids masterId#timestamp) within horizon_days. Use it for 'what's next' questions; use event_list for an explicit date range or pagination.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 10,
+            "description": "How many events to return."
+          },
+          "horizon_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 366,
+            "default": 30,
+            "description": "How far ahead to look, in days."
+          },
+          "tag": {
+            "type": "string",
+            "description": "Only events carrying this tag. Optional."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/event"
+            },
+            "description": "Sorted by start_ms ascending."
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "calendar_ics_import",
       "description": "Bulk-import events from a base64-encoded VCALENDAR/.ics payload (max ~6 MiB decoded): VEVENTs within [now-1d, now+90d] are created, or updated in place by UID if a matching import already exists, so re-importing the same calendar is safe. RRULEs (DAILY/WEEKLY/MONTHLY with INTERVAL/COUNT/UNTIL/BYDAY) expand into concrete stored occurrences, capped at MAX_IMPORT_DOCS total documents (errors past the cap — narrow the calendar or window). Returns counts of imported/updated/parsed events and their ids.",
       "risk": "medium",
@@ -398,7 +443,11 @@
         },
         "reminder_fired": {
           "type": "boolean",
-          "description": "True once the reminder was fired (reset when times change)."
+          "description": "One-shot events: true once the reminder was fired (reset when times change). Recurring events use last_reminded_ms instead."
+        },
+        "last_reminded_ms": {
+          "type": "integer",
+          "description": "Recurring events: start of the last occurrence reminded (or already past when the series was created/rescheduled). Absent until then."
         },
         "tags": {
           "type": "array",
@@ -458,6 +507,11 @@
         "type": "boolean",
         "default": true,
         "description": "Also deliver fired reminders through the notify plugin (best-effort)."
+      },
+      "CALENDAR_PLUGIN_MAX_LATE_MS": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Reminders later than this many ms past their event start are marked handled without a due event or notification (e.g. after a long downtime). Unset = always fire, however late."
       }
     },
     "additionalProperties": true

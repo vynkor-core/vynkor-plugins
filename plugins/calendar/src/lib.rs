@@ -7,15 +7,13 @@
 //! restart-safe by construction; reminders that came due while the plugin
 //! was down fire once on the next scan with `late: true`.
 //!
-//! Outbound calls go through [`Rpc`], a channel-fronted proxy: handler and
-//! scan tasks never touch the `VynkorClient` directly, because `send_action`
-//! discards every non-matching inbound frame while it waits — a scan started
-//! by the timer would silently eat user requests arriving mid-scan. With the
-//! proxy the serve loop stays the single reader: user requests, pings and
-//! publish-acks are always matched and routed, nothing is dropped (same
-//! rationale as sync-client's custom loop).
+//! Outbound calls and event publishes go through [`Rpc`], a thin wrapper
+//! over the shared `vynkor-plugin-runtime` [`Kernel`] handle: the runtime's
+//! loop is the single reader of the connection, so a reminder scan in
+//! flight never eats a user request or a ping.
 
 pub mod ics;
+pub mod recur;
 pub mod reminders;
 pub mod request;
 pub mod store;
@@ -24,11 +22,9 @@ use std::collections::HashMap;
 
 use base64::Engine as _;
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot};
-use vynkor_sdk::proto::{envelope, Envelope, EventPublish};
+use vynkor_plugin_runtime::Kernel;
 
 use reminders::DueFire;
-use rrule::DateFilter;
 use store::EventDoc;
 
 /// Runtime configuration (environment-driven; see `config.example.yaml`).
@@ -41,6 +37,10 @@ pub struct Config {
     /// Deliver fired reminders through the `notify` plugin as well
     /// (best-effort — a notify failure never fails the scan).
     pub notify_enabled: bool,
+    /// Reminders later than this past their occurrence are marked handled
+    /// without a `due` event or notification (`CALENDAR_PLUGIN_MAX_LATE_MS`;
+    /// unset = always fire, however late).
+    pub max_late_ms: Option<i64>,
 }
 
 impl Default for Config {
@@ -49,6 +49,7 @@ impl Default for Config {
             db_timeout_ms: 5000,
             scan_secs: 30,
             notify_enabled: true,
+            max_late_ms: None,
         }
     }
 }
@@ -70,34 +71,29 @@ impl Config {
                 !s.is_empty() && s != "false" && s != "0"
             })
             .unwrap_or(true);
+        let max_late_ms = std::env::var("CALENDAR_PLUGIN_MAX_LATE_MS")
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .filter(|v| *v > 0);
         Self {
             db_timeout_ms,
             scan_secs,
             notify_enabled,
+            max_late_ms,
         }
     }
 }
 
-/// One pending kernel-routed call handed from a task to the serve loop,
-/// which sends it and correlates the `ActionResponse` by `action_id`.
-pub struct RpcCall {
-    pub action: String,
-    pub params_json: Vec<u8>,
-    pub timeout_ms: u32,
-    pub reply: oneshot::Sender<Result<Value, String>>,
-}
-
-/// Cloneable handle for kernel-routed actions into other plugins
-/// (`database`, `notify`). Every [`Rpc::call`] round-trips through the serve
-/// loop's single `recv()` point.
+/// Cloneable handle for kernel-routed actions (`database`, `notify`) and
+/// event publishes.
 #[derive(Clone)]
 pub struct Rpc {
-    tx: mpsc::Sender<RpcCall>,
+    kernel: Kernel,
 }
 
 impl Rpc {
-    pub fn new(tx: mpsc::Sender<RpcCall>) -> Self {
-        Self { tx }
+    pub fn new(kernel: Kernel) -> Self {
+        Self { kernel }
     }
 
     /// One kernel-routed action round-trip. Resolves to the decoded
@@ -109,29 +105,22 @@ impl Rpc {
         params: Value,
         timeout_ms: u32,
     ) -> Result<Value, String> {
-        let params_json = serde_json::to_vec(&params)
-            .map_err(|e| format!("failed to encode {action} params: {e}"))?;
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(RpcCall {
-                action: action.to_string(),
-                params_json,
-                timeout_ms,
-                reply,
-            })
+        self.kernel
+            .call(action, params, timeout_ms)
             .await
-            .map_err(|_| format!("{action} aborted: serve loop is shutting down"))?;
-        let effective = if timeout_ms == 0 { 30_000 } else { timeout_ms };
-        match tokio::time::timeout(std::time::Duration::from_millis(effective as u64), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!("{action} aborted: serve loop is shutting down")),
-            Err(_) => Err(format!("{action} timed out after {effective} ms")),
+            .map_err(|e| format!("{action}: {e}"))
+    }
+
+    /// Best-effort publish of `plugin.calendar.<event_type>`.
+    pub fn publish(&self, event_type: &str, payload: &Value) {
+        if !self.kernel.publish(event_type, payload) {
+            eprintln!("[calendar] event dropped: {event_type}");
         }
     }
 }
 
-/// Best-effort change event to publish AFTER the action response is sent
-/// (the kernel namespaces the type to `plugin.calendar.changed` / `.due`).
+/// Best-effort change event (the kernel namespaces the type to
+/// `plugin.calendar.changed`).
 #[derive(Debug)]
 pub struct ChangeEvent {
     pub event_type: &'static str,
@@ -141,7 +130,7 @@ pub struct ChangeEvent {
 /// One handled action: the response payload plus an optional change event.
 #[derive(Debug)]
 pub struct ActionResult {
-    pub data: Vec<u8>,
+    pub data: Value,
     pub event: Option<ChangeEvent>,
 }
 
@@ -161,7 +150,7 @@ pub async fn handle_action(
         request::CalendarRequest::Create(e) => {
             let id = db.next_id().await?.to_string();
             let now = store::now_ms();
-            let doc = EventDoc {
+            let mut doc = EventDoc {
                 id: id.clone(),
                 title: e.title,
                 description: e.description,
@@ -173,9 +162,13 @@ pub async fn handle_action(
                 tags: e.tags,
                 ics_uid: None,
                 rrule: e.rrule,
+                last_reminded_ms: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             };
+            // Occurrences already past when the series is created are not
+            // "missed" reminders.
+            doc.last_reminded_ms = reminders::already_due_occurrence(&doc, now);
             db.put(&doc).await?;
             ok(
                 json!({"id": id, "event": doc}),
@@ -193,49 +186,33 @@ pub async fn handle_action(
             limit,
             offset,
         } => {
-            let events = db.list().await?;
-            let mut expanded = Vec::new();
-            for e in events {
-                if let Some(rrule) = &e.rrule {
-                    let window_from = from_ms.unwrap_or_else(|| store::now_ms() - 24 * 3600 * 1000);
-                    let window_to =
-                        to_ms.unwrap_or_else(|| store::now_ms() + 90 * 24 * 3600 * 1000);
-                    let occs = expand_rrule(&e, rrule, window_from, window_to);
-                    for occ in occs {
-                        if let Some(tag) = &tag {
-                            if !occ.tags.iter().any(|t| t == tag) {
-                                continue;
-                            }
-                        }
-                        expanded.push(occ);
-                    }
-                } else {
-                    if let Some(from) = from_ms {
-                        if e.start_ms < from {
-                            continue;
-                        }
-                    }
-                    if let Some(to) = to_ms {
-                        if e.start_ms > to {
-                            continue;
-                        }
-                    }
-                    if let Some(tag) = &tag {
-                        if !e.tags.iter().any(|t| t == tag) {
-                            continue;
-                        }
-                    }
-                    expanded.push(e);
-                }
+            let now = store::now_ms();
+            let window_from = from_ms.unwrap_or(now - DAY_MS);
+            let window_to = to_ms.unwrap_or(now.saturating_add(90 * DAY_MS));
+            let mut expanded =
+                expand_window(db.list().await?, from_ms, to_ms, window_from, window_to);
+            if let Some(tag) = &tag {
+                expanded.retain(|e| e.tags.iter().any(|t| t == tag));
             }
-            expanded.sort_by(|a, b| {
-                a.start_ms
-                    .cmp(&b.start_ms)
-                    .then_with(|| id_num(a).cmp(&id_num(b)))
-            });
+            sort_by_start(&mut expanded);
             let total = expanded.len();
             let page: Vec<&EventDoc> = expanded.iter().skip(offset).take(limit).collect();
             ok(json!({"events": page, "total": total}), None)
+        }
+        request::CalendarRequest::Upcoming {
+            limit,
+            horizon_days,
+            tag,
+        } => {
+            let now = store::now_ms();
+            let to = now.saturating_add(i64::from(horizon_days) * DAY_MS);
+            let mut events = expand_window(db.list().await?, Some(now), Some(to), now, to);
+            if let Some(tag) = &tag {
+                events.retain(|e| e.tags.iter().any(|t| t == tag));
+            }
+            sort_by_start(&mut events);
+            events.truncate(limit);
+            ok(json!({"events": events}), None)
         }
         request::CalendarRequest::Update { id, patch } => {
             let mut doc = db
@@ -291,6 +268,7 @@ pub async fn handle_action(
             }
             if times_changed {
                 doc.reminder_fired = false;
+                doc.last_reminded_ms = reminders::already_due_occurrence(&doc, store::now_ms());
             }
             doc.updated_at_ms = store::now_ms();
             db.put(&doc).await?;
@@ -382,6 +360,7 @@ async fn import_ics(db: &store::Db, ics_base64: &str) -> Result<ActionResult, St
                         tags: Vec::new(),
                         ics_uid: (!event.uid.is_empty()).then(|| event.uid.clone()),
                         rrule: None,
+                        last_reminded_ms: None,
                         created_at_ms: now,
                         updated_at_ms: now,
                     };
@@ -421,60 +400,70 @@ async fn export_ics(db: &store::Db) -> Result<ActionResult, String> {
     )
 }
 
+/// What one reminder scan did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOutcome {
+    pub fired: usize,
+    /// Older than `max_late_ms`: marked handled, nothing published.
+    pub skipped: usize,
+}
+
 /// Scan all events once and fire every due reminder. Per reminder, in order:
-/// mark fired FIRST (at-most-once — a crash between mark and publish loses
-/// one notification, while the reverse order would re-fire forever), queue
-/// the `due` event fire-and-forget, then best-effort `notify_send`. A failure
-/// in publish/notify never aborts the remaining reminders.
-pub async fn scan_due(
-    rpc: Rpc,
-    outbound: mpsc::Sender<Envelope>,
-    config: &Config,
-    now_ms: i64,
-) -> Result<usize, String> {
-    let fires = {
-        let db = store::Db::new(rpc.clone(), config.db_timeout_ms);
-        let events = db.list().await?;
-        reminders::due_events(&events, now_ms)
-    };
+/// re-read the event (it may have been edited or deleted since the listing),
+/// mark it handled FIRST (at-most-once — a crash between mark and publish
+/// loses one notification, while the reverse order would re-fire forever),
+/// publish the `due` event, then best-effort `notify_send`. A failure in
+/// publish/notify never aborts the remaining reminders.
+///
+/// Scans must not overlap: the caller runs them one after another.
+pub async fn scan_due(rpc: Rpc, config: &Config, now_ms: i64) -> Result<ScanOutcome, String> {
+    let db = store::Db::new(rpc.clone(), config.db_timeout_ms);
+    let candidates = reminders::due_events(&db.list().await?, now_ms);
+    let mut outcome = ScanOutcome::default();
 
-    for fire in &fires {
-        {
-            let db = store::Db::new(rpc.clone(), config.db_timeout_ms);
-            let mut doc = fire.event.clone();
-            doc.reminder_fired = true;
-            db.put(&doc).await?;
-        }
-
-        let payload = json!({
-            "event_id": fire.event.id,
-            "title": fire.event.title,
-            "start_ms": fire.event.start_ms,
-            "remind_at_ms": fire.remind_at_ms,
-            "late": fire.late,
-        });
-        let publish = Envelope {
-            payload: Some(envelope::Payload::EventPublish(EventPublish {
-                event_type: "due".into(),
-                payload_json: payload.to_string().into_bytes(),
-            })),
-            ..Default::default()
+    for candidate in candidates {
+        // Fresh copy: never write back a stale snapshot over a concurrent
+        // event_update, and never resurrect a deleted event.
+        let Some(mut doc) = db.get(&candidate.event.id).await? else {
+            continue;
         };
-        if let Err(e) = outbound.send(publish).await {
-            eprintln!("[calendar] due publish failed: {e}");
+        let Some(fire) = reminders::due_for(&doc, now_ms) else {
+            continue;
+        };
+        reminders::mark_handled(&mut doc, &fire);
+        db.put(&doc).await?;
+
+        if let Some(max_late) = config.max_late_ms {
+            if now_ms.saturating_sub(fire.occurrence_ms) > max_late {
+                outcome.skipped += 1;
+                continue;
+            }
         }
+
+        rpc.publish(
+            "due",
+            &json!({
+                "event_id": fire.event.id,
+                "title": fire.event.title,
+                "start_ms": fire.occurrence_ms,
+                "remind_at_ms": fire.remind_at_ms,
+                "late": fire.late,
+                "recurring": fire.event.rrule.is_some(),
+            }),
+        );
 
         if config.notify_enabled {
             let params = json!({
                 "title": "Calendar",
-                "message": reminder_message(fire, now_ms),
+                "message": reminder_message(&fire, now_ms),
             });
             if let Err(e) = send_notify(&rpc, config.db_timeout_ms, &params).await {
                 eprintln!("[calendar] notify_send failed: {e}");
             }
         }
+        outcome.fired += 1;
     }
-    Ok(fires.len())
+    Ok(outcome)
 }
 
 async fn send_notify(rpc: &Rpc, timeout_ms: u32, params: &Value) -> Result<(), String> {
@@ -489,7 +478,7 @@ fn reminder_message(fire: &DueFire, now_ms: i64) -> String {
     } else if fire.event.remind_before_ms == Some(0) {
         format!("{} starts now", fire.event.title)
     } else {
-        let minutes = (fire.event.start_ms - now_ms) / 60_000;
+        let minutes = (fire.occurrence_ms - now_ms) / 60_000;
         if minutes >= 1 {
             format!("{} starts in ~{minutes} min", fire.event.title)
         } else {
@@ -498,55 +487,68 @@ fn reminder_message(fire: &DueFire, now_ms: i64) -> String {
     }
 }
 
+/// Numeric id for ordering; occurrence ids (`<id>#<start>`) use the series id.
 fn id_num(e: &EventDoc) -> u64 {
-    e.id.parse::<u64>().unwrap_or(0)
+    e.id.split('#')
+        .next()
+        .unwrap_or("")
+        .parse::<u64>()
+        .unwrap_or(0)
 }
 
-fn expand_rrule(master: &EventDoc, rrule: &str, window_from: i64, window_to: i64) -> Vec<EventDoc> {
-    use chrono::TimeZone;
-    use std::str::FromStr;
-    let dtstart = chrono::Utc
-        .timestamp_millis_opt(master.start_ms)
-        .single()
-        .unwrap_or_else(|| chrono::Utc.timestamp_millis_opt(0).single().unwrap());
-    let rrule_str = format!(
-        "DTSTART:{}\nRRULE:{}",
-        dtstart.format("%Y%m%dT%H%M%SZ"),
-        rrule
-    );
-    let set = match rrule::RRuleSet::from_str(&rrule_str) {
-        Ok(s) => s,
-        Err(_) => return vec![master.clone()],
-    };
+const DAY_MS: i64 = 86_400_000;
+
+/// One-shot events filtered by the optional bounds; recurring events
+/// expanded into their occurrences inside `[window_from, window_to]`
+/// (occurrence ids are `<id>#<start_ms>`).
+fn expand_window(
+    events: Vec<EventDoc>,
+    from_ms: Option<i64>,
+    to_ms: Option<i64>,
+    window_from: i64,
+    window_to: i64,
+) -> Vec<EventDoc> {
     let mut out = Vec::new();
-    let duration = master.end_ms.map(|end| end - master.start_ms);
-    let dates = match set.all(50) {
-        Ok(v) => v,
-        Err(_) => return vec![master.clone()],
-    };
-    for dt in dates {
-        let ms = dt.timestamp_millis();
-        if ms < window_from || ms > window_to {
-            continue;
-        }
-        let mut occ = master.clone();
-        occ.id = format!("{}#{}", master.id, ms);
-        occ.start_ms = ms;
-        occ.end_ms = duration.map(|d| ms + d);
-        out.push(occ);
-        if out.len() >= 50 {
-            break;
+    for e in events {
+        match &e.rrule {
+            Some(rule) => {
+                let duration = e.end_ms.map(|end| end - e.start_ms);
+                for ms in recur::occurrences(
+                    e.start_ms,
+                    rule,
+                    window_from,
+                    window_to,
+                    recur::MAX_OCCURRENCES,
+                ) {
+                    let mut occ = e.clone();
+                    occ.id = format!("{}#{}", e.id, ms);
+                    occ.start_ms = ms;
+                    occ.end_ms = duration.map(|d| ms + d);
+                    out.push(occ);
+                }
+            }
+            None => {
+                if from_ms.is_some_and(|from| e.start_ms < from)
+                    || to_ms.is_some_and(|to| e.start_ms > to)
+                {
+                    continue;
+                }
+                out.push(e);
+            }
         }
     }
-    if out.is_empty() {
-        vec![master.clone()]
-    } else {
-        out
-    }
+    out
+}
+
+fn sort_by_start(events: &mut [EventDoc]) {
+    events.sort_by(|a, b| {
+        a.start_ms
+            .cmp(&b.start_ms)
+            .then_with(|| id_num(a).cmp(&id_num(b)))
+    });
 }
 
 fn ok(data: Value, event: Option<ChangeEvent>) -> Result<ActionResult, String> {
-    let data = serde_json::to_vec(&data).map_err(|e| format!("failed to encode response: {e}"))?;
     Ok(ActionResult { data, event })
 }
 

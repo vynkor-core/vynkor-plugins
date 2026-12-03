@@ -2,39 +2,34 @@
 //! gated by nothing of its own beyond what it calls (`PERMISSION_STORAGE`,
 //! `PERMISSION_EVENT_PUBLISH`, `PERMISSION_NOTIFY`). See README.md.
 //!
-//! Serve-loop architecture (sync-client model): the loop task exclusively
-//! owns the `VynkorClient` and is the single reader of the connection, so no
-//! inbound frame is ever discarded. Action handlers and the periodic
-//! reminder scan run as spawned tasks that reach `database`/`notify` through
-//! the [`Rpc`] proxy channel; replies and fire-and-forget events flow back
-//! through an outbound channel the loop drains. This matters precisely
-//! because of the timer: a scan started by a tick must never eat a user
-//! request arriving mid-scan (`send_action`'s discard-while-waiting would).
+//! Served by `vynkor-plugin-runtime`: its loop owns the connection, answers
+//! pings, runs each action in its own task and routes our `database` /
+//! `notify_send` calls back by `action_id`. The reminder scan is one
+//! background task that runs scans one after another, so two scans never
+//! overlap (an overlapping pair could fire the same reminder twice).
 //!
-//! The first tick fires immediately, which doubles as the startup catch-up:
+//! The first scan runs immediately, which doubles as the startup catch-up:
 //! reminders that came due while the plugin was down fire once with
-//! `late: true`.
+//! `late: true` (or are skipped past `CALENDAR_PLUGIN_MAX_LATE_MS`).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use calendar_plugin::{handle_action, scan_due, store, Config, Rpc, RpcCall};
+use async_trait::async_trait;
+use calendar_plugin::{handle_action, scan_due, store, Config, Rpc};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
-use vynkor_sdk::proto::{
-    envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, EventPublish, PluginManifest,
-    Pong,
-};
+use vynkor_plugin_runtime::{Kernel, Registration};
+use vynkor_sdk::proto::PluginManifest;
 use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "calendar";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     "event_create",
     "event_get",
     "event_list",
     "event_update",
     "event_delete",
+    "event_upcoming",
     "calendar_ics_import",
     "calendar_ics_export",
 ];
@@ -52,194 +47,61 @@ fn manifest() -> PluginManifest {
     }
 }
 
-fn unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+struct Handler {
+    kernel: Kernel,
+    config: Arc<Config>,
 }
 
-fn action_response(
-    action_id: String,
-    status: ActionStatus,
-    data_json: Vec<u8>,
-    error: String,
-) -> Envelope {
-    Envelope {
-        payload: Some(envelope::Payload::ActionResponse(ActionResponse {
-            action_id,
-            status: status as i32,
-            data_json,
-            error,
-        })),
-        ..Default::default()
+#[async_trait]
+impl vynkor_plugin_runtime::Handler for Handler {
+    async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        let rpc = Rpc::new(self.kernel.clone());
+        let result = handle_action(rpc.clone(), &self.config, action, params).await?;
+        if let Some(ev) = result.event {
+            rpc.publish(ev.event_type, &ev.payload);
+        }
+        Ok(result.data)
     }
 }
 
-fn event_envelope(event_type: &str, payload: &Value) -> Envelope {
-    Envelope {
-        payload: Some(envelope::Payload::EventPublish(EventPublish {
-            event_type: event_type.to_string(),
-            payload_json: payload.to_string().into_bytes(),
-        })),
-        ..Default::default()
-    }
-}
-
-async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorError> {
-    let jwt_token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
-    let ack = client
-        .register_full(PLUGIN_ID, PLUGIN_VERSION, manifest(), &jwt_token)
-        .await?;
-    if !ack.accepted {
-        return Err(VynkorError::PermissionDenied(format!(
-            "registration rejected: {}",
-            ack.reject_reason
-        )));
-    }
-
-    // A zero period would panic tokio's interval; when scanning is disabled
-    // the branch below is never polled, so the placeholder period is inert.
-    let scanning = config.scan_secs > 0;
-    let mut interval = tokio::time::interval(std::time::Duration::from_secs(if scanning {
-        config.scan_secs.max(1)
-    } else {
-        3600
-    }));
-
-    println!("[{PLUGIN_ID}] registered with kernel");
-    if scanning {
-        println!("[{PLUGIN_ID}] reminder scan every {}s", config.scan_secs);
-    }
-
-    let config = Arc::new(config);
-    let (outbound_tx, mut outbound_rx) = mpsc::channel::<Envelope>(64);
-    let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
-    let rpc = Rpc::new(rpc_tx);
-
-    let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
-        HashMap::new();
-    let mut seq: u64 = 0;
-
+/// Reminder scans, strictly one at a time.
+async fn scan_loop(kernel: Kernel, config: Arc<Config>) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(config.scan_secs));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
-            env = client.recv() => {
-                let env = match env {
-                    Ok(env) => env,
-                    Err(_) => break, // disconnect / EOF
-                };
-                match env.payload {
-                    Some(envelope::Payload::Ping(ping)) => {
-                        let pong = Envelope {
-                            payload: Some(envelope::Payload::Pong(Pong {
-                                original_timestamp: ping.timestamp,
-                                server_timestamp: unix_millis(),
-                            })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", pong).await;
-                    }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
-                    Some(envelope::Payload::Event(event)) => {
-                        // calendar declares no event subscriptions; ack
-                        // defensively so the kernel doesn't retry anything
-                        // unexpectedly delivered.
-                        let _ = client.ack_event(&event.event_id).await;
-                    }
-                    Some(envelope::Payload::EventPublishAck(_)) => {
-                        // Ack for our own fire-and-forget publishes.
-                    }
-                    Some(envelope::Payload::ActionRequest(req)) => {
-                        let rpc = rpc.clone();
-                        let out = outbound_tx.clone();
-                        let config = Arc::clone(&config);
-                        tokio::spawn(async move {
-                            match handle_action(rpc, &config, &req.action, &req.params_json)
-                                .await
-                            {
-                                Ok(result) => {
-                                    // Response first — the caller's reply never
-                                    // waits on the best-effort publish after it.
-                                    let _ = out
-                                        .send(action_response(
-                                            req.action_id,
-                                            ActionStatus::ActionOk,
-                                            result.data,
-                                            String::new(),
-                                        ))
-                                        .await;
-                                    if let Some(ev) = result.event {
-                                        let _ = out
-                                            .send(event_envelope(ev.event_type, &ev.payload))
-                                            .await;
-                                    }
-                                }
-                                Err(error) => {
-                                    let _ = out
-                                        .send(action_response(
-                                            req.action_id,
-                                            ActionStatus::ActionError,
-                                            Vec::new(),
-                                            error,
-                                        ))
-                                        .await;
-                                }
-                            }
-                        });
-                    }
-                    Some(envelope::Payload::ActionResponse(resp)) => {
-                        if let Some((action, reply)) = pending.remove(&resp.action_id) {
-                            let result = if resp.status == ActionStatus::ActionOk as i32 {
-                                serde_json::from_slice::<Value>(&resp.data_json)
-                                    .map_err(|e| format!("malformed payload: {e}"))
-                            } else {
-                                Err(format!("{action} failed: {}", resp.error))
-                            };
-                            let _ = reply.send(result);
-                        }
-                    }
-                    other => {
-                        println!("[{PLUGIN_ID}] unhandled message: {other:?}");
-                    }
-                }
-            }
-            Some(env) = outbound_rx.recv() => {
-                let _ = client.send("kernel", env).await;
-            }
-            Some(call) = rpc_rx.recv() => {
-                seq += 1;
-                let action_id = format!("rpc-{seq}");
-                pending.insert(action_id.clone(), (call.action.clone(), call.reply));
-                let env = Envelope {
-                    payload: Some(envelope::Payload::ActionRequest(ActionRequest {
-                        action_id,
-                        action: call.action,
-                        params_json: call.params_json,
-                        timeout_ms: call.timeout_ms,
-                        streaming: false,
-                        ..Default::default()
-                    })),
-                    ..Default::default()
-                };
-                let _ = client.send("kernel", env).await;
-            }
-            _ = interval.tick(), if scanning => {
-                let rpc = rpc.clone();
-                let out = outbound_tx.clone();
-                let config = Arc::clone(&config);
-                tokio::spawn(async move {
-                    match scan_due(rpc, out, &config, store::now_ms()).await {
-                        Ok(n) if n > 0 => println!("[{PLUGIN_ID}] fired {n} reminder(s)"),
-                        Ok(_) => {}
-                        Err(e) => eprintln!("[{PLUGIN_ID}] reminder scan failed: {e}"),
-                    }
-                });
-            }
+        interval.tick().await;
+        match scan_due(Rpc::new(kernel.clone()), &config, store::now_ms()).await {
+            Ok(o) if o.fired > 0 || o.skipped > 0 => println!(
+                "[{PLUGIN_ID}] fired {} reminder(s), skipped {} stale",
+                o.fired, o.skipped
+            ),
+            Ok(_) => {}
+            Err(e) => eprintln!("[{PLUGIN_ID}] reminder scan failed: {e}"),
         }
     }
+}
 
+async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> {
+    let reg = Registration {
+        plugin_id: PLUGIN_ID,
+        version: PLUGIN_VERSION,
+        manifest: manifest(),
+    };
+    let config = Arc::new(config);
+    let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
+        println!("[{PLUGIN_ID}] registered with kernel");
+        if config.scan_secs > 0 {
+            println!("[{PLUGIN_ID}] reminder scan every {}s", config.scan_secs);
+            tokio::spawn(scan_loop(kernel.clone(), Arc::clone(&config)));
+        }
+        Arc::new(Handler {
+            kernel: kernel.clone(),
+            config: Arc::clone(&config),
+        })
+    })
+    .await?;
     println!("[{PLUGIN_ID}] shutting down");
-    Ok(())
+    served.exit()
 }
 
 #[tokio::main]
@@ -252,6 +114,15 @@ async fn main() -> Result<(), VynkorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::{mpsc, oneshot};
+    use vynkor_sdk::proto::{envelope, ActionRequest, ActionStatus, Envelope, Pong};
+
+    fn unix_millis() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
     use std::collections::{BTreeMap, HashMap as StdHashMap};
     use std::time::Duration;
     use tokio::net::UnixStream;
@@ -575,8 +446,11 @@ mod tests {
             db_timeout_ms: 5000,
             scan_secs: 1,
             notify_enabled: true,
+            max_late_ms: None,
         }
     }
+
+    const DAY: i64 = 86_400_000;
 
     #[tokio::test]
     async fn create_then_get_roundtrips() {
@@ -867,6 +741,189 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn old_daily_event_still_lists_in_the_current_window() {
+        let shim = start_plugin(Config::default()).await;
+        let now = store::now_ms();
+        // Started 100 days ago: the first 50 occurrences are all in the past.
+        let start = now - 100 * DAY;
+        shim.call(
+            "event_create",
+            serde_json::json!({"title": "Pills", "start_ms": start, "rrule": "FREQ=DAILY"}),
+        )
+        .await
+        .unwrap();
+        let list = shim
+            .call(
+                "event_list",
+                serde_json::json!({"from_ms": now, "to_ms": now + 3 * DAY - 1}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list["total"], 3, "{list}");
+        for e in list["events"].as_array().unwrap() {
+            let s = e["start_ms"].as_i64().unwrap();
+            assert!(s >= now && s < now + 3 * DAY, "{e}");
+        }
+        // Outside the window: nothing, not the stale master.
+        let past = shim
+            .call(
+                "event_list",
+                serde_json::json!({"from_ms": start - 10 * DAY, "to_ms": start - DAY}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(past["total"], 0, "{past}");
+    }
+
+    #[tokio::test]
+    async fn upcoming_merges_one_shot_and_recurring_events() {
+        let shim = start_plugin(Config::default()).await;
+        let now = store::now_ms();
+        for body in [
+            serde_json::json!({"title": "Past", "start_ms": now - DAY}),
+            serde_json::json!({"title": "Soon", "start_ms": now + 3_600_000}),
+            serde_json::json!({"title": "Later", "start_ms": now + 10 * DAY}),
+            serde_json::json!({"title": "Weekly", "start_ms": now - 7 * DAY + 7_200_000,
+                               "rrule": "FREQ=WEEKLY"}),
+        ] {
+            shim.call("event_create", body).await.unwrap();
+        }
+        let up = shim
+            .call("event_upcoming", serde_json::json!({"limit": 3}))
+            .await
+            .unwrap();
+        let titles: Vec<&str> = up["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, vec!["Soon", "Weekly", "Weekly"], "{up}");
+        let short = shim
+            .call("event_upcoming", serde_json::json!({"horizon_days": 1}))
+            .await
+            .unwrap();
+        let titles: Vec<&str> = short["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, vec!["Soon", "Weekly"], "{short}");
+    }
+
+    #[tokio::test]
+    async fn recurring_reminder_fires_for_the_next_occurrence_not_old_ones() {
+        let shim = start_plugin(scan_config()).await;
+        let now = store::now_ms();
+        // Daily since 5 days ago; today's occurrence is 30 s away and its
+        // 60 s reminder is due now. Earlier occurrences predate the event
+        // and must not fire as "missed".
+        let start = now - 5 * DAY + 30_000;
+        shim.call(
+            "event_create",
+            serde_json::json!({"title": "Meds", "start_ms": start, "rrule": "FREQ=DAILY",
+                               "remind_before_ms": 60_000}),
+        )
+        .await
+        .unwrap();
+        let due = wait_for_published(&shim, |(t, _)| t == "due")
+            .await
+            .expect("expected a due event");
+        assert_eq!(due.1["late"], false, "{due:?}");
+        let occ = due.1["start_ms"].as_i64().unwrap();
+        assert!((occ - (now + 30_000)).abs() < 1_000, "{due:?}");
+
+        tokio::time::sleep(Duration::from_millis(1_600)).await;
+        let count = shim
+            .published()
+            .await
+            .into_iter()
+            .filter(|(t, _)| t == "due")
+            .count();
+        assert_eq!(count, 1, "one reminder per occurrence");
+        let got = shim
+            .call("event_get", serde_json::json!({"id": "1"}))
+            .await
+            .unwrap();
+        assert_eq!(got["event"]["last_reminded_ms"], occ);
+    }
+
+    #[tokio::test]
+    async fn reminder_older_than_max_late_is_skipped_quietly() {
+        let mut config = scan_config();
+        config.max_late_ms = Some(60_000);
+        let shim = start_plugin(config).await;
+        let now = store::now_ms();
+        shim.call(
+            "event_create",
+            serde_json::json!({"title": "Yesterday", "start_ms": now - 7_200_000,
+                               "remind_before_ms": 600_000}),
+        )
+        .await
+        .unwrap();
+        // Wait until the scan has marked it.
+        let mut fired = false;
+        for _ in 0..60 {
+            let got = shim
+                .call("event_get", serde_json::json!({"id": "1"}))
+                .await
+                .unwrap();
+            if got["event"]["reminder_fired"] == true {
+                fired = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(fired, "stale reminder must be marked so it never fires");
+        assert!(shim.published().await.iter().all(|(t, _)| t != "due"));
+        assert!(shim.notified().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn update_with_null_rrule_clears_recurrence() {
+        let shim = start_plugin(Config::default()).await;
+        shim.call(
+            "event_create",
+            serde_json::json!({"title": "Gym", "start_ms": 1_000_000, "rrule": "FREQ=WEEKLY"}),
+        )
+        .await
+        .unwrap();
+        let upd = shim
+            .call(
+                "event_update",
+                serde_json::json!({"id": "1", "rrule": null}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd["event"]["rrule"], Value::Null, "{upd}");
+    }
+
+    #[tokio::test]
+    async fn ics_export_keeps_rrule() {
+        let shim = start_plugin(Config::default()).await;
+        shim.call(
+            "event_create",
+            serde_json::json!({"title": "Gym", "start_ms": 1_000_000,
+                               "rrule": "FREQ=WEEKLY;BYDAY=MO"}),
+        )
+        .await
+        .unwrap();
+        let out = shim
+            .call("calendar_ics_export", serde_json::json!({}))
+            .await
+            .unwrap();
+        use base64::Engine as _;
+        let text = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(out["ics_base64"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(text.contains("RRULE:FREQ=WEEKLY;BYDAY=MO\r\n"), "{text}");
+    }
+
+    #[tokio::test]
     async fn ics_import_export_roundtrip() {
         use base64::Engine as _;
         use calendar_plugin::ics::{fmt_dt, MS_PER_DAY};
@@ -946,6 +1003,17 @@ mod manifest_specs_tests {
     fn shipped_manifest_documents_every_declared_action() {
         let parsed: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let declared = parsed["actions"].as_array().unwrap().len();
+        let names: Vec<&str> = parsed["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            super::ACTIONS,
+            "plugin.json and ACTIONS must list the same actions"
+        );
         let specs = vynkor_plugin_manifest::specs_from_manifest(&parsed);
         assert_eq!(
             specs.len(),
