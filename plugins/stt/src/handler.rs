@@ -184,15 +184,36 @@ pub async fn handle_stt_listen_start(
     params_json: &[u8],
 ) -> Result<Vec<u8>, String> {
     let params = request::parse_listen_start_request(params_json)?;
-    crate::listen::start(
+    let live = crate::live::LiveConfig::from_env();
+    if params.wake && live.wake_phrases.is_empty() {
+        return Err(
+            "wake listening needs STT_PLUGIN_WAKE_PHRASES (e.g. \"эй вин, hey vyn\")".into(),
+        );
+    }
+    if params.wake || params.partial {
+        // Both decode on the fly with the local engine; fail now, not
+        // silently on every utterance.
+        tokio::task::spawn_blocking(crate::provider::sherpa::models)
+            .await
+            .map_err(|e| format!("sherpa load task failed: {e}"))?
+            .map_err(|e| format!("live decoding needs the local sherpa model: {e}"))?;
+    }
+    let options = crate::listen::StreamOptions {
+        partial_ms: if params.partial { live.partial_ms } else { 0 },
+        wake: params.wake,
+    };
+    crate::listen::start_with(
         params.stream_id,
         params.sample_rate_hz,
         params.num_channels,
         params.language,
+        options,
     )?;
     Ok(serde_json::json!({
         "stream_id": params.stream_id,
         "status": "listening",
+        "partial": params.partial,
+        "wake": params.wake,
     })
     .to_string()
     .into_bytes())

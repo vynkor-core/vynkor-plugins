@@ -318,6 +318,10 @@ pub struct ListenStartParams {
     pub num_channels: u16,
     /// ISO-639-1 hint applied at transcription time.
     pub language: Option<String>,
+    /// Publish interim transcripts (`stt_text_partial`).
+    pub partial: bool,
+    /// Wake-phrase listening (`stt_wake_detected` / `stt_command`).
+    pub wake: bool,
 }
 
 /// Parse + validate the `stt_listen_start` request.
@@ -328,8 +332,16 @@ pub fn parse_listen_start_request(params_json: &[u8]) -> Result<ListenStartParam
         sample_rate_hz: Option<u32>,
         num_channels: Option<u16>,
         language: Option<String>,
+        partial: Option<bool>,
+        wake: Option<bool>,
     }
     let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let (partial, wake) = (raw.partial.unwrap_or(false), raw.wake.unwrap_or(false));
+    if partial && wake {
+        return Err(
+            "partial and wake are exclusive (a wake stream decodes per utterance)".to_string(),
+        );
+    }
 
     let sample_rate_hz = raw
         .sample_rate_hz
@@ -347,6 +359,8 @@ pub fn parse_listen_start_request(params_json: &[u8]) -> Result<ListenStartParam
         sample_rate_hz,
         num_channels,
         language: raw.language.filter(|l| !l.is_empty()),
+        partial,
+        wake,
     })
 }
 

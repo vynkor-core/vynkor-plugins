@@ -39,7 +39,7 @@
 | INT-01 | Telegram-бот как клиент агента | Интеграции | **P0** | M | — | 🟡 user-клиент `telegram` (MTProto) есть; бот-клиент агента — нет |
 | EXI-02 | `tts`: синтез по предложениям | Существующие | **P0** | M | daemon | ✅ |
 | CAP-01 | `automations` — rules engine | Новый плагин | **P1** | L | event bus | ✅ |
-| EXI-03 | `stt`: wake-word + промежуточные гипотезы | Существующие | **P1** | L | sherpa | 🟡 VAD и события начала/конца речи есть; wake-word и partial-гипотезы — нет |
+| EXI-03 | `stt`: wake-word + промежуточные гипотезы | Существующие | **P1** | L | sherpa | ✅ `stt`/`speech` 0.2.0: `wake` (фраза через ту же ASR, `stt_wake_detected`/`stt_command`) и `partial` (`stt_text_partial`); режим `wake` в daemon — следующий PR |
 | CAP-02 | `capture` — экран/камера/OCR | Новый плагин | **P1** | XL | PipeWire | ✅ |
 | CAP-03 | `metrics` — хост-метрики для графиков | Новый плагин | **P1** | M | — | ✅ |
 | EXI-04 | `calendar`: повторяющиеся события (RRULE) | Существующие | **P1** | M | — | ✅ |

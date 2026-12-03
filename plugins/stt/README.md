@@ -164,6 +164,35 @@ are env-tunable and it is off by default, so streams behave exactly as
 before unless enabled. Too-short blips reset quietly without an ending
 event.
 
+### Live modes: interim text and wake phrases
+
+Two opt-in flags on `stt_listen_start`, both decoded on the fly with the
+local sherpa model by a background worker (the serve loop keeps taking
+chunks while it decodes):
+
+- **`partial: true`** — every `STT_PLUGIN_PARTIAL_MS` (800) of new audio,
+  the buffer so far (at most the newest 30 s) is decoded and published as
+  `plugin.stt.stt_text_partial {stream_id, text}` when the text changed.
+  One decode in flight per stream; `stt_listen_stop` still returns the
+  final transcript.
+- **`wake: true`** — hands-free listening. The stream keeps only the
+  current utterance (500 ms pre-roll, 15 s cap); the energy VAD runs
+  whether or not `STT_PLUGIN_VAD` is on. Each finished utterance is
+  transcribed and matched against `STT_PLUGIN_WAKE_PHRASES`:
+  - `эй вин, включи свет` → `stt_wake_detected {stream_id, phrase, text}`
+    then `stt_command {stream_id, text: "включи свет"}`;
+  - a bare `эй вин` → `stt_wake_detected`, and the next utterance within
+    `STT_PLUGIN_WAKE_ARMED_MS` (8000) becomes the `stt_command`;
+  - anything else publishes nothing.
+
+  sherpa has no keyword-spotting model for most languages, so the wake
+  phrase goes through the same ASR model. The match ignores case,
+  punctuation, spaces and `ё`/`е`, and allows one slip per 4 letters, but
+  the phrase must open the utterance. Rare words get misheard (the Russian
+  zipformer hears «вин» as «дин» or «день»): run your phrase through
+  `stt_transcribe` and list the variants, e.g.
+  `STT_PLUGIN_WAKE_PHRASES=эй вин, эй дин, эй день`.
+
 ## Configuration
 
 `stt` reads no config file itself — environment variables set in the
@@ -188,6 +217,8 @@ kernel's `config.yaml`, under this plugin's `env:` list — see
 - `STT_PLUGIN_LOCAL_NUM_THREADS` — optional, default `2`.
 - `STT_PLUGIN_LOCAL_LANGUAGE` — optional (whisper family only), default
   `"en"`.
+- `STT_PLUGIN_WAKE_PHRASES`, `STT_PLUGIN_WAKE_ARMED_MS`,
+  `STT_PLUGIN_PARTIAL_MS` — live modes, see above.
 
 ### Setting up a local model
 

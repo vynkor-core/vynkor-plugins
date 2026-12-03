@@ -11,6 +11,15 @@
 //! reports whether the chunk crossed a speech boundary — the serve loop
 //! turns those crossings into best-effort `stt_speech_started` /
 //! `stt_speech_ended` events.
+//!
+//! Two opt-in stream options ([`StreamOptions`], set by `stt_listen_start`):
+//! - `partial_ms`: every that much new audio, [`ListenStream::push`] hands
+//!   back a snapshot of the buffer to decode as an interim transcript
+//!   (one in flight per stream; see [`partial_done`]);
+//! - `wake`: the stream never accumulates past one utterance. The VAD runs
+//!   regardless of `STT_PLUGIN_VAD`, the buffer keeps only a short pre-roll
+//!   between utterances, and each finished utterance is handed back whole
+//!   for wake-phrase matching ([`crate::live`]).
 
 use crate::vad::{VadConfig, VadState, VadTransition};
 use std::collections::HashMap;
@@ -43,6 +52,33 @@ impl ChunkVad {
     }
 }
 
+/// Per-stream options from `stt_listen_start`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamOptions {
+    /// Interim transcript every this many ms of new audio; 0 = off.
+    pub partial_ms: u32,
+    /// Utterance-at-a-time wake listening (see the module docs).
+    pub wake: bool,
+}
+
+/// Audio kept before an utterance starts on a wake stream, so the first
+/// syllable (heard before the VAD's start streak completes) isn't lost.
+pub const WAKE_PREROLL_MS: u32 = 500;
+/// A wake-stream utterance longer than this is cut and handed back as is.
+pub const WAKE_MAX_UTTERANCE_MS: u32 = 15_000;
+/// Interim transcripts decode at most this much of the newest audio.
+pub const PARTIAL_WINDOW_MS: u32 = 30_000;
+
+/// What one pushed chunk produced besides being buffered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChunkOutcome {
+    pub vad: ChunkVad,
+    /// Snapshot to decode as an interim transcript (`partial_ms` streams).
+    pub partial: Option<Vec<i16>>,
+    /// A finished utterance (`wake` streams).
+    pub utterance: Option<Vec<i16>>,
+}
+
 /// One accumulating stream. `rate_hz`/`channels` come from the first chunk
 /// (the `stt_listen_start` action or the negotiation chunk) and are locked
 /// for the stream's lifetime.
@@ -55,8 +91,13 @@ pub struct ListenStream {
     pub language: Option<String>,
     pcm: Vec<i16>,
     /// Voice-activity hysteresis state; advanced only when the operator's
-    /// [`VadConfig`] is enabled, otherwise permanently inert.
+    /// [`VadConfig`] is enabled (always on wake streams).
     vad: VadState,
+    pub options: StreamOptions,
+    /// Samples pushed since the last partial snapshot.
+    since_partial: usize,
+    /// A partial snapshot is being decoded; no new one until it is done.
+    partial_pending: bool,
 }
 
 impl ListenStream {
@@ -70,7 +111,7 @@ impl ListenStream {
         chunk_channels: u16,
         data: &[u8],
         vad_cfg: &VadConfig,
-    ) -> Result<ChunkVad, String> {
+    ) -> Result<ChunkOutcome, String> {
         if chunk_rate_hz != self.rate_hz {
             return Err(format!(
                 "stream {} rate mismatch: negotiated {} Hz, chunk at {} Hz",
@@ -91,9 +132,47 @@ impl ListenStream {
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         let mono = downmix(&samples, chunk_channels.max(1) as usize);
-        let transition = self.vad.feed(vad_cfg, &mono, self.rate_hz);
+        let pushed = mono.len();
+        let transition = if self.options.wake {
+            let forced = VadConfig {
+                enabled: true,
+                ..vad_cfg.clone()
+            };
+            self.vad.feed(&forced, &mono, self.rate_hz)
+        } else {
+            self.vad.feed(vad_cfg, &mono, self.rate_hz)
+        };
         self.pcm.extend(mono);
-        Ok(ChunkVad::from_transition(transition))
+        let mut out = ChunkOutcome {
+            vad: ChunkVad::from_transition(transition),
+            ..Default::default()
+        };
+        if self.options.wake {
+            let ms = |n: u32| (self.rate_hz as usize * n as usize) / 1000;
+            if out.vad.speech_ended_ms.is_some() {
+                out.utterance = Some(self.take_pcm());
+            } else if self.vad.active() {
+                if self.pcm.len() > ms(WAKE_MAX_UTTERANCE_MS) {
+                    out.utterance = Some(self.take_pcm());
+                }
+            } else {
+                let keep = ms(WAKE_PREROLL_MS);
+                if self.pcm.len() > keep {
+                    self.pcm.drain(..self.pcm.len() - keep);
+                }
+            }
+        } else if self.options.partial_ms > 0 {
+            self.since_partial += pushed;
+            let every = (self.rate_hz as usize * self.options.partial_ms as usize) / 1000;
+            if self.since_partial >= every.max(1) && !self.partial_pending {
+                self.since_partial = 0;
+                self.partial_pending = true;
+                let window = (self.rate_hz as usize * PARTIAL_WINDOW_MS as usize) / 1000;
+                let from = self.pcm.len().saturating_sub(window);
+                out.partial = Some(self.pcm[from..].to_vec());
+            }
+        }
+        Ok(out)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -135,6 +214,23 @@ pub fn start(
     channels: u16,
     language: Option<String>,
 ) -> Result<(), String> {
+    start_with(
+        stream_id,
+        rate_hz,
+        channels,
+        language,
+        StreamOptions::default(),
+    )
+}
+
+/// [`start`] with [`StreamOptions`].
+pub fn start_with(
+    stream_id: u32,
+    rate_hz: u32,
+    channels: u16,
+    language: Option<String>,
+    options: StreamOptions,
+) -> Result<(), String> {
     if rate_hz == 0 {
         return Err("listen start requires sample_rate_hz".to_string());
     }
@@ -154,9 +250,34 @@ pub fn start(
             language,
             pcm: Vec::new(),
             vad: VadState::new(),
+            options,
+            since_partial: 0,
+            partial_pending: false,
         },
     );
     Ok(())
+}
+
+/// A partial snapshot of `stream_id` finished decoding. Returns whether the
+/// stream is still listening (a stale partial for a stopped stream should
+/// not be published).
+pub fn partial_done(stream_id: u32) -> bool {
+    match STREAMS.lock().unwrap().get_mut(&stream_id) {
+        Some(s) => {
+            s.partial_pending = false;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Options and language of an active stream.
+pub fn stream_info(stream_id: u32) -> Option<(StreamOptions, u32, Option<String>)> {
+    STREAMS
+        .lock()
+        .unwrap()
+        .get(&stream_id)
+        .map(|s| (s.options, s.rate_hz, s.language.clone()))
 }
 
 /// Append one inbound chunk to its stream. Errors on unknown stream id or
@@ -167,7 +288,7 @@ pub fn push(
     chunk_channels: u16,
     data: &[u8],
     vad_cfg: &VadConfig,
-) -> Result<ChunkVad, String> {
+) -> Result<ChunkOutcome, String> {
     let mut streams = STREAMS.lock().unwrap();
     let stream = streams
         .get_mut(&stream_id)
@@ -248,14 +369,83 @@ mod tests {
         };
         let loud = loud_pcm(1600);
         let quiet = quiet_pcm(1600);
-        assert!(!push(7, 16000, 1, &loud, &cfg).unwrap().speech_started);
+        assert!(!push(7, 16000, 1, &loud, &cfg).unwrap().vad.speech_started);
         let started = push(7, 16000, 1, &loud, &cfg).unwrap();
-        assert!(started.speech_started);
+        assert!(started.vad.speech_started);
         // Two quiet chunks (200 ms) close the utterance.
         push(7, 16000, 1, &quiet, &cfg).unwrap();
         let ended = push(7, 16000, 1, &quiet, &cfg).unwrap();
-        assert!(ended.speech_ended_ms.is_some(), "expected an ending");
+        assert!(ended.vad.speech_ended_ms.is_some(), "expected an ending");
         take(7).unwrap();
+    }
+
+    #[test]
+    fn wake_stream_hands_back_one_utterance_and_keeps_only_preroll() {
+        let opts = StreamOptions {
+            partial_ms: 0,
+            wake: true,
+        };
+        start_with(21, 16000, 1, None, opts).unwrap();
+        // VAD off globally: wake streams force it on.
+        let cfg = crate::vad::VadConfig {
+            silence_ms: 200,
+            min_speech_ms: 100,
+            ..inert()
+        };
+        for _ in 0..30 {
+            let o = push(21, 16000, 1, &quiet_pcm(1600), &cfg).unwrap();
+            assert_eq!(o.utterance, None);
+        }
+        let preroll = (16000 * WAKE_PREROLL_MS / 1000) as usize;
+        {
+            let streams = STREAMS.lock().unwrap();
+            assert_eq!(streams[&21].pcm.len(), preroll, "silence is not hoarded");
+        }
+        for _ in 0..5 {
+            push(21, 16000, 1, &loud_pcm(1600), &cfg).unwrap();
+        }
+        push(21, 16000, 1, &quiet_pcm(1600), &cfg).unwrap();
+        let o = push(21, 16000, 1, &quiet_pcm(1600), &cfg).unwrap();
+        let utt = o.utterance.expect("utterance after the silence hangover");
+        // The first loud chunk (before the VAD's start streak completed) is
+        // inside the pre-roll window; the other 4 loud + 2 quiet follow it.
+        assert_eq!(utt.len(), preroll + 6 * 1600);
+        assert!(o.vad.speech_ended_ms.is_some());
+        assert!(STREAMS.lock().unwrap()[&21].pcm.is_empty());
+        discard(21).unwrap();
+    }
+
+    #[test]
+    fn partial_snapshots_one_at_a_time() {
+        let opts = StreamOptions {
+            partial_ms: 200,
+            wake: false,
+        };
+        start_with(22, 16000, 1, None, opts).unwrap();
+        let cfg = inert();
+        assert_eq!(
+            push(22, 16000, 1, &quiet_pcm(1600), &cfg).unwrap().partial,
+            None
+        );
+        let snap = push(22, 16000, 1, &quiet_pcm(1600), &cfg).unwrap().partial;
+        assert_eq!(snap.map(|p| p.len()), Some(3200));
+        // still pending: no new snapshot however much audio arrives
+        for _ in 0..4 {
+            assert_eq!(
+                push(22, 16000, 1, &quiet_pcm(1600), &cfg).unwrap().partial,
+                None
+            );
+        }
+        assert!(partial_done(22));
+        let snap = push(22, 16000, 1, &quiet_pcm(1600), &cfg).unwrap().partial;
+        assert_eq!(
+            snap.map(|p| p.len()),
+            Some(7 * 1600),
+            "the whole buffer so far"
+        );
+        // the stream keeps everything for stt_listen_stop
+        assert_eq!(take(22).unwrap().take_pcm().len(), 7 * 1600);
+        assert!(!partial_done(22), "stopped stream");
     }
 
     fn loud_pcm(n: usize) -> Vec<u8> {
