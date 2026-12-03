@@ -39,3 +39,7 @@ in the repo's `ROADMAP.md`; this file follows the per-plugin pattern
 - v0.1.0 — six actions (`enable/disable/status/turn/say/ask`), opt-in
   background loop, single busy slot, `turn.completed`/`state.changed`
   events, fake-kernel e2e suite (23 tests).
+- v0.2.0 — dictation (PLANS CAP-08): hold `DAEMON_PLUGIN_DICTATE_BINDING`,
+  speak, release → `input_type` into the focused window; `daemon_dictate`
+  on a timer; `dictation.completed` event. ptt and dictation workers
+  subscribe before they are spawned, so a press during startup isn't lost.

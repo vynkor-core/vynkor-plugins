@@ -17,6 +17,7 @@
 //! mid-turn. With the proxy the serve loop stays the single reader (same
 //! rationale as calendar/sync-client; see `docs/PLUGIN_AUTHORING.md` §1).
 
+pub mod dictate;
 pub mod request;
 
 use serde_json::{json, Value};
@@ -126,6 +127,12 @@ pub struct Config {
     /// `ptt` mode: auto-release when the key was held this long (ms) — a
     /// stuck key must not hold the mic forever.
     pub ptt_max_hold_ms: u64,
+    /// Dictation: hotkey binding id that types speech into the focused
+    /// window (`input_type`) instead of asking the agent. `None` = off.
+    /// Works in every mode and whether or not the voice loop is enabled.
+    pub dictate_binding: Option<String>,
+    /// `daemon_dictate` listen window when the caller gives none.
+    pub dictate_window_ms: u64,
     /// Capture rate negotiated with `stt_listen_start` and `mic_start`.
     pub sample_rate_hz: u32,
     /// mic chunk duration.
@@ -163,6 +170,8 @@ impl Default for Config {
             vad_max_utterance_ms: 20_000,
             ptt_binding: "ptt".into(),
             ptt_max_hold_ms: 60_000,
+            dictate_binding: None,
+            dictate_window_ms: 5_000,
             sample_rate_hz: 16_000,
             chunk_ms: 100,
             stream_id: 7,
@@ -214,6 +223,18 @@ impl Config {
         }
         if let Some(v) = read_u64("DAEMON_PLUGIN_PTT_MAX_HOLD_MS") {
             c.ptt_max_hold_ms = v.clamp(500, 600_000);
+        }
+        if let Ok(v) = std::env::var("DAEMON_PLUGIN_DICTATE_BINDING") {
+            let v = v.trim();
+            if !v.is_empty() {
+                c.dictate_binding = Some(v.into());
+            }
+        }
+        if let Some(v) = read_u64("DAEMON_PLUGIN_DICTATE_WINDOW_MS") {
+            c.dictate_window_ms = v.clamp(
+                crate::request::DICTATE_MIN_MS,
+                crate::request::DICTATE_MAX_MS,
+            );
         }
         if let Some(v) = read_u64("DAEMON_PLUGIN_SAMPLE_RATE_HZ") {
             c.sample_rate_hz = v.clamp(8_000, 192_000) as u32;
@@ -506,6 +527,19 @@ pub async fn handle_action(
                 }),
                 None,
             )
+        }
+        DaemonRequest::Dictate { listen_ms } => {
+            if !state.try_begin_turn() {
+                return Err("ERR_DAEMON_BUSY: another voice turn is already in progress".into());
+            }
+            let ms = listen_ms.unwrap_or(config.dictate_window_ms);
+            let result = dictate::window(&rpc, config, &state, ms).await;
+            state.end_turn(&result);
+            let event = ChangeEvent {
+                event_type: dictate::EVENT,
+                payload: result.clone(),
+            };
+            ok(result, Some(event))
         }
         DaemonRequest::Ask { prompt } => {
             let answer = run_agent(&rpc, config, &prompt, "").await?;
@@ -828,7 +862,7 @@ pub async fn run_ptt_turn(
     rx: &mut tokio::sync::broadcast::Receiver<(String, Value)>,
 ) -> Value {
     let started = Instant::now();
-    let transcript = match ptt_listen(rpc, config, rx).await {
+    let transcript = match ptt_listen(rpc, config, &config.ptt_binding, rx).await {
         Ok(t) => t,
         Err(e) => return turn_result("error", String::new(), None, false, started, Some(e)),
     };
@@ -850,15 +884,15 @@ pub async fn run_ptt_turn(
 /// The long-lived push-to-talk worker (`ptt` mode): idles on the hotkey
 /// event stream, claims the single turn slot on a matching press, captures
 /// until release, then thinks+speaks like any other turn. Exits only when
-/// the bus closes (kernel gone).
+/// the bus closes (kernel gone). `rx` comes from [`Bus::subscribe`] before
+/// the spawn, so a press that arrives while the task starts isn't lost.
 pub async fn ptt_task(
     rpc: Rpc,
     state: std::sync::Arc<DaemonState>,
     config: Config,
-    bus: Bus,
+    mut rx: tokio::sync::broadcast::Receiver<(String, Value)>,
     outbound: tokio::sync::mpsc::Sender<Envelope>,
 ) {
-    let mut rx = bus.subscribe();
     loop {
         let (etype, payload) = match rx.recv().await {
             Ok(ev) => ev,
@@ -893,6 +927,7 @@ pub async fn ptt_task(
 async fn ptt_listen(
     rpc: &Rpc,
     config: &Config,
+    binding: &str,
     rx: &mut tokio::sync::broadcast::Receiver<(String, Value)>,
 ) -> Result<String, String> {
     let session = start_capture(rpc, config).await?;
@@ -904,8 +939,7 @@ async fn ptt_listen(
         .await
         {
             Ok(Ok((etype, payload))) => {
-                let ours = payload.get("binding").and_then(Value::as_str)
-                    == Some(config.ptt_binding.as_str());
+                let ours = payload.get("binding").and_then(Value::as_str) == Some(binding);
                 if etype == EV_HOTKEY_RELEASED && ours {
                     break Ok(());
                 }

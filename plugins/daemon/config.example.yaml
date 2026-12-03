@@ -29,6 +29,13 @@ DAEMON_PLUGIN_VAD_MAX_UTTERANCE_MS=20000
 DAEMON_PLUGIN_PTT_BINDING=ptt
 DAEMON_PLUGIN_PTT_MAX_HOLD_MS=60000
 
+# Dictation (any mode, loop on or off): hold this hotkey binding, speak,
+# release, and the transcript is typed into the focused window through the
+# input plugin. Empty = off. The stuck-key cap above applies here too.
+DAEMON_PLUGIN_DICTATE_BINDING=
+# daemon_dictate's listen window when the caller gives none.
+DAEMON_PLUGIN_DICTATE_WINDOW_MS=5000
+
 # Idle gap between loop turns (all modes; ptt ticks stay idle regardless).
 DAEMON_PLUGIN_GAP_MS=2000
 

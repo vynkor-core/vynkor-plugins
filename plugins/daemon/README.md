@@ -27,10 +27,10 @@ The daemon declares exactly what it holds as a *caller*:
 - `PERMISSION_AUDIO` — T-19 anti-laundering: `mic_start` and `sound_play`
   are gated actions, so their caller must hold their permission.
 - `PERMISSION_EVENT_PUBLISH` — best-effort `turn.completed` /
-  `state.changed` events.
+  `state.changed` / `dictation.completed` events.
 
 Everything else it calls is ungated (`stt_listen_*`, `goal_start`,
-`tts_synthesize`). It declares no `ipc_targets` — all calls are
+`tts_synthesize`, `input_type`). It declares no `ipc_targets` — all calls are
 kernel-routed actions, not raw frame forwarding (T-04 does not apply; same
 as `notify` calling `tts_synthesize`).
 
@@ -44,6 +44,7 @@ as `notify` calling `tts_synthesize`).
 | `daemon_turn` | `{text?}` | run one voice cycle now; `text` skips mic/stt. See below |
 | `daemon_say` | `{text}` | synthesize + play text through tts + sound |
 | `daemon_ask` | `{prompt}` | agent round-trip; the answer is spoken aloud and returned |
+| `daemon_dictate` | `{listen_ms?}` | dictation: listen, then type the transcript into the focused window (`{status: typed/empty/error, text, chars, elapsed_ms}`) |
 
 ### Listen modes (`DAEMON_PLUGIN_MODE`)
 
@@ -63,6 +64,23 @@ How a turn decides the user stopped talking:
   `DAEMON_PLUGIN_PTT_MAX_HOLD_MS` auto-releases a stuck key. Manual
   `daemon_turn` in ptt mode falls back to window behavior — nobody is
   holding a key programmatically.
+
+### Dictation (`DAEMON_PLUGIN_DICTATE_BINDING`)
+
+Speech typed wherever the cursor is: browser, IDE, messenger. Bind a key
+in the `hotkey` plugin (say `dictate` on a spare key), set
+`DAEMON_PLUGIN_DICTATE_BINDING=dictate`, then hold the key, speak and
+release. The daemon captures exactly like a ptt turn, then sends the
+trimmed transcript to `input`'s `input_type` (chunks of ≤2000 chars) and
+publishes `dictation.completed`. No agent, nothing spoken back.
+
+- Works in every listen mode and with the voice loop disabled.
+- Shares the busy slot with voice turns: a press while the mic is busy is
+  dropped.
+- Silence types nothing (`status: "empty"`). If typing fails, the
+  transcript is still in the event (`status: "error"`, `text`).
+- `daemon_dictate {listen_ms?}` does the same on a timer, for a button in
+  a UI.
 
 All three modes share one busy slot (the mic has one owner) and produce
 identical `turn.completed` events.
@@ -114,6 +132,8 @@ Both are best-effort, published after the response (database's contract):
 - `plugin.daemon.turn.completed` — every finished turn (see above), from
   manual `daemon_turn`, the background loop, and ptt turns alike.
 - `plugin.daemon.state.changed` — `{"enabled": true|false}` on enable/disable.
+- `plugin.daemon.dictation.completed` — `{status, text, chars, elapsed_ms, error?}`
+  after every dictation (hotkey or `daemon_dictate`).
 
 Inbound, the daemon subscribes to `stt_speech_started`/`_ended` (vad mode)
 and `hotkey_pressed`/`hotkey_released` (ptt mode); subscribing in window
@@ -151,6 +171,7 @@ enable/disable loop ticks. No live kernel, no audio hardware.
 v0.2. Depends on `mic`, `stt`, `agent`, `tts` and `sound` being registered;
 the daemon degrades per-stage (see `USAGE.md` errors) but needs all five for
 a full answered turn. vad mode additionally wants `STT_PLUGIN_VAD=on` on
-the stt side; ptt mode wants the `hotkey` plugin with a matching binding.
+the stt side; ptt mode wants the `hotkey` plugin with a matching binding;
+dictation wants `hotkey`, `mic`, `stt` and `input` (`wtype`/`xdotool`).
 Always-on lifecycle comes free from the kernel's drop-in auto-spawn
 (R10-01/R10-04) — no kernel change was ever needed (root `ROADMAP.md`).
