@@ -17,6 +17,15 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 const PLUGIN_ID: &str = "email";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Every action, in `plugin.json` order.
+const ACTIONS: [&str; 5] = [
+    "email_send",
+    "email_list",
+    "email_read",
+    "email_move",
+    "email_flag",
+];
+
 fn manifest() -> PluginManifest {
     PluginManifest {
         // `secrets`: email resolves the SMTP password from the secrets vault
@@ -26,7 +35,7 @@ fn manifest() -> PluginManifest {
         // PERMISSION_NETWORK — email opens its own SMTP socket, it does not
         // call `network`'s `http_request`.
         permissions: vec!["PERMISSION_SECRETS".into()],
-        actions: vec!["email_send".to_string(), "email_list".to_string()],
+        actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
     }
@@ -43,40 +52,33 @@ async fn handle_action_request(
     client: &mut VynkorClient,
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
-    let reply = match req.action.as_str() {
-        "email_send" => match handler::handle_email_send(client, &req.params_json).await {
-            Ok(data_json) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionOk as i32,
-                data_json,
-                error: String::new(),
-            },
-            Err(error) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionError as i32,
-                data_json: Vec::new(),
-                error,
-            },
+    let p = &req.params_json;
+    let result = match req.action.as_str() {
+        "email_send" => Some(handler::handle_email_send(client, p).await),
+        "email_list" => Some(handler::handle_email_list(client, p).await),
+        "email_read" => Some(handler::handle_email_read(client, p).await),
+        "email_move" => Some(handler::handle_email_move(client, p).await),
+        "email_flag" => Some(handler::handle_email_flag(client, p).await),
+        _ => None,
+    };
+    let reply = match result {
+        Some(Ok(data_json)) => ActionResponse {
+            action_id: req.action_id,
+            status: ActionStatus::ActionOk as i32,
+            data_json,
+            error: String::new(),
         },
-        "email_list" => match handler::handle_email_list(client, &req.params_json).await {
-            Ok(data_json) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionOk as i32,
-                data_json,
-                error: String::new(),
-            },
-            Err(error) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionError as i32,
-                data_json: Vec::new(),
-                error,
-            },
+        Some(Err(error)) => ActionResponse {
+            action_id: req.action_id,
+            status: ActionStatus::ActionError as i32,
+            data_json: Vec::new(),
+            error,
         },
-        other => ActionResponse {
+        None => ActionResponse {
+            error: format!("unknown action: {}", req.action),
             action_id: req.action_id,
             status: ActionStatus::ActionNotFound as i32,
             data_json: Vec::new(),
-            error: format!("unknown action: {other}"),
         },
     };
     Envelope {
@@ -534,8 +536,9 @@ mod tests {
         assert_eq!(out["count"], 2);
         assert_eq!(out["stubbed"], true);
         assert_eq!(out["emails"].as_array().unwrap().len(), 2);
-        assert_eq!(out["emails"][0]["subject"], "Stub email 1");
-        assert_eq!(out["emails"][1]["subject"], "Stub email 2");
+        // newest first
+        assert_eq!(out["emails"][0]["subject"], "Stub email 2");
+        assert_eq!(out["emails"][1]["subject"], "Stub email 1");
 
         let secret_gets = shim.secret_gets().await;
         assert_eq!(secret_gets.len(), 1);
@@ -544,6 +547,72 @@ mod tests {
         let raw = serde_json::to_string(&out).unwrap();
         assert!(!raw.contains(VAULT_PASS), "vault password leaked: {raw}");
         assert!(!raw.contains(ENV_DECOY_PASS), "decoy leaked: {raw}");
+    }
+
+    #[tokio::test]
+    async fn email_read_move_flag_end_to_end_stub() {
+        let shim = start_plugin(secret_found(VAULT_PASS)).await;
+        let base = serde_json::json!({
+            "imap_user": "user@example.com",
+            "credentials_env": "EMAIL_SMTP_PASS",
+        });
+        let with = |extra: serde_json::Value| {
+            let mut v = base.clone();
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+
+        let read = shim
+            .call("email_read", with(serde_json::json!({"uid": 4})))
+            .await
+            .unwrap();
+        assert_eq!(read["uid"], 4);
+        assert_eq!(read["stubbed"], true);
+        assert_eq!(read["seen"], false);
+
+        let moved = shim
+            .call(
+                "email_move",
+                with(serde_json::json!({"uids": [9, 4, 4], "to_mailbox": "Archive"})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(moved["moved"], serde_json::json!([4, 9]));
+        assert_eq!(moved["to_mailbox"], "Archive");
+
+        let flagged = shim
+            .call(
+                "email_flag",
+                with(serde_json::json!({"uid": 4, "flagged": true})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(flagged["updated"], serde_json::json!([4]));
+
+        for (action, extra, want) in [
+            ("email_read", serde_json::json!({}), "uid"),
+            ("email_move", serde_json::json!({"uid": 1}), "to_mailbox"),
+            (
+                "email_move",
+                serde_json::json!({"uid": 1, "to_mailbox": "INBOX"}),
+                "differ",
+            ),
+            (
+                "email_flag",
+                serde_json::json!({"uid": 1}),
+                "seen and/or flagged",
+            ),
+            (
+                "email_flag",
+                serde_json::json!({"uid": 1, "uids": [2], "seen": true}),
+                "not both",
+            ),
+        ] {
+            let err = shim.call(action, with(extra)).await.unwrap_err();
+            assert!(err.contains(want), "{action}: {err}");
+        }
     }
 
     #[tokio::test]
@@ -600,6 +669,7 @@ mod tests {
 
 #[cfg(test)]
 mod manifest_specs_tests {
+    use super::ACTIONS;
     use serde_json::Value;
 
     // Regression guard: an action that reaches the model with an empty
@@ -615,6 +685,13 @@ mod manifest_specs_tests {
     fn shipped_manifest_documents_and_risk_rates_every_declared_action() {
         let parsed: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let specs = vynkor_plugin_manifest::specs_from_manifest(&parsed);
+        let names: Vec<&str> = parsed["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ACTIONS.to_vec(), "plugin.json actions != ACTIONS");
         assert_eq!(
             specs.len(),
             parsed["actions"].as_array().unwrap().len(),

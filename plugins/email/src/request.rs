@@ -292,6 +292,17 @@ pub fn parse_request(params_json: &[u8]) -> Result<EmailSendParams, String> {
     })
 }
 
+/// Connection fields shared by every IMAP action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImapTarget {
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub imap_user: String,
+    pub credentials_env: String,
+    pub mailbox: String,
+    pub timeout_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailListParams {
     pub imap_host: String,
@@ -301,22 +312,91 @@ pub struct EmailListParams {
     pub mailbox: String,
     pub limit: usize,
     pub timeout_ms: u64,
+    /// Only messages without `\Seen`.
+    pub unseen_only: bool,
 }
 
-pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, String> {
-    #[derive(serde::Deserialize)]
-    struct Raw {
-        imap_host: Option<String>,
-        imap_port: Option<u16>,
-        imap_user: Option<String>,
-        credentials_env: Option<String>,
-        mailbox: Option<String>,
-        limit: Option<usize>,
-        timeout_ms: Option<u64>,
+impl EmailListParams {
+    pub fn target(&self) -> ImapTarget {
+        ImapTarget {
+            imap_host: self.imap_host.clone(),
+            imap_port: self.imap_port,
+            imap_user: self.imap_user.clone(),
+            credentials_env: self.credentials_env.clone(),
+            mailbox: self.mailbox.clone(),
+            timeout_ms: self.timeout_ms,
+        }
     }
+}
 
-    let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+/// `email_read`: one full message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailReadParams {
+    pub target: ImapTarget,
+    pub uid: u32,
+    /// Cap on the returned body text, in chars.
+    pub max_chars: usize,
+    /// Set `\Seen` after reading. Default false: reading never changes the mailbox.
+    pub mark_seen: bool,
+}
 
+/// `email_move`: messages to another mailbox (archive, a label folder, Trash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailMoveParams {
+    pub target: ImapTarget,
+    pub uids: Vec<u32>,
+    pub to_mailbox: String,
+}
+
+/// `email_flag`: set or clear `\Seen` / `\Flagged`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailFlagParams {
+    pub target: ImapTarget,
+    pub uids: Vec<u32>,
+    pub seen: Option<bool>,
+    pub flagged: Option<bool>,
+}
+
+pub const DEFAULT_READ_MAX_CHARS: usize = 20_000;
+pub const MAX_READ_MAX_CHARS: usize = 100_000;
+/// Max messages one `email_move` / `email_flag` call touches.
+pub const MAX_UIDS: usize = 50;
+
+#[derive(serde::Deserialize)]
+struct RawTarget {
+    imap_host: Option<String>,
+    imap_port: Option<u16>,
+    imap_user: Option<String>,
+    credentials_env: Option<String>,
+    mailbox: Option<String>,
+    timeout_ms: Option<u64>,
+}
+
+fn validate_mailbox(field: &str, mailbox: Option<String>) -> Result<String, String> {
+    let mailbox = match mailbox {
+        Some(m) if !m.trim().is_empty() => m.trim().to_string(),
+        _ if field == "mailbox" => DEFAULT_MAILBOX.to_string(),
+        _ => return Err(format!("missing required field: {field}")),
+    };
+    let chars = mailbox.chars().count();
+    if chars == 0 || chars > MAX_MAILBOX_CHARS {
+        return Err(format!(
+            "{field} must be 1-{MAX_MAILBOX_CHARS} chars (got {chars})"
+        ));
+    }
+    if mailbox.contains("..") || mailbox.contains('/') || mailbox.contains('\\') {
+        return Err(format!("{field} must not contain '..', '/' or '\\'"));
+    }
+    // Quoted into IMAP commands by the client; refuse what quoting can't carry.
+    if mailbox.chars().any(|c| c.is_control() || c == '"') {
+        return Err(format!(
+            "{field} must not contain control characters or '\"'"
+        ));
+    }
+    Ok(mailbox)
+}
+
+fn target_from(raw: RawTarget) -> Result<ImapTarget, String> {
     let credentials_env = raw
         .credentials_env
         .ok_or("missing required field: credentials_env")?;
@@ -340,35 +420,136 @@ pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, S
         return Err("imap_port must be non-zero".to_string());
     }
 
-    let mailbox = match raw.mailbox {
-        Some(m) if !m.trim().is_empty() => m.trim().to_string(),
-        _ => DEFAULT_MAILBOX.to_string(),
-    };
-    let mailbox_chars = mailbox.chars().count();
-    if mailbox_chars == 0 || mailbox_chars > MAX_MAILBOX_CHARS {
-        return Err(format!(
-            "mailbox must be 1-{MAX_MAILBOX_CHARS} chars (got {mailbox_chars})"
-        ));
-    }
-    if mailbox.contains("..") || mailbox.contains('/') || mailbox.contains('\\') {
-        return Err("mailbox must not contain '..', '/' or '\\'".to_string());
-    }
-
-    let limit = raw.limit.unwrap_or(DEFAULT_LIST_LIMIT);
-    if limit == 0 || limit > MAX_LIST_LIMIT {
-        return Err(format!("limit must be 1-{MAX_LIST_LIMIT} (got {limit})"));
-    }
-
+    let mailbox = validate_mailbox("mailbox", raw.mailbox)?;
     let timeout_ms = raw.timeout_ms.unwrap_or(MAX_TIMEOUT_MS).min(MAX_TIMEOUT_MS);
 
-    Ok(EmailListParams {
+    Ok(ImapTarget {
         imap_host,
         imap_port,
         imap_user,
         credentials_env,
         mailbox,
-        limit,
         timeout_ms,
+    })
+}
+
+fn split<T: serde::de::DeserializeOwned>(params_json: &[u8]) -> Result<(ImapTarget, T), String> {
+    let target: RawTarget =
+        serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let rest: T = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    Ok((target_from(target)?, rest))
+}
+
+fn uid_list(uid: Option<u32>, uids: Option<Vec<u32>>) -> Result<Vec<u32>, String> {
+    let mut v = match (uid, uids) {
+        (Some(_), Some(_)) => return Err("give uid or uids, not both".to_string()),
+        (Some(u), None) => vec![u],
+        (None, Some(v)) => v,
+        (None, None) => return Err("missing required field: uid (or uids)".to_string()),
+    };
+    if v.is_empty() || v.len() > MAX_UIDS {
+        return Err(format!(
+            "uids must hold 1-{MAX_UIDS} entries (got {})",
+            v.len()
+        ));
+    }
+    if v.contains(&0) {
+        return Err("uid must be positive".to_string());
+    }
+    v.sort_unstable();
+    v.dedup();
+    Ok(v)
+}
+
+pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, String> {
+    #[derive(serde::Deserialize)]
+    struct Rest {
+        limit: Option<usize>,
+        unseen_only: Option<bool>,
+    }
+    let (t, rest): (ImapTarget, Rest) = split(params_json)?;
+
+    let limit = rest.limit.unwrap_or(DEFAULT_LIST_LIMIT);
+    if limit == 0 || limit > MAX_LIST_LIMIT {
+        return Err(format!("limit must be 1-{MAX_LIST_LIMIT} (got {limit})"));
+    }
+
+    Ok(EmailListParams {
+        imap_host: t.imap_host,
+        imap_port: t.imap_port,
+        imap_user: t.imap_user,
+        credentials_env: t.credentials_env,
+        mailbox: t.mailbox,
+        limit,
+        timeout_ms: t.timeout_ms,
+        unseen_only: rest.unseen_only.unwrap_or(false),
+    })
+}
+
+pub fn parse_email_read_request(params_json: &[u8]) -> Result<EmailReadParams, String> {
+    #[derive(serde::Deserialize)]
+    struct Rest {
+        uid: Option<u32>,
+        max_chars: Option<usize>,
+        mark_seen: Option<bool>,
+    }
+    let (target, rest): (ImapTarget, Rest) = split(params_json)?;
+    let uid = rest.uid.ok_or("missing required field: uid")?;
+    if uid == 0 {
+        return Err("uid must be positive".to_string());
+    }
+    let max_chars = rest.max_chars.unwrap_or(DEFAULT_READ_MAX_CHARS);
+    if max_chars == 0 || max_chars > MAX_READ_MAX_CHARS {
+        return Err(format!(
+            "max_chars must be 1-{MAX_READ_MAX_CHARS} (got {max_chars})"
+        ));
+    }
+    Ok(EmailReadParams {
+        target,
+        uid,
+        max_chars,
+        mark_seen: rest.mark_seen.unwrap_or(false),
+    })
+}
+
+pub fn parse_email_move_request(params_json: &[u8]) -> Result<EmailMoveParams, String> {
+    #[derive(serde::Deserialize)]
+    struct Rest {
+        uid: Option<u32>,
+        uids: Option<Vec<u32>>,
+        to_mailbox: Option<String>,
+    }
+    let (target, rest): (ImapTarget, Rest) = split(params_json)?;
+    let uids = uid_list(rest.uid, rest.uids)?;
+    let to_mailbox = validate_mailbox("to_mailbox", rest.to_mailbox)?;
+    if to_mailbox == target.mailbox {
+        return Err("to_mailbox must differ from mailbox".to_string());
+    }
+    Ok(EmailMoveParams {
+        target,
+        uids,
+        to_mailbox,
+    })
+}
+
+pub fn parse_email_flag_request(params_json: &[u8]) -> Result<EmailFlagParams, String> {
+    #[derive(serde::Deserialize)]
+    struct Rest {
+        uid: Option<u32>,
+        uids: Option<Vec<u32>>,
+        seen: Option<bool>,
+        flagged: Option<bool>,
+    }
+    let (target, rest): (ImapTarget, Rest) = split(params_json)?;
+    let uids = uid_list(rest.uid, rest.uids)?;
+    if rest.seen.is_none() && rest.flagged.is_none() {
+        return Err("give seen and/or flagged".to_string());
+    }
+    Ok(EmailFlagParams {
+        target,
+        uids,
+        seen: rest.seen,
+        flagged: rest.flagged,
     })
 }
 
