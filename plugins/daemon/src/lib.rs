@@ -19,6 +19,7 @@
 
 pub mod dictate;
 pub mod request;
+pub mod wake;
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -54,6 +55,9 @@ pub enum ListenMode {
     /// Push-to-talk: idle until `hotkey_pressed`, capture while held, end
     /// on `hotkey_released`. Requires the `hotkey` plugin registered.
     Ptt,
+    /// Hands-free: while enabled, a continuous stt wake stream; every
+    /// `stt_command` (speech after a wake phrase) is a turn. See [`wake`].
+    Wake,
 }
 
 impl ListenMode {
@@ -62,6 +66,7 @@ impl ListenMode {
             Self::Window => "window",
             Self::Vad => "vad",
             Self::Ptt => "ptt",
+            Self::Wake => "wake",
         }
     }
 
@@ -70,6 +75,7 @@ impl ListenMode {
             "window" => Some(Self::Window),
             "vad" => Some(Self::Vad),
             "ptt" => Some(Self::Ptt),
+            "wake" => Some(Self::Wake),
             _ => None,
         }
     }

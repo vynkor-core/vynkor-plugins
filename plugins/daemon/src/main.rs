@@ -123,6 +123,8 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
         config.speech_ended_event(),
         daemon_plugin::EV_HOTKEY_PRESSED.to_string(),
         daemon_plugin::EV_HOTKEY_RELEASED.to_string(),
+        daemon_plugin::wake::command_event(&config),
+        daemon_plugin::wake::wake_event(&config),
     ];
     if let Err(e) = client.subscribe(event_types.to_vec()).await {
         eprintln!("[{PLUGIN_ID}] subscribe failed (events unavailable): {e}");
@@ -137,6 +139,16 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
 
     if config.mode == daemon_plugin::ListenMode::Ptt {
         tokio::spawn(ptt_task(
+            rpc.clone(),
+            Arc::clone(&state),
+            config.as_ref().clone(),
+            bus.subscribe(),
+            outbound_tx.clone(),
+        ));
+    }
+
+    if config.mode == daemon_plugin::ListenMode::Wake {
+        tokio::spawn(daemon_plugin::wake::task(
             rpc.clone(),
             Arc::clone(&state),
             config.as_ref().clone(),
@@ -279,7 +291,10 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                 // has one owner). In ptt mode turns are event-driven — the
                 // tick stays out of the way. Manual `daemon_turn` claims the
                 // same slot.
-                if config.mode == daemon_plugin::ListenMode::Ptt {
+                if matches!(
+                    config.mode,
+                    daemon_plugin::ListenMode::Ptt | daemon_plugin::ListenMode::Wake
+                ) {
                     continue;
                 }
                 if !state.enabled() || !state.try_begin_turn() {
@@ -1214,6 +1229,57 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn wake_mode_listens_while_enabled_and_answers_commands() {
+        let cfg = Config {
+            mode: daemon_plugin::ListenMode::Wake,
+            ..fast_config()
+        };
+        let shim = start_plugin(cfg).await;
+        // Disabled: the mic stays closed.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(shim.params_of("mic_start").await.is_empty());
+
+        shim.call("daemon_enable", serde_json::json!({}))
+            .await
+            .unwrap();
+        shim.wait_for_calls("mic_start", 1).await;
+        let start = shim.params_of("stt_listen_start").await;
+        assert_eq!(start[0]["wake"], true);
+
+        // Another stream's command is not ours.
+        shim.inject_event(
+            "plugin.stt.stt_command",
+            serde_json::json!({"stream_id": 99, "text": "чужое"}),
+        )
+        .await;
+        shim.inject_event(
+            "plugin.stt.stt_command",
+            serde_json::json!({"stream_id": 7, "text": "какая погода"}),
+        )
+        .await;
+        let event = wait_for_published(&shim, |(t, p)| {
+            t == "turn.completed" && p["status"] == "answered"
+        })
+        .await
+        .expect("a wake command must become a turn");
+        assert_eq!(event.1["transcript"], "какая погода");
+        let goals = shim.params_of("goal_start").await;
+        assert_eq!(goals.len(), 1);
+        assert_eq!(goals[0]["goal"], "какая погода");
+        assert_eq!(shim.params_of("sound_play").await.len(), 1);
+        // The capture stays open across the turn.
+        assert_eq!(shim.params_of("mic_start").await.len(), 1);
+        assert!(shim.params_of("mic_stop").await.is_empty());
+
+        shim.call("daemon_disable", serde_json::json!({}))
+            .await
+            .unwrap();
+        shim.wait_for_calls("mic_stop", 1).await;
+        let stops = shim.params_of("stt_listen_stop").await;
+        assert_eq!(stops.len(), 1);
+    }
+
     fn dictate_config() -> Config {
         Config {
             dictate_binding: Some("dictate".into()),
@@ -1430,6 +1496,8 @@ mod tests {
         assert_eq!(ListenMode::parse("voice"), None);
         assert_eq!(ListenMode::default().as_str(), "window");
         assert_eq!(ListenMode::Ptt.as_str(), "ptt");
+        assert_eq!(ListenMode::parse("wake"), Some(ListenMode::Wake));
+        assert_eq!(ListenMode::Wake.as_str(), "wake");
     }
 
     #[tokio::test]

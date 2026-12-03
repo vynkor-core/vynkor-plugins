@@ -58,6 +58,16 @@ How a turn decides the user stopped talking:
   `DAEMON_PLUGIN_VAD_WAIT_MS` (no speech at all → turn ends `silent`),
   `DAEMON_PLUGIN_VAD_MAX_UTTERANCE_MS` (endpoint never fired → cut and
   transcribe anyway). Enable once and talk whenever — "walk & talk".
+- **`wake`** — hands-free with a wake phrase. While enabled, the daemon
+  holds one continuous capture: `stt_listen_start {wake: true}` + `mic_start`.
+  stt transcribes each utterance itself and publishes `stt_command` for
+  speech that followed a wake phrase (`STT_PLUGIN_WAKE_PHRASES` on the
+  stt/speech side, e.g. `эй вин, включи свет`, or `эй вин` … `включи свет`).
+  Each command is a turn (agent, then speech). `daemon_disable` closes the
+  capture. The mic stays open while answering; stt ignores everything
+  that doesn't start with the wake phrase. The mic is busy the whole time,
+  so dictation and mic-based `daemon_turn` don't work in this mode
+  (`daemon_turn {text}` does).
 - **`ptt`** — push-to-talk with the [`hotkey`](../hotkey/) plugin: idle
   until `hotkey_pressed` (matching `DAEMON_PLUGIN_PTT_BINDING`), capture
   while held, end on `hotkey_released`, then think+speak as usual.
@@ -82,7 +92,7 @@ publishes `dictation.completed`. No agent, nothing spoken back.
 - `daemon_dictate {listen_ms?}` does the same on a timer, for a button in
   a UI.
 
-All three modes share one busy slot (the mic has one owner) and produce
+All modes share one busy slot (the mic has one owner) and produce
 identical `turn.completed` events.
 
 ### The voice turn
@@ -135,8 +145,9 @@ Both are best-effort, published after the response (database's contract):
 - `plugin.daemon.dictation.completed` — `{status, text, chars, elapsed_ms, error?}`
   after every dictation (hotkey or `daemon_dictate`).
 
-Inbound, the daemon subscribes to `stt_speech_started`/`_ended` (vad mode)
-and `hotkey_pressed`/`hotkey_released` (ptt mode); subscribing in window
+Inbound, the daemon subscribes to `stt_speech_started`/`_ended` (vad mode),
+`stt_command`/`stt_wake_detected` (wake mode) and
+`hotkey_pressed`/`hotkey_released` (ptt mode, dictation); subscribing in window
 mode is harmless — events arrive and drop unread.
 
 ## Concurrency architecture
