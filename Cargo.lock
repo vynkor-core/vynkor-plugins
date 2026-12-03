@@ -329,8 +329,9 @@ dependencies = [
 
 [[package]]
 name = "calendar-plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "chrono",
  "rrule",
@@ -338,6 +339,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vynkor-plugin-manifest",
+ "vynkor-plugin-runtime",
  "vynkor-sdk",
  "vynkor-wire",
 ]

@@ -17,11 +17,12 @@ delivery through the [`notify`](../notify/) plugin's gated `notify_send`).
 
 | Action | Params | Result |
 |---|---|---|
-| `event_create` | `{title, description?, start_ms, end_ms?, all_day?, remind_before_ms?, tags?[]}` | `{id, event}` |
+| `event_create` | `{title, description?, start_ms, end_ms?, all_day?, remind_before_ms?, tags?[], rrule?}` | `{id, event}` |
 | `event_get` | `{id}` | `{found, event?}` |
 | `event_list` | `{from_ms?, to_ms?, tag?, limit?, offset?}` | `{events: [...], total}` |
-| `event_update` | `{id, title?, description?, start_ms?, end_ms?, all_day?, remind_before_ms?, tags?}` | `{updated, event}` |
+| `event_update` | `{id, title?, description?, start_ms?, end_ms?, all_day?, remind_before_ms?, tags?, rrule?}` | `{updated, event}` |
 | `event_delete` | `{id}` | `{deleted}` |
+| `event_upcoming` | `{limit?, horizon_days?, tag?}` | `{events: [...]}` |
 | `calendar_ics_import` | `{ics_base64}` | `{imported, updated, parsed, window_days, event_ids}` |
 | `calendar_ics_export` | `{}` | `{ics_base64}` |
 
@@ -56,8 +57,17 @@ An event document:
 { "from_ms": 1755700000000, "to_ms": 1755786400000, "limit": 50 }
 → { "events": [ ... ], "total": 1 }
 
-// event_update — partial patch; changing start_ms/end_ms/remind_before_ms
-// resets reminder_fired so the new schedule reminds again
+// event_list — recurring events (rrule) are expanded into their occurrences
+// inside the window (default now-1d..now+90d), ids "<id>#<start_ms>"
+
+// event_upcoming — next events from now, soonest first, recurring ones
+// expanded; limit 1..100 (default 10), horizon_days 1..366 (default 30)
+{ "limit": 5 }
+→ { "events": [ ... ] }
+
+// event_update — partial patch; changing start_ms/end_ms/remind_before_ms/
+// rrule resets the reminder so the new schedule reminds again;
+// "rrule": null makes the event one-shot again
 { "id": "1", "start_ms": 1755703600000 }
 → { "updated": true, "event": { ... } }
 
@@ -98,15 +108,22 @@ DISPLAY VALARM). Round-trips through the importer.
   notification goes out. A crash between mark and publish loses one
   notification; the reverse order would re-fire forever.
 - **Late firing:** reminders that came due while the plugin was down fire
-  once on the next scan with `late: true`. There is no maximum-lateness
-  cutoff yet (see `ROADMAP.md`).
-- **Reschedule resets:** updating `start_ms`/`end_ms`/`remind_before_ms`
-  clears `reminder_fired` — the new schedule deserves a new notification.
+  once on the next scan with `late: true`. With
+  `CALENDAR_PLUGIN_MAX_LATE_MS` set, reminders later than that past their
+  start are marked handled quietly (no `due` event, no notification).
+- **Recurring events:** one reminder per occurrence, tracked in
+  `last_reminded_ms`. After downtime only the most recent missed occurrence
+  reminds; occurrences already past when the series is created or
+  rescheduled never do.
+- **No overlap, no stale writes:** scans run one after another, and each
+  reminder re-reads its event before marking it, so a scan never overwrites
+  a concurrent `event_update` or brings back a deleted event.
+- **Reschedule resets:** updating `start_ms`/`end_ms`/`remind_before_ms`/
+  `rrule` clears `reminder_fired` — the new schedule deserves a new notification.
 
 ## Events
 
-Every mutation publishes a best-effort `plugin.calendar.changed` event AFTER
-the action response (same contract as `database`):
+Every mutation publishes a best-effort `plugin.calendar.changed` event:
 
 ```json
 {"op": "created", "id": "1"}
@@ -116,8 +133,10 @@ Every fired reminder publishes `plugin.calendar.due`:
 
 ```json
 {"event_id": "1", "title": "Dentist", "start_ms": 1755700000000,
- "remind_at_ms": 1755699100000, "late": false}
+ "remind_at_ms": 1755699100000, "late": false, "recurring": false}
 ```
+
+For a recurring event `start_ms` is the occurrence's start.
 
 ## notify integration
 
@@ -130,14 +149,12 @@ publish.
 
 ## Concurrency architecture
 
-The serve loop owns the `VynkorClient` exclusively and is the single reader
-of the connection — no inbound frame is ever discarded. Action handlers AND
-the periodic reminder scan run as spawned tasks communicating through a
-channel-fronted RPC proxy ([`Rpc`] in `src/lib.rs`) plus an outbound channel
-for replies and events. This matters precisely because of the timer: a scan
-started by a tick uses several sequential IPC round-trips, and direct
-`send_action` would silently discard user requests arriving mid-scan (same
-rationale as sync-client's custom loop).
+Served by the shared `vynkor-plugin-runtime` (`plugins/_shared`): its loop
+owns the `VynkorClient` and is the single reader of the connection, answers
+pings, runs every action in its own task and routes our `database` /
+`notify_send` calls back by `action_id`. The reminder scan is one background
+task running scans back to back on the `CALENDAR_PLUGIN_SCAN_SECS` interval,
+so a slow scan delays the next one instead of overlapping it.
 
 ## Validation limits
 
@@ -165,5 +182,5 @@ and the fired-flag reset on reschedule. No live kernel needed.
 
 ## Status
 
-v0.1. Depends on the `database` plugin being registered and running;
+v0.2. Depends on the `database` plugin being registered and running;
 `notify` is needed only when `CALENDAR_PLUGIN_NOTIFY=true`.

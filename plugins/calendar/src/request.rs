@@ -13,6 +13,10 @@ pub const MAX_TAGS: usize = 32;
 pub const MAX_TAG_BYTES: usize = 64;
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 500;
+pub const DEFAULT_UPCOMING_LIMIT: usize = 10;
+pub const MAX_UPCOMING_LIMIT: usize = 100;
+pub const DEFAULT_HORIZON_DAYS: u32 = 30;
+pub const MAX_HORIZON_DAYS: u32 = 366;
 /// Reminder lead cap: 10 years in milliseconds. Bounds the value so
 /// `start_ms - remind_before_ms` can never meaningfully underflow.
 pub const MAX_REMIND_BEFORE_MS: i64 = 315_360_000_000;
@@ -53,6 +57,13 @@ pub enum CalendarRequest {
         tag: Option<String>,
         limit: usize,
         offset: usize,
+    },
+    /// `event_upcoming {limit?, horizon_days?, tag?}` — next events from
+    /// now, recurring ones expanded.
+    Upcoming {
+        limit: usize,
+        horizon_days: u32,
+        tag: Option<String>,
     },
     Update {
         id: String,
@@ -123,8 +134,27 @@ struct UpdateParams {
     remind_before_ms: Option<i64>,
     #[serde(default)]
     tags: Option<Vec<String>>,
-    #[serde(default)]
+    /// `null` clears the rule, so absent and null must stay distinct.
+    #[serde(default, deserialize_with = "present")]
     rrule: Option<Option<String>>,
+}
+
+/// Wraps a present field in `Some`, keeping `null` as `Some(None)`.
+fn present<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+struct UpcomingParams {
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    horizon_days: Option<u32>,
+    #[serde(default)]
+    tag: Option<String>,
 }
 
 /// ~6 MiB of decoded ICS; generous for a personal calendar, tight enough to
@@ -233,6 +263,35 @@ fn validate_rrule(rrule: &str) -> Result<String, String> {
 
 pub fn parse_request(action: &str, params_json: &[u8]) -> Result<CalendarRequest, String> {
     match action {
+        "event_upcoming" => {
+            let p: UpcomingParams = serde_json::from_slice(params_json).map_err(|e| {
+                format!(
+                    "invalid params for event_upcoming, expected \
+                     {{limit?, horizon_days?, tag?}}: {e}"
+                )
+            })?;
+            let limit = p.limit.unwrap_or(DEFAULT_UPCOMING_LIMIT);
+            if limit == 0 || limit > MAX_UPCOMING_LIMIT {
+                return Err(format!(
+                    "params.limit must be between 1 and {MAX_UPCOMING_LIMIT}"
+                ));
+            }
+            let horizon_days = p.horizon_days.unwrap_or(DEFAULT_HORIZON_DAYS);
+            if horizon_days == 0 || horizon_days > MAX_HORIZON_DAYS {
+                return Err(format!(
+                    "params.horizon_days must be between 1 and {MAX_HORIZON_DAYS}"
+                ));
+            }
+            let tag = p
+                .tag
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+            Ok(CalendarRequest::Upcoming {
+                limit,
+                horizon_days,
+                tag,
+            })
+        }
         "event_create" => {
             let p: CreateParams = serde_json::from_slice(params_json).map_err(|e| {
                 format!(
