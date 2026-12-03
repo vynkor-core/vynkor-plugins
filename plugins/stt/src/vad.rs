@@ -123,6 +123,11 @@ impl VadState {
         Self::default()
     }
 
+    /// Inside an utterance (between `SpeechStarted` and the ending).
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     /// Feed one mono chunk and report the transition it caused. `rate_hz`
     /// converts the sample count into wall-clock ms; a zero rate yields
     /// [`VadTransition::None`] rather than a division blowup (streams lock

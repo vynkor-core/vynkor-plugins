@@ -15,6 +15,7 @@
 //! for the design rationale.
 
 use stt_plugin::handler;
+use stt_plugin::live::{sherpa_decode, spawn_decoder, Job, JobKind, Live, LiveConfig};
 use stt_plugin::vad::{VadConfig, SPEECH_ENDED_EVENT_TYPE, SPEECH_STARTED_EVENT_TYPE};
 use vynkor_sdk::proto::{
     envelope, ActionResponse, ActionStatus, AudioCodec, Envelope, PluginManifest, Pong,
@@ -160,10 +161,33 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
         );
     }
 
+    let mut live = Live::new(LiveConfig::from_env());
+    if !live.config.wake_phrases.is_empty() {
+        println!(
+            "[{PLUGIN_ID}] wake phrases: {}",
+            live.config.wake_phrases.join(", ")
+        );
+    }
+    let (jobs, mut decoded) = spawn_decoder(sherpa_decode);
+
     loop {
-        let env = match client.recv().await {
-            Ok(env) => env,
-            Err(_) => break, // disconnect / EOF
+        // `recv` is cancel-safe (vynkor-sdk 0.0.7), so racing it against
+        // finished decodes loses no frame.
+        let env = tokio::select! {
+            env = client.recv() => match env {
+                Ok(env) => env,
+                Err(_) => break, // disconnect / EOF
+            },
+            Some(d) = decoded.recv() => {
+                let still = match d.kind {
+                    JobKind::Partial => stt_plugin::listen::partial_done(d.stream_id),
+                    JobKind::Utterance => true,
+                };
+                for (event_type, payload) in live.on_decoded(d, still, unix_millis()) {
+                    publish(&mut client, event_type, &payload).await;
+                }
+                continue;
+            }
         };
         match env.payload {
             Some(envelope::Payload::Ping(ping)) => {
@@ -201,11 +225,23 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                     &chunk.data,
                     &vad_cfg,
                 ) {
-                    Ok(outcome) => publish_vad(&mut client, chunk.stream_id, outcome).await,
+                    Ok(outcome) => {
+                        publish_vad(&mut client, chunk.stream_id, outcome.vad).await;
+                        queue_live(&jobs, chunk.stream_id, outcome);
+                    }
                     Err(e) => println!("[{PLUGIN_ID}] {e}"),
                 }
             }
             Some(envelope::Payload::ActionRequest(req)) => {
+                if req.action == "stt_listen_start" || req.action == "stt_listen_stop" {
+                    // A new or stopped stream starts with no wake/partial state.
+                    let sid = serde_json::from_slice::<serde_json::Value>(&req.params_json)
+                        .ok()
+                        .and_then(|v| v["stream_id"].as_u64())
+                        .map(|n| n as u32)
+                        .unwrap_or(stt_plugin::request::LISTEN_DEFAULT_STREAM_ID);
+                    live.reset(sid);
+                }
                 let resp = handle_action_request(&mut client, req).await;
                 let _ = client.send("kernel", resp).await;
             }
@@ -217,6 +253,41 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
 
     println!("[{PLUGIN_ID}] shutting down");
     Ok(())
+}
+
+/// Hand a chunk's partial snapshot or finished wake utterance to the
+/// decoder.
+fn queue_live(
+    jobs: &tokio::sync::mpsc::UnboundedSender<Job>,
+    stream_id: u32,
+    outcome: stt_plugin::listen::ChunkOutcome,
+) {
+    let Some((_, rate_hz, language)) = stt_plugin::listen::stream_info(stream_id) else {
+        return;
+    };
+    for (kind, pcm) in [
+        (JobKind::Partial, outcome.partial),
+        (JobKind::Utterance, outcome.utterance),
+    ] {
+        if let Some(pcm) = pcm.filter(|p| !p.is_empty()) {
+            let _ = jobs.send(Job {
+                kind,
+                stream_id,
+                pcm,
+                rate_hz,
+                language: language.clone(),
+            });
+        }
+    }
+}
+
+async fn publish(client: &mut VynkorClient, event_type: &str, payload: &serde_json::Value) {
+    if let Err(e) = client
+        .publish_event(event_type, payload.to_string().as_bytes(), 5000)
+        .await
+    {
+        eprintln!("[{PLUGIN_ID}] failed to publish {event_type}: {e}");
+    }
 }
 
 async fn publish_vad(

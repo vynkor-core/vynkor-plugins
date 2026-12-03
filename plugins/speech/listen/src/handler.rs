@@ -29,7 +29,49 @@ pub async fn handle_stt_transcribe(
     client: &mut VynkorClient,
     params_json: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let params = request::parse_request(params_json)?;
+    let mut params = request::parse_request(params_json)?;
+    if params.provider == request::Provider::Sherpa && params.format == request::AudioFormat::Ogg {
+        let wav_bytes = tokio::task::spawn_blocking({
+            let ogg = params.audio.clone();
+            move || {
+                let dir = std::env::temp_dir();
+                let ogg_path = dir.join(format!("stt_in_{}.ogg", std::process::id()));
+                let wav_path = dir.join(format!("stt_out_{}.wav", std::process::id()));
+                std::fs::write(&ogg_path, &ogg)
+                    .map_err(|e| format!("failed to write temp ogg: {e}"))?;
+                let status = std::process::Command::new("ffmpeg")
+                    .args([
+                        "-y",
+                        "-i",
+                        ogg_path.to_str().unwrap(),
+                        "-ar",
+                        "16000",
+                        "-ac",
+                        "1",
+                        "-f",
+                        "wav",
+                        wav_path.to_str().unwrap(),
+                    ])
+                    .output()
+                    .map_err(|e| format!("ffmpeg not found or failed to start: {e}"))?;
+                if !status.status.success() {
+                    return Err(format!(
+                        "ffmpeg failed: {}",
+                        String::from_utf8_lossy(&status.stderr)
+                    ));
+                }
+                let wav =
+                    std::fs::read(&wav_path).map_err(|e| format!("failed to read wav: {e}"))?;
+                let _ = std::fs::remove_file(&ogg_path);
+                let _ = std::fs::remove_file(&wav_path);
+                Ok::<Vec<u8>, String>(wav)
+            }
+        })
+        .await
+        .map_err(|e| format!("ffmpeg task failed: {e}"))??;
+        params.audio = wav_bytes;
+        params.format = request::AudioFormat::Wav;
+    }
 
     let result = match params.provider {
         ProviderKind::Sherpa => {
@@ -142,15 +184,36 @@ pub async fn handle_stt_listen_start(
     params_json: &[u8],
 ) -> Result<Vec<u8>, String> {
     let params = request::parse_listen_start_request(params_json)?;
-    crate::listen::start(
+    let live = crate::live::LiveConfig::from_env();
+    if params.wake && live.wake_phrases.is_empty() {
+        return Err(
+            "wake listening needs STT_PLUGIN_WAKE_PHRASES (e.g. \"эй вин, hey vyn\")".into(),
+        );
+    }
+    if params.wake || params.partial {
+        // Both decode on the fly with the local engine; fail now, not
+        // silently on every utterance.
+        tokio::task::spawn_blocking(crate::provider::sherpa::models)
+            .await
+            .map_err(|e| format!("sherpa load task failed: {e}"))?
+            .map_err(|e| format!("live decoding needs the local sherpa model: {e}"))?;
+    }
+    let options = crate::listen::StreamOptions {
+        partial_ms: if params.partial { live.partial_ms } else { 0 },
+        wake: params.wake,
+    };
+    crate::listen::start_with(
         params.stream_id,
         params.sample_rate_hz,
         params.num_channels,
         params.language,
+        options,
     )?;
     Ok(serde_json::json!({
         "stream_id": params.stream_id,
         "status": "listening",
+        "partial": params.partial,
+        "wake": params.wake,
     })
     .to_string()
     .into_bytes())
