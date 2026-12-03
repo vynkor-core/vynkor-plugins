@@ -1,6 +1,6 @@
 {
   "plugin_id": "scheduler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -12,6 +12,9 @@
   "binary": "scheduler",
   "events": [],
   "files": ["scheduler", "plugin.json"],
+  "requires": [
+    "database"
+  ],
   "actions": [
     {
       "name": "schedule_set",
