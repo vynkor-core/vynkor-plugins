@@ -1,9 +1,31 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-11-17"
+    "lastUpdated": "2026-12-03"
   },
   "revoked": [],
+  "a11y": {
+    "name": "Accessibility",
+    "description": "Read and operate desktop application UIs through AT-SPI: find buttons and fields by name, read text, press and fill them with confirmation.",
+    "category": "desktop",
+    "tags": [
+      "accessibility",
+      "at-spi",
+      "automation",
+      "gui"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/a11y",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/a11y/versions/0.1.0/a11y-0.1.0.zip",
+        "sha256": "ec286127591ea6e36d371092c9a48fe56eeac88cbdd8cd770a4d2173c645ab88",
+        "signature": "a2f7fd326111c979a0d1f9daa245dd036cd1f1cd615d68e80905370e4869f3efc778dc67cbb3e064155c8bcd92a5f4bd4d8ac70934cca6a10265dfacba89a306",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
   "agent": {
     "name": "Agent",
     "description": "Multi-step goal loop: plans a natural-language goal and calls other plugins' actions as tools, with long-term memory on vector-db.",
@@ -21,6 +43,13 @@
         "archive_url": "dist/agent/versions/0.1.0/agent-0.1.0.zip",
         "sha256": "e1bc2e51e7707a69924c693cac048c4a8bc76e514b36b7e93a8663c47aa218ac",
         "signature": "940c8f0ef2897bfa4ecac51eda80deaf0c7950437f9c6ce65776d881c15492836fd6d70c32bd4a34d7f7e4c362d933c609c03f4c12322c4285c8edd0a6339c0f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/agent/versions/0.1.1/agent-0.1.1.zip",
+        "sha256": "ca5e11d3185795aee313003a74de42aece14cf0b0ddb43cc9460b8cd82698241",
+        "signature": "7e5c5fec2f1d75a4d8fdfaeddce2730b308086ee1468b83ec946c81d5c6eb95a511023272e3e48661c9f0fb757c00f8d1eb928f7a58656af5072f7315cab190c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -52,12 +81,19 @@
         "signature": "338dc1b0c413176f9aaaff231f95e3e5915d37ae6f7ca67cc88d9e838646fbebcc63aa6b0db4978e425a94d6f8f1a223c38f3650ce073eaf262a58d970bf8308",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/ai/versions/0.1.4/ai-0.1.4.zip",
+        "sha256": "8e83f67b44e7000eababe68554c64c7b126ff53a2fe00ddddf7a3ae7aa47bc49",
+        "signature": "2908992c9e794d43c2183c9b59f46170f5d92a20638c569ba5aa219ce1dc5a27a3629bc4eb2ca24c20c8584737e1b304a56b7048e8428c2711a907f34619f80c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
   "automations": {
     "name": "Automations",
-    "description": "Declarative trigger → conditions → action rules over kernel events, with cooldowns and a confirmation gate.",
+    "description": "Declarative trigger \u2192 conditions \u2192 action rules over kernel events, with cooldowns and a confirmation gate.",
     "category": "automation",
     "tags": [
       "rules",
@@ -71,6 +107,37 @@
         "archive_url": "dist/automations/versions/0.1.0/automations-0.1.0.zip",
         "sha256": "11b7830d4929c6dd845c05e4f14dc1e954d79c318f8e5582d2a5b59d24120f83",
         "signature": "387f39babb1f458b804130b9811632f62074e8dbb26ad899218a80d0bb5dd7d2ef860fc87f036f89bc86ae5d69724ee44ff8af7d0bdee0fe80a6c61f728ce80b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.1": {
+        "archive_url": "dist/automations/versions/0.2.1/automations-0.2.1.zip",
+        "sha256": "dac46d6afb1e3fcdc4685c96efbb2320bbb342416bc44afd0c12f35782a21f8e",
+        "signature": "f83e7ff03b802c0c303a9683825df47ac1350aa8d24653233887fc7c230626f2986758436c0b843c6dc6a3dab26e2f385ad3c036ffbe441944ddfabcfc483903",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "browser": {
+    "name": "Browser",
+    "description": "Let the agent list, open and read tabs in your real browser through an extension.",
+    "category": "desktop",
+    "tags": [
+      "browser",
+      "tabs",
+      "extension"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/browser",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/browser/versions/0.1.0/browser-0.1.0.zip",
+        "sha256": "e6b59083ab4ff7eaa06e21a735c5fcaef915fcdfe7407cc58f347bccfed1adc2",
+        "signature": "dfd4de02162a98d14e544c1bae49f8aa02c756b6426cb48b3a32aec04c9f27d254c818b3327380e89d0916f6e3613484d3f8d92b859bd6b7d424f366c05e7d0e",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -95,6 +162,16 @@
         "signature": "1eb8aa7fabe8642ebac531d56f25f93a262d49cca192a951ca3fde79d98525586ef772dd87ec7604ecbb3d6367ab04136120137c25d945c03ef9bc09de4f6f06",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.1": {
+        "archive_url": "dist/calendar/versions/0.2.1/calendar-0.2.1.zip",
+        "sha256": "13cbcbaa3af36ce7522a6f907b598bfebdbbda7c13d8b4436c914c272a6356d3",
+        "signature": "b172ac00ff109791eab3235937ba4ea47faae6bbc01d6293bff5aafbcfa297cb713066faa61b84b0bfea40ae86e4ecb5c3766cf25056dfbb506e9ead9a2ca803",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -114,6 +191,13 @@
         "archive_url": "dist/capture/versions/0.1.0/capture-0.1.0.zip",
         "sha256": "b6187c58a619442031d047877530ce6f3b3f1100922a66864f917fafc92fb432",
         "signature": "11f002d35167176e45e1acea4b51de0c2315f31e1c4dc5f0a8427ee87cccab0a78512d80946bfcd0fd55185b090facb0c6779642f9a29e94d7fe4aac797f0f05",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/capture/versions/0.1.1/capture-0.1.1.zip",
+        "sha256": "30a827bfd2aad2b0047b88b638f687c44db146442a31d85e6f5cd1785d2a3c54",
+        "signature": "cd379a28453b3b879c93a504864a2864940b524650b4ba8c5bee324e54ae7bd88d1a77d4e310af882edf15526bf3514595d83da6a7a03c36d1288ab66c8b6702",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -161,6 +245,56 @@
       }
     }
   },
+  "cloud-sync": {
+    "name": "Cloud Sync",
+    "description": "Encrypted backup and restore of sync state to WebDAV or S3-compatible storage.",
+    "category": "data",
+    "tags": [
+      "sync",
+      "backup",
+      "webdav",
+      "s3"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/cloud-sync",
+    "versions": {
+      "0.1.1": {
+        "archive_url": "dist/cloud-sync/versions/0.1.1/cloud-sync-0.1.1.zip",
+        "sha256": "85adf592f52b6f27479ba20fe4dbc4797ad5ef4e75f46cb17751ba33f0a8a7b2",
+        "signature": "a8a345b9b86ce6316e6881a66ad585a2b5013c167653688069bc526624161efda6e8a202eacd21650e6e62535b3025139d1d68f086e89862a2bb203bc7895007",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "sync": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "connectivity": {
+    "name": "Connectivity",
+    "description": "Wi-Fi through NetworkManager and Bluetooth through BlueZ: scan, connect, pair, toggle; Wi-Fi passwords stay in NetworkManager.",
+    "category": "system",
+    "tags": [
+      "wifi",
+      "bluetooth",
+      "network",
+      "networkmanager",
+      "bluez",
+      "devices"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/connectivity",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/connectivity/versions/0.1.0/connectivity-0.1.0.zip",
+        "sha256": "a1620e1bfe57ea535f7ca17e801d9037e0931504fe585d1fc4f9b5fb1684ee7c",
+        "signature": "708dd70f11e3ff5cae0dcd8d7c8aa644cf892cabee3790789e92ce9e7fcc2d839c0e9e1677906972737557876f4c8407ff6653fb6361e6361375c32857c4a309",
+        "min_kernel_version": "0.1.4",
+        "max_kernel_version": "*"
+      }
+    }
+  },
   "contacts": {
     "name": "Contacts",
     "description": "Contact store (name, email, phone, tags) as a thin schema over database.",
@@ -178,12 +312,22 @@
         "signature": "5ef7c6f125f8ce62594def47a6d18cf399b39e9efddd28878b76f21718d95ab476f53cbb5b2b629b4a94a14a6d914a6662d90cc95dd67ca4935dd46f84316609",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/contacts/versions/0.1.1/contacts-0.1.1.zip",
+        "sha256": "140a269872b1c208e8aa4c4a4417e439ff08d71e6cb167405f77476a7baaff50",
+        "signature": "f05f79b9c915d4bb9771af25ca7b52db8db801e42b2a872f304c64e6581c20495413756eb1658a47c9a59336e01a3475323c235625bf78a3b5d6bd7181251700",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
   "daemon": {
     "name": "Voice Daemon",
-    "description": "Headless always-on voice client: mic → stt → agent → tts → speakers, with VAD and push-to-talk modes.",
+    "description": "Headless always-on voice client: mic \u2192 stt \u2192 agent \u2192 tts \u2192 speakers, with VAD and push-to-talk modes.",
     "category": "voice",
     "tags": [
       "voice",
@@ -197,6 +341,13 @@
         "archive_url": "dist/daemon/versions/0.1.0/daemon-0.1.0.zip",
         "sha256": "c02f34bfd70720e9cc720c981088526567fbe87973408b5bc1714b7490049bc8",
         "signature": "51cfd6c65f0556ea36c7e1787dab1352504172535e4a0c75357add73551a3f1305f812f2103ac297c40196bead3b0a6f59f1c94cde903680f56286434b09970a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.0": {
+        "archive_url": "dist/daemon/versions/0.2.0/daemon-0.2.0.zip",
+        "sha256": "ac90571bc4fd71e5d28f212aa9d14b71d997838e415add8fcc38044303c4ec8e",
+        "signature": "1f611aadaa9b965b4e2a598f4913f627d33a25caa09a2528146f2458db1912aa06fab1aa78f94a7a2669b34cc5fa5e95cab1003e98c7ff09a23977c57300a30f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -239,6 +390,13 @@
         "archive_url": "dist/email/versions/0.1.0/email-0.1.0.zip",
         "sha256": "c27df5fbc4eb7e8e9117e4b364a6dece8da0a4d79c8fd0ab90358c89fec71091",
         "signature": "0bb55f0b75526e9c445883d51888c81da5c2ef84465f5b1ae32e60c0b863787150809e869ad838c95fb25678831e956a1900c261390da3f4e8a6a607abc91205",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.0": {
+        "archive_url": "dist/email/versions/0.2.0/email-0.2.0.zip",
+        "sha256": "1b7f0f3ceeb1f4c92cc14c62b70478c51bd581a42124ae574d1e2b2874bb1c20",
+        "signature": "83f32bd69346d375c76d075ca85c7ae0730164f329d0d8b0206672dc9e7ac57662d2c02ebbd165d8668caea2b46a2ea8fb3ccd0dd8f5d3fd475cade488711e03",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -285,9 +443,32 @@
       }
     }
   },
+  "home": {
+    "name": "Home",
+    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases.",
+    "category": "iot",
+    "tags": [
+      "home",
+      "esphome",
+      "tasmota",
+      "zigbee",
+      "iot"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/home",
+    "versions": {
+      "0.1.3": {
+        "archive_url": "dist/home/versions/0.1.3/home-0.1.3.zip",
+        "sha256": "558c7d1eddf4f0cf6881fff7cc899dfeb6414d80d9b6e17855eb557144c5031f",
+        "signature": "50af698098367cdf79995f19dd9b13d0b1b43646a847e7aabef46a137900be129554e4552ec4d90c193416c38c8588b8931778b04a52cdeaa131216912d71b01",
+        "min_kernel_version": "0.1.3",
+        "max_kernel_version": "*"
+      }
+    }
+  },
   "hotkey": {
     "name": "Hotkey",
-    "description": "Global key combos to kernel events via the XDG GlobalShortcuts portal — push-to-talk and shortcuts.",
+    "description": "Global key combos to kernel events via the XDG GlobalShortcuts portal \u2014 push-to-talk and shortcuts.",
     "category": "desktop",
     "tags": [
       "hotkey",
@@ -302,6 +483,60 @@
         "sha256": "349450957ec72ffd7ee38c01ff6865ec160957c983bfc75af6783c169ad1e3ad",
         "signature": "680a92eaef61333658b2a070c56e610cd0425017e89d2f39f7ad3d3004ccd86620b7ad2066a47989dd89b9c8aef04fdd6d6fa97808c0353ac28214ec0a856c0e",
         "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/hotkey/versions/0.1.1/hotkey-0.1.1.zip",
+        "sha256": "110b9a25e28ad2019f155cab1cff763d2a4c48d953a7996b9dcc6deea9c1f672",
+        "signature": "4b8e33211ef15eeb37aac557f27b144487c83c9ed6167a120dd5a6585545ca2119952f8c969a710314e1aa6e13bfea5eb6562f930d830ade008075c77ba7ce0b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
+  "indexer": {
+    "name": "Indexer",
+    "description": "Semantic search over your own folders: notes, documents, PDFs and saved pages, re-embedded as they change.",
+    "category": "data",
+    "tags": [
+      "search",
+      "rag",
+      "embeddings",
+      "documents"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/indexer",
+    "versions": {
+      "0.1.1": {
+        "archive_url": "dist/indexer/versions/0.1.1/indexer-0.1.1.zip",
+        "sha256": "d6acc420c531801ddd792fc0263847fe0c4a3beb911ea17eb4a5ec1847fdd179",
+        "signature": "d51015183fcf86ad0ba32b113fff5a19740f1ec0cbe8c7823b0f8994f1f69f5cf278b4a0a2979623e9c33bb81600b7009bd2512531cc052d6ccbd11c3069f103",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "vector-db": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "input": {
+    "name": "Input",
+    "description": "Type text, press shortcuts and click for the agent (wtype/ydotool/xdotool), every keystroke confirmed.",
+    "category": "desktop",
+    "tags": [
+      "input",
+      "keyboard",
+      "mouse",
+      "automation"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/input",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/input/versions/0.1.0/input-0.1.0.zip",
+        "sha256": "82f6a43a6991eb48a4608f143890864b181bf01b0d704129b0f86b4c49320bcf",
+        "signature": "1c97b7e2c6331f74158eb8869f9d38fd7f866c920aa9102d796a5c0746078f7e07eb1843ba75046fec48dda59b613d7947e33eaa95749fec278be23e83347f0e",
+        "min_kernel_version": "0.1.4",
         "max_kernel_version": "*"
       }
     }
@@ -367,6 +602,13 @@
         "signature": "3cfda67d6f7b5ee4b8f3e32bc15da3bd0cf75e6309d73f68bb6b13aebe6c3841cc5c4a074d697faeb2551dfccbc3633b305d58fabc9f5a312035e90fbc4db604",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/media/versions/0.1.1/media-0.1.1.zip",
+        "sha256": "992058e841d6366aac5fb2ffceefbbbc6bc6cdf581aa6e85ad2668ffc16de011",
+        "signature": "b7f431aaa6daec3ae1ed9221c651eb96ff521d943ece1cfb2eec731aebc7571cdf6614c08f1fc9283ba8dc1ed9a17194e6147cc5f5f70e6a0975ac6c4a2a6c0b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -429,6 +671,13 @@
         "signature": "1eed9409f88cd6b9c2b2ba263d75302cd826677522f2de4b02504d865b71b003260cd5b154ef6c08313b63b2b2b3091373805320a579fa782c2b5e64d1ee0d08",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.1": {
+        "archive_url": "dist/mqtt/versions/0.2.1/mqtt-0.2.1.zip",
+        "sha256": "86780f2719f6c25d74601a5de1620e3f3aa78fd682695abb2930d1d819dfafcf",
+        "signature": "297469b3fab1f7e1bc8c0c1b57a6e69f51832ed9010b383ee85f09a505324742797a42c471b9f9391c70127beeaaefa6e2026efc05daf78b70ae93f356a2b307",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -468,6 +717,16 @@
         "signature": "d6a4c1ea0178ee0db92cbb832f0ac953615fe6bbfbb569735acdbee1e091cab4b0a4f80f9ee18261a3a239d5e5517d1649172d55919db5aa445aa7856128680f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.1": {
+        "archive_url": "dist/notes/versions/0.2.1/notes-0.2.1.zip",
+        "sha256": "14f9af59a0be555d945ca70b0e40f3830b2cca58a01aa4ab7895a7b96a234da6",
+        "signature": "cba0ccfa58c85beef7d53f9a14a50876c437e45461c94281070f1feca0ae4e0e81bff3982e63714bcd48937fa389cac21ec335b59a8601481094790a86c2dc05",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -492,6 +751,28 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      }
+    }
+  },
+  "presence": {
+    "name": "Presence",
+    "description": "Who is home from phones on the Wi-Fi: arrived/left events for automations, no root needed.",
+    "category": "automation",
+    "tags": [
+      "presence",
+      "home",
+      "automation",
+      "wifi"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/presence",
+    "versions": {
+      "0.1.1": {
+        "archive_url": "dist/presence/versions/0.1.1/presence-0.1.1.zip",
+        "sha256": "a35b0c74a38941f3c9d4c748d6af3a0557855040a31d60d6a7db090c5b9eb338",
+        "signature": "0595eda7631a910eae26468bb8b8ac7ec4cf8a289885a5cb453a3810ad5ef0771cbcb2ff386e27bd4be24e6f3b79a19aec4a8081208674373bd2042edf96660f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -534,6 +815,16 @@
         "signature": "b2180e81984aaa535abd831a89b7701aa847ec3c5f7829b5741249dc25b163a475b5619cac0fc1dc00c3952f2aeb00f205c40da9ff432b3e35dcc12a30485e0a",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/scheduler/versions/0.1.1/scheduler-0.1.1.zip",
+        "sha256": "d84ed0994b1ac2fdfad89ae428b26288a0a0b9a52b7f10ab820426dd3a98dbb5",
+        "signature": "be8b615718e906fc42b7345f06f45781845c3aa6ece740a46fa012da358093f226e1de670c1a66fad276792b4e591e3bfee649e6d15ab239af85ae38d3b06c0d",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -580,7 +871,7 @@
   },
   "sound": {
     "name": "Sound",
-    "description": "Audio output primitive — plays files or inline audio as the single owner of the speakers.",
+    "description": "Audio output primitive \u2014 plays files or inline audio as the single owner of the speakers.",
     "category": "audio",
     "tags": [
       "audio",
@@ -617,12 +908,19 @@
         "signature": "d106f40665b700e8af77844157cf7c60d59b16de9cab2c05568d179c6338a148b0799b3bac6a75c51852d6558b4766083cdf7952405085b7d84cae15b712f50c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.0": {
+        "archive_url": "dist/speech/versions/0.2.0/speech-0.2.0.zip",
+        "sha256": "ef02db4e3c448387e1f7a4985fc77e5e2997636e66fc711d74bf20701dee246a",
+        "signature": "815fc7ca76618b65192d2af909de8919e346aa2e5870edd8c8d3389f1d3a5e1bfd6b53b5b3b185e9612695a146bc1d6f17f8dcaeb1c3434c8aad2552c770a30f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
   "stt": {
     "name": "STT (legacy)",
-    "description": "Standalone speech-to-text — superseded by the speech plugin; kept for existing installs.",
+    "description": "Standalone speech-to-text \u2014 superseded by the speech plugin; kept for existing installs.",
     "category": "voice",
     "tags": [
       "stt",
@@ -636,6 +934,13 @@
         "archive_url": "dist/stt/versions/0.1.0/stt-0.1.0.zip",
         "sha256": "428dbc783c3d412bfa96fcb0ba2a0ab52bb85b0ce3f05501340473989ae3d26b",
         "signature": "302a92b04af835e675ca71fcc75d9c3261abf2752e4cbc0fd6d92b8d618dce23a5da593255da276d883597b01e0e63c46d587ed8b2b1014ea5d7773b9fe59c07",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.0": {
+        "archive_url": "dist/stt/versions/0.2.0/stt-0.2.0.zip",
+        "sha256": "73a0aaa5cf0424629e01318c280e0f040b55d7423eda6278398bead5abe23bf0",
+        "signature": "6d0fcb0ca182e6b51bc9aacd448de433d8932457d43a37c1df115c0edc225629ef8787d35e08415c685a9eab36047f746c2a426f01552d1f09caa16e4cdfb80e",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -701,6 +1006,13 @@
         "signature": "db9eb9e28da5c573830cda1087257ca8b6f4991c99a80f08fb6b4d87365f8923f4e5021662569366669b427b7d44334cfb136a85b7fc15f8cf3d0e7cc6bf200b",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/system/versions/0.1.1/system-0.1.1.zip",
+        "sha256": "3baeac407515c7a8418f536aec32686c1566ffec30b9f8b96e4225c497495849",
+        "signature": "73b1ff9372a51f434fda456c441ccd7ff5dbb4d9d1b5c65bbcb887240a89022946858c3a29af6175ed58ff07f5ce264a20f5ae11987058bd85e08d8aa1ee1802",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -742,12 +1054,45 @@
         "signature": "dc9552280a603df664ee3bb6fbe5afe1add5658f1f1ed9b9c6af9015dbdf3a883d03e19002f756d17d983500f68d9ee3614698842adbe3d131d41d3e760c4f0f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/telegram/versions/0.1.2/telegram-0.1.2.zip",
+        "sha256": "7dc0c2486e939d52a52687dc54369fed8a86880b3d03ab8e008d800134cf8566",
+        "signature": "918e343cd136a2e90a2bbc77bf53d47f4c0754bd17cc3ad2db5c4cdae8486d1aab53a5acd0828dda91b62c7ed962f976fd391e249bbc59dc6f025da7589d8f00",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
+  "telegram-bot": {
+    "name": "Telegram Bot",
+    "description": "Chat with the agent from Telegram: text and voice notes, confirmations as buttons.",
+    "category": "integration",
+    "tags": [
+      "telegram",
+      "bot",
+      "chat",
+      "voice"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/telegram-bot",
+    "versions": {
+      "0.2.0": {
+        "archive_url": "dist/telegram-bot/versions/0.2.0/telegram-bot-0.2.0.zip",
+        "sha256": "49c48eae1e14c25cd4ccd1fc1d3e120a1efd9b2caf215781d31b017fe3320589",
+        "signature": "2f70d75c9cb9ac4d8b3b56e6adb56803e69920ca8b9ae4dc08176b24300f89739b568fc0b4085cb38f867dc83cb0ff51bd4fd7d9f366d66f2fd21e0bf84ae60d",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0",
+          "agent": ">=0.0.0"
+        }
       }
     }
   },
   "tts": {
     "name": "TTS (legacy)",
-    "description": "Standalone text-to-speech — superseded by the speech plugin; kept for existing installs.",
+    "description": "Standalone text-to-speech \u2014 superseded by the speech plugin; kept for existing installs.",
     "category": "voice",
     "tags": [
       "tts",
@@ -810,7 +1155,7 @@
   },
   "weather": {
     "name": "Weather",
-    "description": "Current weather and daily forecast from Open-Meteo — no API key.",
+    "description": "Current weather and daily forecast from Open-Meteo \u2014 no API key.",
     "category": "integration",
     "tags": [
       "weather",
@@ -823,6 +1168,27 @@
         "archive_url": "dist/weather/versions/0.1.0/weather-0.1.0.zip",
         "sha256": "6eca00ad2027053f610b8c61144d1cf51f865ff1444022fc24c87800bb03be3e",
         "signature": "683cbd4823052ef06297a1cf55f0fb72852a118630229d827bcda999461e8a41c72d3fc2bc6b515ac2fe46a20eb187a7669e2abfbef86a005914fe030ff8c801",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
+  "window": {
+    "name": "Window",
+    "description": "List, focus, minimize, maximize, fullscreen, close and move windows on Hyprland, sway and X11.",
+    "category": "desktop",
+    "tags": [
+      "window",
+      "desktop",
+      "hyprland"
+    ],
+    "status": "stable",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/window",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/window/versions/0.1.0/window-0.1.0.zip",
+        "sha256": "36188b8f9ef75f8164072462a24f095cee0320047fb555922f98175a626702ee",
+        "signature": "d96f2d590564c048aaf1679f0f0693e3b059acf2df7c8431d1534987ee0181b13bf3bbb8f54237d15079cbbf9b42d929ca33e6b3c2d5f1d5647302fc03d1f40b",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
