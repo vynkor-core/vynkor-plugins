@@ -104,7 +104,7 @@
 | ARCH-04 | Крейт thin-schema helpers: doc CRUD + atomic id counter + event boilerplate | Архитектура | P2 | S | notes/calendar/tasks | — |
 | INF-07 | Конвенция `plugin_status` + дашборд здоровья плагинов | Инфра | P1 | S-M | — | 🟡 конвенция описана, все 9 плагинов на `<slug>_status` (STAT-01); `vyn status`-агрегатора нет |
 | INF-08 | `vyn doctor` — предзапускная проверка окружения | Инфра | P1 | M | kernel/tooling | — |
-| INF-09 | Ночной fake-kernel e2e по ВСЕМ плагинам в CI | Инфра | P1 | M | INF-01 | — |
+| INF-09 | Ночной fake-kernel e2e по ВСЕМ плагинам в CI | Инфра | P1 | M | INF-01 | 🟡 `nightly.yml` + `scripts/nightly-e2e.sh`: 14 плагинов без железа на реальном ядре; железные/облачные — нет |
 | AGT-09 | Per-tool квоты/кулдауны в каталоге агента | Agent | P2 | S | — | ✅ |
 | CLI-07 | Голосовые шорткаты: hotkey → playbook binding | Клиенты | P2 | S | CAP-01, hotkey | ✅ |
 | INF-10 | Граф зависимостей плагинов в web (requires + ipc_targets из манифестов) | Инфра | P3 | S | list_plugins | — |
