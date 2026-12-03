@@ -51,7 +51,7 @@
 | INT-04 | CalDAV (Nextcloud/iCloud/Fastmail) | Интеграции | P2 | L | EXI-01 | — |
 | INT-05 | `rss` читалка + «что нового» | Интеграции | P2 | M | vector-db | ✅ |
 | INT-06 | `github` — issues/CI/PR голосом | Интеграции | P2 | M | network | ✅ |
-| INT-07 | `email`: IMAP-тело + триаж агентом | Интеграции | P2 | M | — | — |
+| INT-07 | `email`: IMAP-тело + триаж агентом | Интеграции | P2 | M | — | ✅ `email` 0.2.0: read/move/flag, рецепт триажа в README |
 | EXI-06 | `clipboard`: история + поиск | Существующие | P2 | S | database | ✅ |
 | AGT-02 | Background goals (detach >30 с) | Agent | P2 | L | — | ✅ agent 0.1.1: `goal_start {background: true}` |
 | AGT-03 | Playbooks — декларативные макро без LLM | Agent | P2 | M | — | — |
