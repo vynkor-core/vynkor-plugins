@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -95,6 +95,10 @@
             "maxLength": 64,
             "pattern": "^[0-9A-Za-z_-]+$",
             "description": "Caller-chosen handle: goal_cancel {cancel_key} stops this goal while the call is in flight."
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Return at once with status running; the goal finishes in the background and reports through plugin.agent.step and plugin.agent.changed events."
           }
         },
         "required": [

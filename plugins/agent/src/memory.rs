@@ -504,6 +504,7 @@ mod tests {
                             .reply
                             .send(Err("fake rpc: commands unsupported".into()));
                     }
+                    ProxyMsg::Event { .. } => {}
                 }
             }
         });

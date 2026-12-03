@@ -135,6 +135,40 @@ pub fn catalog_tools_param(catalog: &Catalog) -> Vec<Value> {
         .collect()
 }
 
+/// An explicit (non-profile) plan needs a model and a key, except a local
+/// server (`http://localhost…`, Ollama and the like) which runs keyless;
+/// `ai` accepts an empty `api_key_env` for loopback URLs since 0.1.4.
+pub fn explicit_plan_complete(plan: &LlmPlan) -> bool {
+    !plan.model.is_empty() && (!plan.api_key_env.is_empty() || is_loopback_url(&plan.base_url))
+}
+
+/// Mirrors `ai`'s `request::is_loopback_url`: http(s) to localhost or a
+/// loopback IP, no userinfo.
+pub fn is_loopback_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((h, _)) => h,
+            None => return false,
+        },
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
 /// The fallback profile plan: profile mode ignores the explicit fields, so
 /// swapping `agent_id` (and clearing them for clarity) is the whole swap.
 pub fn fallback_plan(plan: &LlmPlan, fallback_agent_id: &str) -> LlmPlan {
@@ -919,10 +953,11 @@ pub async fn chat(
     let mut params = serde_json::Map::new();
 
     if plan.agent_id.is_empty() {
-        if plan.model.is_empty() || plan.api_key_env.is_empty() {
+        if !explicit_plan_complete(plan) {
             return Err(
                 "no LLM configured: set AGENT_PLUGIN_AI_MODEL / AGENT_PLUGIN_AI_API_KEY_ENV \
-                 (or AGENT_PLUGIN_AI_AGENT_ID), or pass overrides in the request"
+                 (or AGENT_PLUGIN_AI_AGENT_ID), or pass overrides in the request; \
+                 the key may be empty only for a localhost base_url"
                     .to_string(),
             );
         }
@@ -1463,20 +1498,49 @@ mod tests {
     }
 
     #[test]
-    fn chat_requires_model_and_key_without_agent_id() {
-        // Compile-level smoke of the error path shape (no kernel needed).
-        let plan = LlmPlan {
+    fn explicit_plan_needs_model_and_key_unless_local() {
+        let plan = |base_url: &str, model: &str, key: &str| LlmPlan {
             provider: "openai".into(),
-            base_url: String::new(),
-            model: String::new(),
-            api_key_env: String::new(),
+            base_url: base_url.into(),
+            model: model.into(),
+            api_key_env: key.into(),
             agent_id: String::new(),
             max_tokens: 1024,
         };
-        // Directly exercising chat() needs an Rpc; covered e2e in main.rs.
-        // Here just assert the guard constants line up with ai's cap.
+        assert!(explicit_plan_complete(&plan("", "m", "KEY")));
+        assert!(!explicit_plan_complete(&plan("", "", "KEY")));
+        assert!(!explicit_plan_complete(&plan("", "m", "")));
+        assert!(!explicit_plan_complete(&plan(
+            "https://api.example.com/v1",
+            "m",
+            ""
+        )));
+        assert!(explicit_plan_complete(&plan(
+            "http://localhost:11434/v1",
+            "m",
+            ""
+        )));
+        assert!(explicit_plan_complete(&plan(
+            "http://127.0.0.1:8080/v1",
+            "m",
+            ""
+        )));
+        assert!(explicit_plan_complete(&plan(
+            "http://[::1]:11434/v1",
+            "m",
+            ""
+        )));
+        assert!(!explicit_plan_complete(&plan(
+            "http://localhost@evil.com/v1",
+            "m",
+            ""
+        )));
+        assert!(!explicit_plan_complete(&plan(
+            "http://localhost.evil.com/v1",
+            "m",
+            ""
+        )));
         assert_eq!(CHAT_TIMEOUT_MS, 30_000);
-        let _ = plan;
     }
 
     #[test]

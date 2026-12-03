@@ -33,6 +33,9 @@ pub struct GoalStartParams {
     pub source: Option<String>,
     /// Caller-chosen handle for `goal_cancel` while the call is in flight.
     pub cancel_key: Option<String>,
+    /// Return at once with status `running`; the goal finishes in the
+    /// background and reports through `plugin.agent.step` / `.changed`.
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -237,6 +240,11 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
     if let Some(k) = &cancel_key {
         check_cancel_key(k)?;
     }
+    let background = match body.get("background") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => return Err("params.background must be a boolean".to_string()),
+    };
 
     Ok(GoalStartParams {
         goal,
@@ -255,6 +263,7 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
         kind,
         source,
         cancel_key,
+        background,
     })
 }
 

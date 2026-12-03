@@ -53,7 +53,7 @@
 | INT-06 | `github` — issues/CI/PR голосом | Интеграции | P2 | M | network | ✅ |
 | INT-07 | `email`: IMAP-тело + триаж агентом | Интеграции | P2 | M | — | — |
 | EXI-06 | `clipboard`: история + поиск | Существующие | P2 | S | database | ✅ |
-| AGT-02 | Background goals (detach >30 с) | Agent | P2 | L | — | — |
+| AGT-02 | Background goals (detach >30 с) | Agent | P2 | L | — | ✅ agent 0.1.1: `goal_start {background: true}` |
 | AGT-03 | Playbooks — декларативные макро без LLM | Agent | P2 | M | — | — |
 | INF-02 | vynm: авто-deps, rollback, каналы, search | Инфра | P2 | M | kernel | — |
 | INT-08 | `weather` + плейбук «брифинг» | Интеграции | P2 | S | search | ✅ |
@@ -115,7 +115,7 @@
 | SIG-01 | Переподписать реестр: `resign.py --check` — 23 версии invalid, launcher 0.1.1–0.1.5 unsigned | Инфра | **P0** | S | ключ мейнтейнера | — |
 | REL-01 | Первый релиз 13 плагинов из `scripts/registry-meta.json` (тег `<slug>-v<ver>`) | Инфра | **P0** | S | SIG-01 | — |
 | EXI-11 | Алерты: `metrics` пороги → событие, `uptime` recovered + N-подряд | Существующие | P1 | S | — || ✅ `metrics` пороги+гистерезис, `uptime` recovered+flap guard, `automations` шаблоны `{{/ptr}}` |
-| AGT-10 | `goal_cancel` + пошаговые события цели для UI | Agent | P1 | M | — | — |
+| AGT-10 | `goal_cancel` + пошаговые события цели для UI | Agent | P1 | M | — | ✅ `goal_cancel`; `plugin.agent.step` в agent 0.1.1 |
 
 ---
 
