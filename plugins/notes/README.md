@@ -15,11 +15,12 @@ own. Agents and clients get structured CRUD without raw storage access.
 
 | Action | Params | Result |
 |---|---|---|
-| `note_create` | `{title?, body?, tags?[]}` | `{id, note}` |
+| `note_create` | `{title?, body?, tags?[], pinned?}` | `{id, note}` |
 | `note_get` | `{id}` | `{found, note?}` |
-| `note_list` | `{tag?, limit?, offset?}` | `{notes: [...], total}` |
-| `note_update` | `{id, title?, body?, tags?}` | `{updated, note}` |
+| `note_list` | `{tag?, query?, archived?, limit?, offset?}` | `{notes: [...], total}` |
+| `note_update` | `{id, title?, body?, tags?, pinned?, archived?}` | `{updated, note}` |
 | `note_delete` | `{id}` | `{deleted}` |
+| `note_tags` | `{}` | `{tags: [{tag, count}]}` |
 
 At least one of `title`/`body` must be non-empty on create; an update may not
 leave both empty. A note document:
@@ -30,6 +31,8 @@ leave both empty. A note document:
   "title": "Shopping",
   "body": "milk, eggs",
   "tags": ["errands"],
+  "pinned": false,
+  "archived": false,
   "created_at_ms": 1755700000000,
   "updated_at_ms": 1755700000000
 }
@@ -40,10 +43,19 @@ leave both empty. A note document:
 { "title": "Shopping", "body": "milk, eggs", "tags": [" errands "] }
 → { "id": "1", "note": { ... } }
 
-// note_list — newest first (updated_at_ms desc, numeric-id desc tie-break);
-// total counts after filtering, before pagination
-{ "tag": "errands", "limit": 50, "offset": 0 }
+// note_list — pinned first, then newest (updated_at_ms desc, numeric-id desc
+// tie-break); archived notes only with "archived": true; query is a
+// case-insensitive substring of title or body (≤256 bytes); total counts
+// after filtering, before pagination
+{ "tag": "errands", "query": "milk", "limit": 50, "offset": 0 }
 → { "notes": [ ... ], "total": 1 }
+
+// note_update — archive (hide from the default list) or pin
+{ "id": "1", "archived": true }
+
+// note_tags — every tag with its note count, most used first
+{}
+→ { "tags": [ { "tag": "errands", "count": 3 }, { "tag": "work", "count": 1 } ] }
 
 // note_update — partial patch; absent fields survive
 { "id": "1", "body": "milk, eggs, bread" }
@@ -86,14 +98,11 @@ Listing loads all note docs into memory (`db_keys` prefix scan +
 
 ## Concurrency architecture
 
-The serve loop owns the `VynkorClient` exclusively and is the single reader
-of the connection — no inbound frame is ever discarded. Each inbound
-`ActionRequest` is handled in a spawned task that reaches `database` through
-a channel-fronted RPC proxy ([`Rpc`] in `src/lib.rs`); replies and
-fire-and-forget change events flow back through an outbound channel the loop
-drains. Direct `send_action` from handler tasks would discard kernel pings
-arriving during a slow database round-trip — same rationale as sync-client's
-custom loop.
+Served by the shared `vynkor-plugin-runtime` (`plugins/_shared`): its loop
+owns the `VynkorClient` and is the single reader of the connection, answers
+pings, runs every action in its own task and routes our `database` calls
+back by `action_id`. A slow database round-trip never delays a ping or
+another request.
 
 ## Config
 
@@ -114,5 +123,5 @@ recording). No live kernel or `database` binary needed.
 
 ## Status
 
-v0.1. Depends on the `database` plugin being registered and running. The
+v0.2. Depends on the `database` plugin being registered and running. The
 manifest declares `PERMISSION_STORAGE` + `PERMISSION_EVENT_PUBLISH`.

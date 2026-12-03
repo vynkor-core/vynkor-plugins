@@ -6,19 +6,18 @@
 //! `db_keys` prefix scan + `db_batch_get`. No local state — restart-safe by
 //! construction.
 //!
-//! Outbound calls go through [`Rpc`], a channel-fronted proxy: handler tasks
-//! never touch the `VynkorClient` directly, because `send_action` discards
-//! every non-matching inbound frame while it waits — that is only safe from
-//! a task owning ALL of the connection's traffic. With the proxy the serve
-//! loop stays the single reader: user requests, pings and publish-acks are
-//! always matched and routed, nothing is dropped (same rationale as
-//! sync-client's custom loop).
+//! Outbound calls go through [`Rpc`], a thin wrapper over the shared
+//! `vynkor-plugin-runtime` [`Kernel`] handle: the runtime's serve loop is
+//! the single reader of the connection, so pings and user requests are
+//! never dropped while a `database` round-trip is in flight.
 
 pub mod request;
 pub mod store;
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot};
+use vynkor_plugin_runtime::Kernel;
 
 use store::Note;
 
@@ -47,26 +46,16 @@ impl Config {
     }
 }
 
-/// One pending kernel-routed call handed from a handler task to the serve
-/// loop, which sends it and correlates the `ActionResponse` by `action_id`.
-pub struct RpcCall {
-    pub action: String,
-    pub params_json: Vec<u8>,
-    pub timeout_ms: u32,
-    pub reply: oneshot::Sender<Result<Value, String>>,
-}
-
 /// Cloneable handle for kernel-routed actions into other plugins
-/// (`database` today). Every [`Rpc::call`] round-trips through the serve
-/// loop's single `recv()` point.
+/// (`database` today).
 #[derive(Clone)]
 pub struct Rpc {
-    tx: mpsc::Sender<RpcCall>,
+    kernel: Kernel,
 }
 
 impl Rpc {
-    pub fn new(tx: mpsc::Sender<RpcCall>) -> Self {
-        Self { tx }
+    pub fn new(kernel: Kernel) -> Self {
+        Self { kernel }
     }
 
     /// One kernel-routed action round-trip. Resolves to the decoded
@@ -78,31 +67,15 @@ impl Rpc {
         params: Value,
         timeout_ms: u32,
     ) -> Result<Value, String> {
-        let params_json = serde_json::to_vec(&params)
-            .map_err(|e| format!("failed to encode {action} params: {e}"))?;
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(RpcCall {
-                action: action.to_string(),
-                params_json,
-                timeout_ms,
-                reply,
-            })
+        self.kernel
+            .call(action, params, timeout_ms)
             .await
-            .map_err(|_| format!("database.{action} aborted: serve loop is shutting down"))?;
-        let effective = if timeout_ms == 0 { 30_000 } else { timeout_ms };
-        match tokio::time::timeout(std::time::Duration::from_millis(effective as u64), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!(
-                "database.{action} aborted: serve loop is shutting down"
-            )),
-            Err(_) => Err(format!("database.{action} timed out after {effective} ms")),
-        }
+            .map_err(|e| format!("database.{action}: {e}"))
     }
 }
 
-/// Best-effort change event to publish AFTER the action response is sent
-/// (the kernel namespaces the type to `plugin.notes.changed`).
+/// Best-effort change event (the kernel namespaces the type to
+/// `plugin.notes.changed`).
 #[derive(Debug)]
 pub struct ChangeEvent {
     pub event_type: &'static str,
@@ -112,7 +85,7 @@ pub struct ChangeEvent {
 /// One handled action: the response payload plus an optional change event.
 #[derive(Debug)]
 pub struct ActionResult {
-    pub data: Vec<u8>,
+    pub data: Value,
     pub event: Option<ChangeEvent>,
 }
 
@@ -129,7 +102,12 @@ pub async fn handle_action(
     let req = request::parse_request(action, params_json)?;
     let db = store::Db::new(rpc, config.db_timeout_ms);
     match req {
-        request::NotesRequest::Create { title, body, tags } => {
+        request::NotesRequest::Create {
+            title,
+            body,
+            tags,
+            pinned,
+        } => {
             let id = db.next_id().await?.to_string();
             let now = store::now_ms();
             let note = Note {
@@ -137,6 +115,8 @@ pub async fn handle_action(
                 title,
                 body,
                 tags,
+                pinned,
+                archived: false,
                 created_at_ms: now,
                 updated_at_ms: now,
             };
@@ -150,27 +130,59 @@ pub async fn handle_action(
             Some(note) => ok(json!({"found": true, "note": note}), None),
             None => ok(json!({"found": false, "note": null}), None),
         },
-        request::NotesRequest::List { tag, limit, offset } => {
+        request::NotesRequest::List {
+            tag,
+            query,
+            archived,
+            limit,
+            offset,
+        } => {
             let mut notes = db.list().await?;
+            notes.retain(|n| n.archived == archived);
             if let Some(tag) = tag {
                 notes.retain(|n| n.tags.iter().any(|t| t == &tag));
             }
-            // Newest first; deterministic tie-break on numeric id desc so
-            // same-millisecond mutations keep a stable order.
+            if let Some(q) = query {
+                let q = q.to_lowercase();
+                notes.retain(|n| {
+                    n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
+                });
+            }
+            // Pinned first, then newest first; deterministic tie-break on
+            // numeric id desc so same-millisecond mutations keep a stable order.
             notes.sort_by(|a, b| {
-                b.updated_at_ms
-                    .cmp(&a.updated_at_ms)
+                b.pinned
+                    .cmp(&a.pinned)
+                    .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
                     .then_with(|| id_num(b).cmp(&id_num(a)))
             });
             let total = notes.len();
             let page: Vec<&Note> = notes.iter().skip(offset).take(limit).collect();
             ok(json!({"notes": page, "total": total}), None)
         }
+        request::NotesRequest::Tags => {
+            let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+            for note in db.list().await? {
+                for tag in note.tags {
+                    *counts.entry(tag).or_default() += 1;
+                }
+            }
+            let mut tags: Vec<(String, u64)> = counts.into_iter().collect();
+            // Most used first; BTreeMap order breaks ties alphabetically.
+            tags.sort_by_key(|t| std::cmp::Reverse(t.1));
+            let tags: Vec<Value> = tags
+                .into_iter()
+                .map(|(tag, count)| json!({"tag": tag, "count": count}))
+                .collect();
+            ok(json!({"tags": tags}), None)
+        }
         request::NotesRequest::Update {
             id,
             title,
             body,
             tags,
+            pinned,
+            archived,
         } => {
             let mut note = db
                 .get(&id)
@@ -184,6 +196,12 @@ pub async fn handle_action(
             }
             if let Some(t) = tags {
                 note.tags = t;
+            }
+            if let Some(p) = pinned {
+                note.pinned = p;
+            }
+            if let Some(a) = archived {
+                note.archived = a;
             }
             if note.title.trim().is_empty() && note.body.trim().is_empty() {
                 return Err("note must keep a non-empty title or body".to_string());
@@ -208,7 +226,6 @@ fn id_num(n: &Note) -> u64 {
 }
 
 fn ok(data: Value, event: Option<ChangeEvent>) -> Result<ActionResult, String> {
-    let data = serde_json::to_vec(&data).map_err(|e| format!("failed to encode response: {e}"))?;
     Ok(ActionResult { data, event })
 }
 

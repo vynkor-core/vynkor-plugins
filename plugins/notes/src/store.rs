@@ -23,6 +23,12 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub tags: Vec<String>,
+    /// Listed before unpinned notes.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Hidden from `note_list` unless `archived: true` is asked for.
+    #[serde(default)]
+    pub archived: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }

@@ -1,6 +1,6 @@
 {
   "plugin_id": "notes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "permissions": ["PERMISSION_STORAGE", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -32,6 +32,11 @@
             "items": { "type": "string" },
             "maxItems": 32,
             "description": "Tags: trimmed, empties dropped, deduplicated, each ≤64 bytes. Optional."
+          },
+          "pinned": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pin the note to the top of note_list."
           }
         },
         "additionalProperties": false
@@ -70,7 +75,7 @@
     },
     {
       "name": "note_list",
-      "description": "List/browse notes, newest-updated first, optionally filtered to one tag; limit (default 100, max 500) and offset (default 0) paginate. Returns total count after filtering. Use note_get when you already know the id.",
+      "description": "List/browse notes: pinned first, then newest-updated. Archived notes are hidden unless archived=true (which lists only archived ones). Optional tag filter and query (case-insensitive substring of title or body); limit (default 100, max 500) and offset (default 0) paginate. Returns total count after filtering. Use note_get when you already know the id.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -78,6 +83,16 @@
           "tag": {
             "type": "string",
             "description": "Only notes carrying this tag. Optional; empty = all notes."
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Case-insensitive substring to look for in title or body. Optional."
+          },
+          "archived": {
+            "type": "boolean",
+            "default": false,
+            "description": "true lists only archived notes; false (default) only active ones."
           },
           "limit": {
             "type": "integer",
@@ -114,7 +129,7 @@
     },
     {
       "name": "note_update",
-      "description": "Edit an existing note by id: title, body, and/or tags each replace the prior value only when present (tags replaces the whole set, not a merge). Errors if the note doesn't exist, or if the result would leave both title and body empty.",
+      "description": "Edit an existing note by id: title, body, tags, pinned and/or archived each replace the prior value only when present (tags replaces the whole set, not a merge). Errors if the note doesn't exist, or if the result would leave both title and body empty.",
       "risk": "medium",
       "input": {
         "type": "object",
@@ -135,6 +150,11 @@
             "items": { "type": "string" },
             "maxItems": 32,
             "description": "Replaces the whole tag set when present."
+          },
+          "pinned": { "type": "boolean", "description": "Pin or unpin when present." },
+          "archived": {
+            "type": "boolean",
+            "description": "Archive (hide from the default list) or restore when present."
           }
         },
         "required": ["id"],
@@ -174,6 +194,28 @@
         "required": ["deleted"],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "note_tags",
+      "description": "Distinct tags across all notes (archived included) with how many notes carry each, most used first. Use it to discover tags before filtering note_list by tag.",
+      "risk": "low",
+      "input": { "type": "object", "properties": {}, "additionalProperties": false },
+      "output": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": { "tag": { "type": "string" }, "count": { "type": "integer" } },
+              "required": ["tag", "count"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["tags"],
+        "additionalProperties": false
+      }
     }
   ],
   "$defs": {
@@ -184,6 +226,11 @@
         "title": { "type": "string" },
         "body": { "type": "string" },
         "tags": { "type": "array", "items": { "type": "string" } },
+        "pinned": { "type": "boolean", "description": "Listed before unpinned notes." },
+        "archived": {
+          "type": "boolean",
+          "description": "Hidden from note_list unless archived=true is asked for."
+        },
         "created_at_ms": { "type": "integer", "description": "Unix time in milliseconds." },
         "updated_at_ms": { "type": "integer", "description": "Unix time in milliseconds." }
       },
