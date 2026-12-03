@@ -14,6 +14,9 @@ DAEMON_PLUGIN_ENABLED=false
 #                      behavior if stt's VAD never fires (caps below).
 #   ptt              — push-to-talk via the hotkey plugin: idle until
 #                      hotkey_pressed, capture while held, end on release.
+#   wake             — hands-free: while enabled, a continuous stt wake
+#                      stream; speech after a wake phrase is a turn (set
+#                      STT_PLUGIN_WAKE_PHRASES on stt/speech).
 DAEMON_PLUGIN_MODE=window
 
 # window mode: mic capture window per turn.

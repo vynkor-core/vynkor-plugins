@@ -43,3 +43,5 @@ in the repo's `ROADMAP.md`; this file follows the per-plugin pattern
   speak, release → `input_type` into the focused window; `daemon_dictate`
   on a timer; `dictation.completed` event. ptt and dictation workers
   subscribe before they are spawned, so a press during startup isn't lost.
+- v0.2.0 also — `wake` listen mode (PLANS EXI-03): a continuous stt wake
+  stream while enabled; each `stt_command` is a turn.

@@ -14,7 +14,9 @@
     "plugin.stt.stt_speech_started",
     "plugin.stt.stt_speech_ended",
     "plugin.hotkey.hotkey_pressed",
-    "plugin.hotkey.hotkey_released"
+    "plugin.hotkey.hotkey_released",
+    "plugin.stt.stt_command",
+    "plugin.stt.stt_wake_detected"
   ],
   "files": [
     "daemon",
@@ -455,10 +457,11 @@
         "enum": [
           "window",
           "vad",
-          "ptt"
+          "ptt",
+          "wake"
         ],
         "default": "window",
-        "description": "Listen mode: window = fixed capture window, vad = continuous conversation ended by stt speech events, ptt = push-to-talk via the hotkey plugin."
+        "description": "Listen mode: window = fixed capture window, vad = continuous conversation ended by stt speech events, ptt = push-to-talk via the hotkey plugin. wake = hands-free: while enabled, one continuous stt wake stream; speech after a wake phrase (STT_PLUGIN_WAKE_PHRASES on stt/speech) becomes a turn."
       },
       "DAEMON_PLUGIN_VAD_WAIT_MS": {
         "type": "integer",
