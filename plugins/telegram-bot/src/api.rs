@@ -74,6 +74,11 @@ impl<'a> BotApi<'a> {
             "body": params.to_string(),
             "timeout_ms": timeout_ms,
         });
+        self.request(method, req, timeout_ms).await
+    }
+
+    /// Run one prepared `http_request`; returns `result` on `ok: true`.
+    async fn request(&self, method: &str, req: Value, timeout_ms: u32) -> Result<Value, ApiError> {
         // Give the RPC a margin over the HTTP timeout so the network
         // plugin's own timeout error wins and is the one reported.
         let resp = self
@@ -95,6 +100,25 @@ impl<'a> BotApi<'a> {
         e.retry_after_s = parsed["parameters"]["retry_after"].as_u64();
         e.unauthorized = status == 401 || status == 404;
         Err(e)
+    }
+
+    /// Upload an OGG/Opus voice note (multipart through `network`).
+    pub async fn send_voice(&self, chat_id: i64, ogg: &[u8]) -> Result<(), ApiError> {
+        let req = json!({
+            "url": format!("{}/bot{}/sendVoice", self.base, self.token),
+            "method": "POST",
+            "multipart": [
+                {"name": "chat_id", "value": chat_id.to_string()},
+                {
+                    "name": "voice",
+                    "file_base64": base64::engine::general_purpose::STANDARD.encode(ogg),
+                    "filename": "reply.ogg",
+                    "content_type": "audio/ogg",
+                },
+            ],
+            "timeout_ms": 60_000,
+        });
+        self.request("sendVoice", req, 60_000).await.map(|_| ())
     }
 
     pub async fn get_me(&self) -> Result<Value, ApiError> {

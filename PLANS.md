@@ -36,7 +36,7 @@
 | INF-01 | Релизы по тегу в CI (package+sign) | Инфра | **P0** | S | GH Secrets | ✅ |
 | EXI-01 | ICS импорт/экспорт в `calendar` | Существующие | **P0** | M | — | ✅ |
 | AGT-01 | Memory агента на `vector-db` | Agent | **P0** | M | — | ✅ |
-| INT-01 | Telegram-бот как клиент агента | Интеграции | **P0** | M | — | 🟡 user-клиент `telegram` (MTProto) есть; бот-клиент агента — нет |
+| INT-01 | Telegram-бот как клиент агента | Интеграции | **P0** | M | — | ✅ `telegram-bot` 0.2.0: текст/голос → `goal_start`, кнопки подтверждений, сессии на чат (переживают рестарт), `/new`, голосовые ответы; нужна живая проверка с токеном |
 | EXI-02 | `tts`: синтез по предложениям | Существующие | **P0** | M | daemon | ✅ |
 | CAP-01 | `automations` — rules engine | Новый плагин | **P1** | L | event bus | ✅ |
 | EXI-03 | `stt`: wake-word + промежуточные гипотезы | Существующие | **P1** | L | sherpa | ✅ `stt`/`speech` 0.2.0: `wake` (фраза через ту же ASR, `stt_wake_detected`/`stt_command`) и `partial` (`stt_text_partial`); режим `wake` в daemon — следующий PR |

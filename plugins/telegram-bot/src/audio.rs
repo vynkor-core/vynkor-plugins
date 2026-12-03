@@ -1,5 +1,5 @@
-//! Telegram voice notes are OGG/Opus; local (sherpa) STT wants WAV.
-//! Convert with `ffmpeg`, argv-only, stdin → stdout, bounded in time and
+//! Telegram voice notes are OGG/Opus; local (sherpa) STT wants WAV, and
+//! voice replies must be OGG/Opus again. Convert with `ffmpeg`, argv-only, stdin → stdout, bounded in time and
 //! output size.
 
 use std::process::Stdio;
@@ -13,33 +13,51 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_WAV_BYTES: usize = 25 * 1024 * 1024;
 
 pub async fn ogg_to_wav(ogg: &[u8]) -> Result<Vec<u8>, String> {
+    let args = [
+        "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-f", "wav", "pipe:1",
+    ];
+    run_ffmpeg(
+        ogg,
+        &args,
+        MAX_WAV_BYTES,
+        "voice note too long to transcribe",
+    )
+    .await
+    .map(fix_wav_sizes)
+}
+
+/// Opus at 32 kbit/s is 4 KB/s; Telegram caps bot uploads at 50 MB.
+const MAX_VOICE_BYTES: usize = 20 * 1024 * 1024;
+
+/// Any audio ffmpeg reads (WAV from sherpa, MP3/Opus from cloud TTS) →
+/// OGG/Opus mono, the only container Telegram shows as a voice note.
+pub async fn to_voice_ogg(audio: &[u8]) -> Result<Vec<u8>, String> {
+    let args = [
+        "-i", "pipe:0", "-ac", "1", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1",
+    ];
+    run_ffmpeg(audio, &args, MAX_VOICE_BYTES, "voice reply too long").await
+}
+
+/// ffmpeg with `args` (after the common quiet flags), `input` on stdin,
+/// stdout collected up to `max_out` bytes, bounded by [`TIMEOUT`].
+async fn run_ffmpeg(
+    input: &[u8],
+    args: &[&str],
+    max_out: usize,
+    too_long: &str,
+) -> Result<Vec<u8>, String> {
     let mut child = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-i",
-            "pipe:0",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-f",
-            "wav",
-            "pipe:1",
-        ])
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| {
-            format!("cannot run ffmpeg ({e}); install it to transcribe voice notes locally")
-        })?;
+        .map_err(|e| format!("cannot run ffmpeg ({e}); install it for voice notes"))?;
     let mut stdin = child.stdin.take().expect("piped");
     let mut stdout = child.stdout.take().expect("piped");
-    let input = ogg.to_vec();
+    let input = input.to_vec();
     let writer = tokio::spawn(async move {
         let _ = stdin.write_all(&input).await;
         // Dropping stdin closes the pipe so ffmpeg sees EOF.
@@ -56,8 +74,8 @@ pub async fn ogg_to_wav(ogg: &[u8]) -> Result<Vec<u8>, String> {
                 break;
             }
             out.extend_from_slice(&chunk[..n]);
-            if out.len() > MAX_WAV_BYTES {
-                return Err("voice note too long to transcribe".to_string());
+            if out.len() > max_out {
+                return Err(too_long.to_string());
             }
         }
         let status = child.wait().await.map_err(|e| format!("ffmpeg: {e}"))?;
@@ -74,7 +92,7 @@ pub async fn ogg_to_wav(ogg: &[u8]) -> Result<Vec<u8>, String> {
         .await
         .map_err(|_| "ffmpeg timed out".to_string())?;
     writer.abort();
-    result.map(fix_wav_sizes)
+    result
 }
 
 /// ffmpeg writing WAV to a pipe can't seek back, so the RIFF and `data`
@@ -156,6 +174,25 @@ mod tests {
         let riff = u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize;
         assert_eq!(riff, wav.len() - 8);
         assert!(wav.len() > 30_000, "~1 s of 16 kHz mono s16: {}", wav.len());
+    }
+
+    #[tokio::test]
+    async fn wav_round_trips_through_a_voice_ogg() {
+        let Ok(tone) = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["sine=frequency=440:duration=1", "-f", "wav", "pipe:1"])
+            .output()
+        else {
+            return;
+        };
+        if !tone.status.success() || tone.stdout.is_empty() {
+            return;
+        }
+        let ogg = to_voice_ogg(&tone.stdout).await.unwrap();
+        assert_eq!(&ogg[..4], b"OggS");
+        assert!(ogg.windows(8).any(|w| w == b"OpusHead"), "not Opus");
+        let back = ogg_to_wav(&ogg).await.unwrap();
+        assert!(back.len() > 30_000, "{}", back.len());
     }
 
     #[tokio::test]
