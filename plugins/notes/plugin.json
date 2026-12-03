@@ -1,6 +1,6 @@
 {
   "plugin_id": "notes",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": ["PERMISSION_STORAGE", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "notes",
   "events": [],
   "files": ["notes", "plugin.json"],
+  "requires": [
+    "database"
+  ],
   "actions": [
     {
       "name": "note_create",
