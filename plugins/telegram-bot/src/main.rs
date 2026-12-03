@@ -121,7 +121,14 @@ async fn run_poller(kernel: Arc<dyn Kernel>, cfg: Config, shared: Arc<Shared>) {
             "[{PLUGIN_ID}] no allowed chats yet; the bot will only tell people their chat id"
         );
     }
-    let bot = Arc::new(Bot::new(kernel, cfg, token, Arc::new(Ffmpeg)));
+    let mut bot = Bot::new(kernel, cfg, token, Arc::new(Ffmpeg));
+    // The kernel gives every plugin its own VYN_DATA_DIR; without one the
+    // chat → session map lives in memory and a restart starts every chat
+    // in a fresh session (never in someone else's).
+    if let Some(dir) = std::env::var_os("VYN_DATA_DIR").filter(|d| !d.is_empty()) {
+        bot = bot.with_session_store(std::path::PathBuf::from(dir).join("sessions.json"));
+    }
+    let bot = Arc::new(bot);
     *shared.bot.lock().unwrap() = Some(bot.clone());
 
     let mut backoff = Duration::from_secs(2);

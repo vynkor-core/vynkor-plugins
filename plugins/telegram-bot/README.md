@@ -32,13 +32,24 @@ says nothing.
 
 - **Text** becomes a `goal_start` with `kind: "chat"` and `source: "telegram"`.
   Each Telegram chat keeps its own agent `session_id`, so follow-up
-  questions continue the same conversation.
+  questions continue the same conversation. The chat → session map is
+  saved in `$VYN_DATA_DIR/sessions.json`, so threads survive a restart.
+  A chat with no saved session always opens a **new** one: it never
+  continues the machine's latest chat session (the desktop's, or another
+  allowed chat's).
+- **`/new`** starts a fresh conversation for the chat.
 - **Voice notes**: the bot downloads the note, transcribes it and echoes
   the transcript back as `🎤 …`, then handles it like text.
   - `sherpa` (local, the default) needs `ffmpeg` to decode OGG/Opus to
     16 kHz WAV.
   - `openai` takes the OGG file as it is.
   - `off` asks you to type instead.
+- **Voice replies** (`TELEGRAM_BOT_PLUGIN_VOICE_REPLY`, off by default):
+  a voice note's answer is sent as text and then spoken back. The bot calls
+  `tts_synthesize`, converts the audio to OGG/Opus with `ffmpeg`, and
+  sends it with `sendVoice`. Typed messages get text only. If the voice
+  reply fails, the text has already been sent and the error goes to
+  `tgbot_status.last_error`.
 - **Confirmations**: a goal that stops with `needs_confirmation` shows up
   as buttons. A press calls `goal_resume` and then removes the keyboard,
   so the same confirmation can't be answered twice. Button presses from
@@ -65,6 +76,9 @@ says nothing.
 | `TELEGRAM_BOT_PLUGIN_STT_PROVIDER` | `sherpa` | `sherpa` / `openai` / `off` |
 | `TELEGRAM_BOT_PLUGIN_STT_API_KEY_ENV` | — | key handle for `openai` |
 | `TELEGRAM_BOT_PLUGIN_STT_LANGUAGE` | — | ISO-639-1 hint |
+| `TELEGRAM_BOT_PLUGIN_VOICE_REPLY` | `off` | `off` / `sherpa` / `openai` / `elevenlabs` |
+| `TELEGRAM_BOT_PLUGIN_VOICE` | — | tts voice, required for voice replies (sherpa: Kokoro name or `sid:N`) |
+| `TELEGRAM_BOT_PLUGIN_TTS_API_KEY_ENV` | — | key handle for cloud voice replies |
 | `TELEGRAM_BOT_PLUGIN_MAX_STEPS` | 6 | step budget per message |
 | `TELEGRAM_BOT_PLUGIN_GOAL_TIMEOUT_MS` | 180000 | |
 | `TELEGRAM_BOT_PLUGIN_POLL_TIMEOUT_S` | 25 | long-poll timeout |
@@ -75,4 +89,5 @@ Permissions:
   (T-19).
 - `PERMISSION_SECRETS`: needed for `secret_get`.
 
-Requires `network` and `agent`. Voice notes also need `speech` (or `stt`).
+Requires `network` and `agent`. Voice notes also need `speech` (or `stt`);
+voice replies need `tts` and an `ffmpeg` with libopus.

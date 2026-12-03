@@ -1,6 +1,6 @@
 {
   "plugin_id": "telegram-bot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "permissions": [
     "PERMISSION_NETWORK",
     "PERMISSION_SECRETS"
@@ -178,6 +178,25 @@
       "TELEGRAM_BOT_PLUGIN_STT_LANGUAGE": {
         "type": "string",
         "description": "Optional ISO-639-1 language hint for transcription, e.g. ru."
+      },
+      "TELEGRAM_BOT_PLUGIN_VOICE_REPLY": {
+        "type": "string",
+        "enum": [
+          "off",
+          "sherpa",
+          "openai",
+          "elevenlabs"
+        ],
+        "default": "off",
+        "description": "Answer voice notes with a voice note too, through tts_synthesize with this provider (needs the tts plugin and ffmpeg with libopus). Typed messages always get text only."
+      },
+      "TELEGRAM_BOT_PLUGIN_VOICE": {
+        "type": "string",
+        "description": "tts voice for voice replies; required when TELEGRAM_BOT_PLUGIN_VOICE_REPLY is on. sherpa: Kokoro name or sid:N; openai/elevenlabs: a voice id."
+      },
+      "TELEGRAM_BOT_PLUGIN_TTS_API_KEY_ENV": {
+        "type": "string",
+        "description": "For openai/elevenlabs voice replies: handle of the API key the tts plugin resolves (must be on TTS_PLUGIN_ALLOWED_KEY_ENVS). Ignored for sherpa."
       }
     },
     "additionalProperties": true

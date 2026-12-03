@@ -2,6 +2,7 @@
 //! confirmation gates as inline buttons.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -14,11 +15,20 @@ use crate::kernel::Kernel;
 
 const STT_TIMEOUT_MS: u32 = 90_000;
 const RPC_TIMEOUT_MS: u32 = 15_000;
+const TTS_TIMEOUT_MS: u32 = 60_000;
+/// `tts_synthesize` takes at most this many chars.
+const MAX_TTS_CHARS: usize = 4000;
+/// A session id `chats` has never issued: `chat_session_resolve` opens a
+/// new session for it. Sent for a chat with no known session, so a chat
+/// never lands in the machine's latest chat session (someone else's thread,
+/// or the desktop's) after a restart or `/new`.
+pub const FRESH_SESSION: &str = "new";
 
 /// OGG/Opus → WAV for local STT. Real impl spawns ffmpeg ([`crate::audio`]).
 #[async_trait]
 pub trait Transcoder: Send + Sync {
     async fn ogg_to_wav(&self, ogg: &[u8]) -> Result<Vec<u8>, String>;
+    async fn to_voice_ogg(&self, audio: &[u8]) -> Result<Vec<u8>, String>;
 }
 
 pub struct Ffmpeg;
@@ -27,6 +37,10 @@ pub struct Ffmpeg;
 impl Transcoder for Ffmpeg {
     async fn ogg_to_wav(&self, ogg: &[u8]) -> Result<Vec<u8>, String> {
         crate::audio::ogg_to_wav(ogg).await
+    }
+
+    async fn to_voice_ogg(&self, audio: &[u8]) -> Result<Vec<u8>, String> {
+        crate::audio::to_voice_ogg(audio).await
     }
 }
 
@@ -49,6 +63,28 @@ pub struct Bot {
     token: String,
     transcoder: Arc<dyn Transcoder>,
     state: Mutex<State>,
+    /// Where the chat → session map survives restarts (`sessions.json` in
+    /// the plugin's data dir); `None` keeps it in memory only.
+    store: Option<PathBuf>,
+}
+
+fn load_sessions(path: &Path) -> HashMap<i64, String> {
+    let Ok(raw) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let map: HashMap<String, String> = serde_json::from_slice(&raw).unwrap_or_default();
+    map.into_iter()
+        .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+        .filter(|(_, v): &(i64, String)| valid_session_id(v))
+        .collect()
+}
+
+fn save_sessions(path: &Path, sessions: &HashMap<i64, String>) -> std::io::Result<()> {
+    let map: std::collections::BTreeMap<String, &String> =
+        sessions.iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&map)?)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Goal ids land in `callback_data` (≤ 64 bytes) and come back from the
@@ -56,6 +92,14 @@ pub struct Bot {
 fn valid_goal_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 60
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// `chats` session ids: the agent accepts `[0-9A-Za-z_-]{1,64}`.
+fn valid_session_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -74,6 +118,27 @@ impl Bot {
             token,
             transcoder,
             state: Mutex::new(State::default()),
+            store: None,
+        }
+    }
+
+    /// Keep the chat → session map in `path` (loaded now, saved on change).
+    pub fn with_session_store(mut self, path: PathBuf) -> Self {
+        self.state.get_mut().unwrap().sessions = load_sessions(&path);
+        self.store = Some(path);
+        self
+    }
+
+    fn set_session(&self, chat_id: i64, session: Option<&str>) {
+        let mut st = self.state.lock().unwrap();
+        let changed = match session {
+            Some(sid) => st.sessions.insert(chat_id, sid.to_string()).as_deref() != Some(sid),
+            None => st.sessions.remove(&chat_id).is_some(),
+        };
+        if let (true, Some(path)) = (changed, &self.store) {
+            if let Err(e) = save_sessions(path, &st.sessions) {
+                st.last_error = Some(format!("saving chat sessions: {e}"));
+            }
         }
     }
 
@@ -175,19 +240,25 @@ impl Bot {
             if text == "/start" || text == "/help" {
                 self.reply(
                     chat_id,
-                    "Send me a message or a voice note and I'll hand it to the agent.",
+                    "Send me a message or a voice note and I'll hand it to the agent. \
+                     /new starts a fresh conversation.",
                 )
                 .await;
                 return;
             }
-            text.to_string()
+            if text == "/new" {
+                self.set_session(chat_id, None);
+                self.reply(chat_id, "Started a new conversation.").await;
+                return;
+            }
+            (text.to_string(), false)
         } else if let Some(file_id) = msg["voice"]["file_id"]
             .as_str()
             .or(msg["audio"]["file_id"].as_str())
         {
             self.state.lock().unwrap().voice_notes += 1;
             match self.transcribe(chat_id, file_id).await {
-                Ok(Some(text)) => text,
+                Ok(Some(text)) => (text, true),
                 Ok(None) => return,
                 Err(e) => return self.fail(chat_id, &e).await,
             }
@@ -196,10 +267,11 @@ impl Bot {
                 .await;
             return;
         };
+        let (prompt, voice) = prompt;
         if prompt.is_empty() {
             return;
         }
-        self.run_goal(chat_id, &prompt).await;
+        self.run_goal(chat_id, &prompt, voice).await;
     }
 
     /// Voice note → transcript. `Ok(None)` = already answered (STT off,
@@ -252,7 +324,7 @@ impl Bot {
         Ok(Some(text))
     }
 
-    async fn run_goal(&self, chat_id: i64, prompt: &str) {
+    async fn run_goal(&self, chat_id: i64, prompt: &str, voice: bool) {
         self.api().typing(chat_id).await;
         let mut params = json!({
             "goal": prompt,
@@ -260,27 +332,27 @@ impl Bot {
             "source": "telegram",
             "max_steps": self.cfg.max_steps,
         });
-        if let Some(sid) = self.state.lock().unwrap().sessions.get(&chat_id) {
-            params["session_id"] = json!(sid);
-        }
+        let sid = self.state.lock().unwrap().sessions.get(&chat_id).cloned();
+        params["session_id"] = json!(sid.as_deref().unwrap_or(FRESH_SESSION));
         self.state.lock().unwrap().goals += 1;
         match self
             .kernel
             .call("goal_start", params, self.cfg.goal_timeout_ms)
             .await
         {
-            Ok(goal) => self.report_goal(chat_id, &goal).await,
+            Ok(goal) => self.report_goal(chat_id, &goal, voice).await,
             Err(e) => self.fail(chat_id, &format!("agent unavailable: {e}")).await,
         }
     }
 
-    async fn report_goal(&self, chat_id: i64, goal: &Value) {
-        if let Some(sid) = goal["session_id"].as_str().filter(|s| !s.is_empty()) {
-            self.state
-                .lock()
-                .unwrap()
-                .sessions
-                .insert(chat_id, sid.to_string());
+    /// `voice`: the request was a voice note, so a completed answer is also
+    /// spoken back when voice replies are on.
+    async fn report_goal(&self, chat_id: i64, goal: &Value, voice: bool) {
+        if let Some(sid) = goal["session_id"]
+            .as_str()
+            .filter(|s| valid_session_id(s) && *s != FRESH_SESSION)
+        {
+            self.set_session(chat_id, Some(sid));
         }
         let id = goal["id"].as_str().unwrap_or_default();
         let answer = goal["final_answer"]
@@ -288,7 +360,12 @@ impl Bot {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match goal["status"].as_str().unwrap_or_default() {
-            "completed" => self.reply(chat_id, answer.unwrap_or("Done.")).await,
+            "completed" => {
+                self.reply(chat_id, answer.unwrap_or("Done.")).await;
+                if let (true, Some(text)) = (voice, answer) {
+                    self.speak(chat_id, text).await;
+                }
+            }
             "needs_confirmation" if valid_goal_id(id) => {
                 let tool = match goal["pending_tool"].as_str() {
                     Some(t) => t.to_string(),
@@ -364,11 +441,43 @@ impl Bot {
             )
             .await
         {
-            Ok(goal) => self.report_goal(chat_id, &goal).await,
+            Ok(goal) => self.report_goal(chat_id, &goal, false).await,
             Err(e) => {
                 self.fail(chat_id, &format!("could not resume the goal: {e}"))
                     .await
             }
+        }
+    }
+
+    /// Voice reply after the text one: `tts_synthesize` → OGG/Opus →
+    /// `sendVoice`. Failures are only noted; the text answer is already out.
+    async fn speak(&self, chat_id: i64, text: &str) {
+        let Some(v) = &self.cfg.voice_reply else {
+            return;
+        };
+        let text: String = text.chars().take(MAX_TTS_CHARS).collect();
+        let mut params = json!({"provider": v.provider, "voice": v.voice, "text": text});
+        if let Some(key) = &v.api_key_env {
+            params["api_key_env"] = json!(key);
+        }
+        let result = async {
+            let out = self
+                .kernel
+                .call("tts_synthesize", params, TTS_TIMEOUT_MS)
+                .await
+                .map_err(|e| format!("tts_synthesize: {e}"))?;
+            let audio = base64::engine::general_purpose::STANDARD
+                .decode(out["audio_base64"].as_str().unwrap_or_default())
+                .map_err(|e| format!("tts_synthesize returned bad base64: {e}"))?;
+            let ogg = self.transcoder.to_voice_ogg(&audio).await?;
+            self.api()
+                .send_voice(chat_id, &ogg)
+                .await
+                .map_err(|e| e.message)
+        }
+        .await;
+        if let Err(e) = result {
+            self.note_error(&format!("voice reply: {}", self.api().redact(&e)));
         }
     }
 
@@ -411,6 +520,11 @@ mod tests {
             assert_eq!(ogg, b"OggS");
             Ok(b"RIFF".to_vec())
         }
+
+        async fn to_voice_ogg(&self, audio: &[u8]) -> Result<Vec<u8>, String> {
+            assert_eq!(audio, b"WAVE-AUDIO");
+            Ok(b"OggS-voice".to_vec())
+        }
     }
 
     fn bot(k: Arc<FakeKernel>, stt: SttProvider) -> Bot {
@@ -446,7 +560,10 @@ mod tests {
         let calls = k.calls_of("goal_start");
         assert_eq!(calls[0]["kind"], "chat");
         assert_eq!(calls[0]["source"], "telegram");
-        assert!(calls[0].get("session_id").is_none());
+        assert_eq!(
+            calls[0]["session_id"], FRESH_SESSION,
+            "an unknown chat never inherits the machine's latest session"
+        );
         assert_eq!(
             calls[1]["session_id"], "s-9",
             "second turn continues the thread"
@@ -455,6 +572,132 @@ mod tests {
             sent_texts(&k),
             vec!["echo: \"what's the weather\"", "echo: \"and tomorrow?\""]
         );
+    }
+
+    #[tokio::test]
+    async fn sessions_survive_a_restart_and_new_starts_over() {
+        let dir = std::env::temp_dir().join(format!("tgbot-sessions-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sessions.json");
+        let _ = std::fs::remove_file(&path);
+        let k = Arc::new(FakeKernel::default());
+        k.on("goal_start", |p| {
+            let sid = if p["session_id"] == FRESH_SESSION {
+                "s-new"
+            } else {
+                p["session_id"].as_str().unwrap()
+            };
+            Ok(json!({"id": "g", "status": "completed", "final_answer": "ok", "session_id": sid}))
+        });
+
+        let b = bot(k.clone(), SttProvider::Sherpa).with_session_store(path.clone());
+        b.handle_update(&text_update(42, "hi")).await;
+        drop(b);
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, json!({"42": "s-new"}));
+
+        // restart: the chat picks up its own thread
+        let b = bot(k.clone(), SttProvider::Sherpa).with_session_store(path.clone());
+        b.handle_update(&text_update(42, "again")).await;
+        assert_eq!(k.calls_of("goal_start")[1]["session_id"], "s-new");
+
+        b.handle_update(&text_update(42, "/new")).await;
+        assert_eq!(
+            sent_texts(&k).last().unwrap(),
+            "Started a new conversation."
+        );
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, json!({}));
+        b.handle_update(&text_update(42, "fresh")).await;
+        assert_eq!(k.calls_of("goal_start")[2]["session_id"], FRESH_SESSION);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn voice_note_gets_a_voice_reply_when_enabled_and_text_does_not() {
+        let k = Arc::new(FakeKernel::default());
+        k.on_api(
+            "getFile",
+            json!({"file_path": "voice/a.oga", "file_size": 4}),
+        );
+        k.on("download", |_| {
+            Ok(json!({"status": 200, "body": "OggS", "body_encoding": "utf8"}))
+        });
+        k.on("stt_transcribe", |_| Ok(json!({"text": "what time is it"})));
+        k.on("goal_start", |_| {
+            Ok(json!({"id": "g", "status": "completed", "final_answer": "Noon."}))
+        });
+        k.on("tts_synthesize", |p| {
+            assert_eq!(p["provider"], "sherpa");
+            assert_eq!(p["voice"], "sid:3");
+            assert_eq!(p["text"], "Noon.");
+            assert!(p.get("api_key_env").is_none());
+            Ok(json!({"format": "wav", "audio_base64": "V0FWRS1BVURJTw=="}))
+        });
+        k.on_api("sendVoice", json!({}));
+        let cfg = Config {
+            allowed_chats: [42].into_iter().collect(),
+            voice_reply: Some(crate::config::VoiceReply {
+                provider: "sherpa".into(),
+                voice: "sid:3".into(),
+                api_key_env: None,
+            }),
+            ..Config::default()
+        };
+        let b = Bot::new(k.clone(), cfg, "123:SECRET".into(), Arc::new(StubWav));
+        let upd = json!({"update_id": 3, "message": {"chat": {"id": 42, "type": "private"}, "voice": {"file_id": "F"}}});
+        b.handle_update(&upd).await;
+        assert_eq!(sent_texts(&k).last().unwrap(), "Noon.");
+        let sent = k.calls_of("api:sendVoice");
+        assert_eq!(sent.len(), 1);
+        let parts = sent[0]["multipart"].as_array().unwrap();
+        assert_eq!(parts[0], json!({"name": "chat_id", "value": "42"}));
+        assert_eq!(parts[1]["name"], "voice");
+        assert_eq!(parts[1]["content_type"], "audio/ogg");
+        assert_eq!(parts[1]["file_base64"], "T2dnUy12b2ljZQ==");
+
+        b.handle_update(&text_update(42, "and now?")).await;
+        assert_eq!(
+            k.calls_of("api:sendVoice").len(),
+            1,
+            "typed questions get text only"
+        );
+        assert_eq!(k.calls_of("tts_synthesize").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_voice_reply_keeps_the_text_and_notes_the_error() {
+        let k = Arc::new(FakeKernel::default());
+        k.on_api(
+            "getFile",
+            json!({"file_path": "voice/a.oga", "file_size": 4}),
+        );
+        k.on("download", |_| {
+            Ok(json!({"status": 200, "body": "OggS", "body_encoding": "utf8"}))
+        });
+        k.on("stt_transcribe", |_| Ok(json!({"text": "hi"})));
+        k.on("goal_start", |_| {
+            Ok(json!({"id": "g", "status": "completed", "final_answer": "Hello."}))
+        });
+        k.on("tts_synthesize", |_| {
+            Err("no model at https://api.telegram.org/bot123:SECRET/x".into())
+        });
+        let cfg = Config {
+            allowed_chats: [42].into_iter().collect(),
+            voice_reply: Some(crate::config::VoiceReply {
+                provider: "sherpa".into(),
+                voice: "v".into(),
+                api_key_env: None,
+            }),
+            ..Config::default()
+        };
+        let b = Bot::new(k.clone(), cfg, "123:SECRET".into(), Arc::new(StubWav));
+        let upd = json!({"update_id": 3, "message": {"chat": {"id": 42, "type": "private"}, "voice": {"file_id": "F"}}});
+        b.handle_update(&upd).await;
+        assert_eq!(sent_texts(&k).last().unwrap(), "Hello.");
+        let err = b.status(true)["last_error"].as_str().unwrap().to_string();
+        assert!(err.starts_with("voice reply:"), "{err}");
+        assert!(!err.contains("SECRET"), "{err}");
     }
 
     #[tokio::test]

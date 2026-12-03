@@ -13,6 +13,19 @@ pub const GOAL_TIMEOUT_ENV: &str = "TELEGRAM_BOT_PLUGIN_GOAL_TIMEOUT_MS";
 pub const STT_PROVIDER_ENV: &str = "TELEGRAM_BOT_PLUGIN_STT_PROVIDER";
 pub const STT_KEY_ENV: &str = "TELEGRAM_BOT_PLUGIN_STT_API_KEY_ENV";
 pub const STT_LANGUAGE_ENV: &str = "TELEGRAM_BOT_PLUGIN_STT_LANGUAGE";
+pub const VOICE_REPLY_ENV: &str = "TELEGRAM_BOT_PLUGIN_VOICE_REPLY";
+pub const VOICE_ENV: &str = "TELEGRAM_BOT_PLUGIN_VOICE";
+pub const TTS_KEY_ENV: &str = "TELEGRAM_BOT_PLUGIN_TTS_API_KEY_ENV";
+
+/// Answer voice notes with a voice note too (`tts_synthesize`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceReply {
+    /// `tts` provider: sherpa, openai or elevenlabs.
+    pub provider: String,
+    pub voice: String,
+    /// Handle of the cloud key; `None` for sherpa.
+    pub api_key_env: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SttProvider {
@@ -34,6 +47,8 @@ pub struct Config {
     pub goal_timeout_ms: u32,
     pub stt: SttProvider,
     pub stt_language: Option<String>,
+    /// `None`: replies are text only.
+    pub voice_reply: Option<VoiceReply>,
 }
 
 impl Default for Config {
@@ -46,6 +61,7 @@ impl Default for Config {
             goal_timeout_ms: 180_000,
             stt: SttProvider::Sherpa,
             stt_language: None,
+            voice_reply: None,
         }
     }
 }
@@ -131,6 +147,37 @@ impl Config {
             }
         };
         cfg.stt_language = get(STT_LANGUAGE_ENV);
+        cfg.voice_reply = match get(VOICE_REPLY_ENV).as_deref() {
+            None | Some("off") => None,
+            Some(p @ ("sherpa" | "openai" | "elevenlabs")) => {
+                let key = get(TTS_KEY_ENV);
+                match get(VOICE_ENV) {
+                    None => {
+                        warnings.push(format!(
+                            "{VOICE_REPLY_ENV}={p} needs {VOICE_ENV}; voice replies off"
+                        ));
+                        None
+                    }
+                    Some(_) if p != "sherpa" && key.is_none() => {
+                        warnings.push(format!(
+                            "{VOICE_REPLY_ENV}={p} needs {TTS_KEY_ENV}; voice replies off"
+                        ));
+                        None
+                    }
+                    Some(voice) => Some(VoiceReply {
+                        provider: p.to_string(),
+                        voice,
+                        api_key_env: key.filter(|_| p != "sherpa"),
+                    }),
+                }
+            }
+            Some(other) => {
+                warnings.push(format!(
+                    "{VOICE_REPLY_ENV}='{other}' unknown (off/sherpa/openai/elevenlabs); voice replies off"
+                ));
+                None
+            }
+        };
         (cfg, warnings)
     }
 
@@ -194,5 +241,42 @@ mod tests {
                 api_key_env: "OPENAI_API_KEY".into()
             }
         );
+    }
+
+    #[test]
+    fn voice_reply_needs_a_voice_and_cloud_needs_a_key() {
+        let cfg = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            Config::from_lookup(move |k| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
+        };
+        assert_eq!(cfg(&[]).0.voice_reply, None);
+        let (c, w) = cfg(&[(VOICE_REPLY_ENV, "sherpa")]);
+        assert_eq!((c.voice_reply, w.len()), (None, 1));
+        let (c, _) = cfg(&[
+            (VOICE_REPLY_ENV, "sherpa"),
+            (VOICE_ENV, "sid:3"),
+            (TTS_KEY_ENV, "K"),
+        ]);
+        let v = c.voice_reply.unwrap();
+        assert_eq!(
+            (v.provider.as_str(), v.voice.as_str(), v.api_key_env),
+            ("sherpa", "sid:3", None)
+        );
+        let (c, w) = cfg(&[(VOICE_REPLY_ENV, "openai"), (VOICE_ENV, "alloy")]);
+        assert_eq!((c.voice_reply, w.len()), (None, 1));
+        let (c, _) = cfg(&[
+            (VOICE_REPLY_ENV, "openai"),
+            (VOICE_ENV, "alloy"),
+            (TTS_KEY_ENV, "OPENAI_KEY"),
+        ]);
+        assert_eq!(
+            c.voice_reply.unwrap().api_key_env.as_deref(),
+            Some("OPENAI_KEY")
+        );
+        let (c, w) = cfg(&[(VOICE_REPLY_ENV, "loud")]);
+        assert_eq!((c.voice_reply, w.len()), (None, 1));
     }
 }
