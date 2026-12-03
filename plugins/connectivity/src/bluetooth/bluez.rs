@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use zbus::Connection;
 use zvariant::{OwnedObjectPath, OwnedValue};
 
-use crate::model::{Adapter, BtError, Device};
+use crate::bluetooth::model::{Adapter, BtError, Device};
 
 const BLUEZ: &str = "org.bluez";
 

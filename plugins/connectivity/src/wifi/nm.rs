@@ -7,7 +7,9 @@ use async_trait::async_trait;
 use zbus::Connection;
 use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use crate::model::{device_state, security_label, AccessPoint, SavedNetwork, Status, WifiError};
+use crate::wifi::model::{
+    device_state, security_label, AccessPoint, SavedNetwork, Status, WifiError,
+};
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";

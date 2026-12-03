@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::bluez::Bt;
-use crate::model::{find, BtError, Device};
+use crate::bluetooth::bluez::Bt;
+use crate::bluetooth::model::{find, BtError, Device};
 
 pub const ACTIONS: [&str; 8] = [
     "bt_status",
@@ -139,7 +139,7 @@ pub async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Adapter;
+    use crate::bluetooth::model::Adapter;
     use async_trait::async_trait;
     use std::sync::Mutex;
 

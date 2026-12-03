@@ -57,10 +57,10 @@
 | AGT-03 | Playbooks — декларативные макро без LLM | Agent | P2 | M | — | — |
 | INF-02 | vynm: авто-deps, rollback, каналы, search | Инфра | P2 | M | kernel | — |
 | INT-08 | `weather` + плейбук «брифинг» | Интеграции | P2 | S | search | ✅ |
-| CAP-04 | `window` — список/фокус окон | Новый плагин | P2 | M | — | — |
-| CAP-05 | `input` — виртуальные клавиатура/мышь | Новый плагин | P2 | M | — | — |
-| CAP-06 | `wifi` — NetworkManager D-Bus | Новый плагин | P2 | M | wire bump | — |
-| CAP-07 | `bluetooth` — BlueZ D-Bus | Новый плагин | P2 | M | wire bump | — |
+| CAP-04 | `window` — список/фокус окон | Новый плагин | P2 | M | — | ✅ |
+| CAP-05 | `input` — виртуальные клавиатура/мышь | Новый плагин | P2 | M | — | ✅ |
+| CAP-06 | `wifi` — NetworkManager D-Bus | Новый плагин | P2 | M | wire bump | ✅ в `connectivity` |
+| CAP-07 | `bluetooth` — BlueZ D-Bus | Новый плагин | P2 | M | wire bump | ✅ в `connectivity` |
 | EXI-07 | `scheduler`: IANA-таймзоны вместо offset | Существующие | P2 | S | — | ✅ |
 | AGT-04 | Eval-harness: регресс-цели на fake-LLM | Agent | P2 | M | — | — |
 | HW-01  | ESP32 voice-satellite (wake-word → stt) | Железо | P3 | XL | stt | — |
@@ -94,7 +94,7 @@
 | INT-23 | YouTube «включи X» (piped/invidious поиск → открытие) | Интеграции | P3 | S-M | launcher | — |
 | INT-24 | Google Photos «этот день N лет назад» в брифинге | Интеграции | P3 | M | INT-03 | — |
 | MRG-01 | Слияние `tts`+`stt` → **`speech`** | Рефакторинг | P1 | M | приурочить к следующей содержательной правке tts/stt | ✅ |
-| MRG-02 | Слияние `wifi`+`bluetooth` → **`connectivity`** | Рефакторинг | P2 | M | CAP-06/07, wire bump | — |
+| MRG-02 | Слияние `wifi`+`bluetooth` → **`connectivity`** | Рефакторинг | P2 | M | CAP-06/07, wire bump | ✅ |
 | MRG-03 | Push-каналы (ntfy/Gotify) внутрь `notify` | Рефакторинг | P1 | S | INT-02 | ✅ |
 | MRG-04 | `window` внутрь `system` (опционально) | Рефакторинг | P3 | S | CAP-04 | — |
 | MRG-05 | `fs_delete{to_trash}` вытесняет gated-write из production | Рефакторинг | — | — | EXI-05 (не отдельная работа) | — |
@@ -112,7 +112,7 @@
 | SEC-01 | Threat-model документ (STRIDE по плагинам: input/mic/hotkey/network) | Безопасность | P2 | M | — | — |
 | HYG-01 | Репо-гигиена: ping-pong-rs → examples/, gated-write → reference/ | Инфра | P3 | S | — | ✅ |
 | STAT-01 | `status` → `<slug>_status`: голый `status` объявлен в 9 плагинах, ядро отказывается роутить неоднозначные действия (`router.rs` ActionLookup::Ambiguous → ACTION_NOT_FOUND) | Инфра | **P0** | S-M | — | ✅ |
-| SIG-01 | Переподписать реестр: `resign.py --check` — 23 версии invalid, launcher 0.1.1–0.1.5 unsigned | Инфра | **P0** | S | ключ мейнтейнера | — |
+| SIG-01 | Переподписать реестр: `resign.py --check` — 23 версии invalid, launcher 0.1.1–0.1.5 unsigned | Инфра | **P0** | S | ключ мейнтейнера | ✅ wipe+пересборка CI 2026-11-17, всё подписано |
 | REL-01 | Первый релиз 13 плагинов из `scripts/registry-meta.json` (тег `<slug>-v<ver>`) | Инфра | **P0** | S | SIG-01 | — |
 | EXI-11 | Алерты: `metrics` пороги → событие, `uptime` recovered + N-подряд | Существующие | P1 | S | — || ✅ `metrics` пороги+гистерезис, `uptime` recovered+flap guard, `automations` шаблоны `{{/ptr}}` |
 | AGT-10 | `goal_cancel` + пошаговые события цели для UI | Agent | P1 | M | — | ✅ `goal_cancel`; `plugin.agent.step` в agent 0.1.1 |
