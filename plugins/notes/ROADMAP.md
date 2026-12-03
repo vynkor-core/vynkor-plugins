@@ -10,11 +10,13 @@ deferred and what comes next.
 - Best-effort `plugin.notes.changed` events after every mutation.
 - Validation caps (title/body/tags/limit) rejected loudly at parse time.
 - Channel-fronted RPC proxy so the serve loop stays the single reader of the
-  connection (no frame-discarding hazard).
+  connection (no frame-discarding hazard). Replaced in v0.2 by the shared
+  `vynkor-plugin-runtime`.
 
 ## Non-goals (v1)
 
-- **No full-text/fuzzy search.** Tag filter + structured listing only;
+- **No full-text/fuzzy search.** Tag filter, structured listing and a plain
+  case-insensitive substring `query` (v0.2) only;
   semantic search belongs to the planned `vector-db`/`search` plugins, not
   to a CRUD wrapper.
 - **No per-user namespaces.** Single-kernel-user model; `database` already
@@ -24,9 +26,8 @@ deferred and what comes next.
 
 ## Near-term ideas
 
-- `note_tags` — distinct tag list with usage counts (cheap client-side today,
-  worth an action once agents need discovery).
-- Pinned/archived flags with list filtering.
+- `note_tags` — **shipped (v0.2)**.
+- Pinned/archived flags with list filtering — **shipped (v0.2)**.
 - Bulk export/import action for backup/migration.
 
 ## Scale ceiling

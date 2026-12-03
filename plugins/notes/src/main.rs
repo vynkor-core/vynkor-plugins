@@ -2,35 +2,29 @@
 //! of its own (callers need no storage permission; this plugin is the one
 //! holding `PERMISSION_STORAGE`). See README.md.
 //!
-//! Serve-loop architecture (sync-client model): the loop task exclusively
-//! owns the `VynkorClient` and is the single reader of the connection, so no
-//! inbound frame is ever discarded. Each inbound `ActionRequest` is handled
-//! in a spawned task that reaches `database` through the [`Rpc`] proxy
-//! channel; replies and fire-and-forget change events flow back through an
-//! outbound channel the loop drains. Notes is not hot-path, but even here
-//! the proxy matters: `send_action`'s discard-while-waiting would otherwise
-//! eat kernel pings arriving during a slow database round-trip.
+//! Served by `vynkor-plugin-runtime`: its loop owns the connection, answers
+//! pings, runs each action in its own task and routes our `database` calls
+//! back by `action_id`. The handler only parses, runs the action and
+//! publishes the best-effort change event.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use notes_plugin::{handle_action, Config, Rpc, RpcCall};
+use async_trait::async_trait;
+use notes_plugin::{handle_action, Config, Rpc};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
-use vynkor_sdk::proto::{
-    envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, EventPublish, PluginManifest,
-    Pong,
-};
+use vynkor_plugin_runtime::{Kernel, Registration};
+use vynkor_sdk::proto::PluginManifest;
 use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "notes";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 6] = [
     "note_create",
     "note_get",
     "note_list",
     "note_update",
     "note_delete",
+    "note_tags",
 ];
 
 fn manifest() -> PluginManifest {
@@ -45,169 +39,41 @@ fn manifest() -> PluginManifest {
     }
 }
 
-fn unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+struct Handler {
+    kernel: Kernel,
+    config: Config,
 }
 
-fn action_response(
-    action_id: String,
-    status: ActionStatus,
-    data_json: Vec<u8>,
-    error: String,
-) -> Envelope {
-    Envelope {
-        payload: Some(envelope::Payload::ActionResponse(ActionResponse {
-            action_id,
-            status: status as i32,
-            data_json,
-            error,
-        })),
-        ..Default::default()
-    }
-}
-
-fn event_envelope(event_type: &str, payload: &Value) -> Envelope {
-    Envelope {
-        payload: Some(envelope::Payload::EventPublish(EventPublish {
-            event_type: event_type.to_string(),
-            payload_json: payload.to_string().into_bytes(),
-        })),
-        ..Default::default()
-    }
-}
-
-async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorError> {
-    let jwt_token = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
-    let ack = client
-        .register_full(PLUGIN_ID, PLUGIN_VERSION, manifest(), &jwt_token)
-        .await?;
-    if !ack.accepted {
-        return Err(VynkorError::PermissionDenied(format!(
-            "registration rejected: {}",
-            ack.reject_reason
-        )));
-    }
-    println!("[{PLUGIN_ID}] registered with kernel");
-
-    let config = Arc::new(config);
-    let (outbound_tx, mut outbound_rx) = mpsc::channel::<Envelope>(64);
-    let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
-    let rpc = Rpc::new(rpc_tx);
-
-    let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
-        HashMap::new();
-    let mut seq: u64 = 0;
-
-    loop {
-        tokio::select! {
-            env = client.recv() => {
-                let env = match env {
-                    Ok(env) => env,
-                    Err(_) => break, // disconnect / EOF
-                };
-                match env.payload {
-                    Some(envelope::Payload::Ping(ping)) => {
-                        let pong = Envelope {
-                            payload: Some(envelope::Payload::Pong(Pong {
-                                original_timestamp: ping.timestamp,
-                                server_timestamp: unix_millis(),
-                            })),
-                            ..Default::default()
-                        };
-                        let _ = client.send("kernel", pong).await;
-                    }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
-                    Some(envelope::Payload::Event(event)) => {
-                        // notes declares no event subscriptions; ack defensively
-                        // so the kernel doesn't retry anything unexpectedly
-                        // delivered.
-                        let _ = client.ack_event(&event.event_id).await;
-                    }
-                    Some(envelope::Payload::EventPublishAck(_)) => {
-                        // Ack for our own fire-and-forget publishes.
-                    }
-                    Some(envelope::Payload::ActionRequest(req)) => {
-                        let rpc = rpc.clone();
-                        let out = outbound_tx.clone();
-                        let config = Arc::clone(&config);
-                        tokio::spawn(async move {
-                            match handle_action(rpc, &config, &req.action, &req.params_json)
-                                .await
-                            {
-                                Ok(result) => {
-                                    // Response first — the caller's reply never
-                                    // waits on the best-effort publish after it.
-                                    let _ = out
-                                        .send(action_response(
-                                            req.action_id,
-                                            ActionStatus::ActionOk,
-                                            result.data,
-                                            String::new(),
-                                        ))
-                                        .await;
-                                    if let Some(ev) = result.event {
-                                        let _ = out
-                                            .send(event_envelope(ev.event_type, &ev.payload))
-                                            .await;
-                                    }
-                                }
-                                Err(error) => {
-                                    let _ = out
-                                        .send(action_response(
-                                            req.action_id,
-                                            ActionStatus::ActionError,
-                                            Vec::new(),
-                                            error,
-                                        ))
-                                        .await;
-                                }
-                            }
-                        });
-                    }
-                    Some(envelope::Payload::ActionResponse(resp)) => {
-                        if let Some((action, reply)) = pending.remove(&resp.action_id) {
-                            let result = if resp.status == ActionStatus::ActionOk as i32 {
-                                serde_json::from_slice::<Value>(&resp.data_json)
-                                    .map_err(|e| format!("malformed payload: {e}"))
-                            } else {
-                                Err(format!("{action} failed: {}", resp.error))
-                            };
-                            let _ = reply.send(result);
-                        }
-                    }
-                    other => {
-                        println!("[{PLUGIN_ID}] unhandled message: {other:?}");
-                    }
-                }
-            }
-            Some(env) = outbound_rx.recv() => {
-                let _ = client.send("kernel", env).await;
-            }
-            Some(call) = rpc_rx.recv() => {
-                seq += 1;
-                let action_id = format!("rpc-{seq}");
-                pending.insert(action_id.clone(), (call.action.clone(), call.reply));
-                let env = Envelope {
-                    payload: Some(envelope::Payload::ActionRequest(ActionRequest {
-                        action_id,
-                        action: call.action,
-                        params_json: call.params_json,
-                        timeout_ms: call.timeout_ms,
-                        streaming: false,
-                        ..Default::default()
-                    })),
-                    ..Default::default()
-                };
-                let _ = client.send("kernel", env).await;
+#[async_trait]
+impl vynkor_plugin_runtime::Handler for Handler {
+    async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        let rpc = Rpc::new(self.kernel.clone());
+        let result = handle_action(rpc, &self.config, action, params).await?;
+        if let Some(ev) = result.event {
+            if !self.kernel.publish(ev.event_type, &ev.payload) {
+                eprintln!("[{PLUGIN_ID}] change event dropped");
             }
         }
+        Ok(result.data)
     }
+}
 
+async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> {
+    let reg = Registration {
+        plugin_id: PLUGIN_ID,
+        version: PLUGIN_VERSION,
+        manifest: manifest(),
+    };
+    let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
+        println!("[{PLUGIN_ID}] registered with kernel");
+        Arc::new(Handler {
+            kernel: kernel.clone(),
+            config,
+        })
+    })
+    .await?;
     println!("[{PLUGIN_ID}] shutting down");
-    Ok(())
+    served.exit()
 }
 
 #[tokio::main]
@@ -220,6 +86,15 @@ async fn main() -> Result<(), VynkorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::{mpsc, oneshot};
+    use vynkor_sdk::proto::{envelope, ActionRequest, ActionStatus, Envelope, Pong};
+
+    fn unix_millis() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
     use std::collections::{BTreeMap, HashMap as StdHashMap};
     use std::time::Duration;
     use tokio::net::UnixStream;
@@ -588,6 +463,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pinned_first_archived_hidden_unless_asked() {
+        let shim = start_plugin(Config::default()).await;
+        let a = shim
+            .call("note_create", serde_json::json!({"body": "plain"}))
+            .await
+            .unwrap();
+        let b = shim
+            .call(
+                "note_create",
+                serde_json::json!({"body": "pinned", "pinned": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(b["note"]["pinned"], true);
+        let c = shim
+            .call("note_create", serde_json::json!({"body": "old stuff"}))
+            .await
+            .unwrap();
+        let archived = shim
+            .call(
+                "note_update",
+                serde_json::json!({"id": c["id"], "archived": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(archived["note"]["archived"], true);
+
+        let list = shim.call("note_list", serde_json::json!({})).await.unwrap();
+        let bodies: Vec<&str> = list["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["body"].as_str().unwrap())
+            .collect();
+        assert_eq!(bodies, vec!["pinned", "plain"], "{list}");
+        assert_eq!(list["total"], 2);
+
+        let only_archived = shim
+            .call("note_list", serde_json::json!({"archived": true}))
+            .await
+            .unwrap();
+        assert_eq!(only_archived["total"], 1);
+        assert_eq!(only_archived["notes"][0]["id"], c["id"]);
+
+        // Unpin keeps everything else.
+        let unpinned = shim
+            .call(
+                "note_update",
+                serde_json::json!({"id": b["id"], "pinned": false}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unpinned["note"]["pinned"], false);
+        assert_eq!(unpinned["note"]["body"], "pinned");
+        let _ = a;
+    }
+
+    #[tokio::test]
+    async fn list_query_matches_title_and_body_case_insensitively() {
+        let shim = start_plugin(Config::default()).await;
+        for (title, body) in [
+            ("Groceries", "milk, eggs"),
+            ("Ideas", "buy MILK frother"),
+            ("Trip", "tickets"),
+        ] {
+            shim.call(
+                "note_create",
+                serde_json::json!({"title": title, "body": body}),
+            )
+            .await
+            .unwrap();
+        }
+        let hits = shim
+            .call("note_list", serde_json::json!({"query": "milk"}))
+            .await
+            .unwrap();
+        assert_eq!(hits["total"], 2, "{hits}");
+        let by_title = shim
+            .call("note_list", serde_json::json!({"query": "trip"}))
+            .await
+            .unwrap();
+        assert_eq!(by_title["total"], 1);
+        assert!(shim
+            .call("note_list", serde_json::json!({"query": "x".repeat(300)}))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn note_tags_counts_distinct_tags() {
+        let shim = start_plugin(Config::default()).await;
+        for tags in [vec!["work"], vec!["work", "urgent"], vec!["home"]] {
+            shim.call(
+                "note_create",
+                serde_json::json!({"body": "x", "tags": tags}),
+            )
+            .await
+            .unwrap();
+        }
+        let tags = shim.call("note_tags", serde_json::json!({})).await.unwrap();
+        assert_eq!(
+            tags["tags"],
+            serde_json::json!([
+                {"tag": "work", "count": 2},
+                {"tag": "home", "count": 1},
+                {"tag": "urgent", "count": 1}
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn update_patches_fields_and_bumps_updated_at() {
         let shim = start_plugin(Config::default()).await;
         let created = shim
@@ -719,6 +705,17 @@ mod manifest_specs_tests {
     fn shipped_manifest_documents_every_declared_action() {
         let parsed: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let declared = parsed["actions"].as_array().unwrap().len();
+        let names: Vec<&str> = parsed["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            super::ACTIONS,
+            "plugin.json and ACTIONS must list the same actions"
+        );
         let specs = vynkor_plugin_manifest::specs_from_manifest(&parsed);
         assert_eq!(
             specs.len(),
