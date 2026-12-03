@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::model::{AccessPoint, SavedNetwork, Status, WifiError};
-use crate::nm::Nm;
+use crate::wifi::model::{AccessPoint, SavedNetwork, Status, WifiError};
+use crate::wifi::nm::Nm;
 
 pub const ACTIONS: [&str; 7] = [
     "wifi_status",
