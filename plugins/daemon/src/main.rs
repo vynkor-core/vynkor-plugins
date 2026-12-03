@@ -31,13 +31,14 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "daemon";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "daemon_enable",
     "daemon_disable",
     "daemon_status",
     "daemon_turn",
     "daemon_say",
     "daemon_ask",
+    "daemon_dictate",
 ];
 
 fn manifest() -> PluginManifest {
@@ -139,7 +140,19 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
             rpc.clone(),
             Arc::clone(&state),
             config.as_ref().clone(),
-            bus.clone(),
+            bus.subscribe(),
+            outbound_tx.clone(),
+        ));
+    }
+
+    if let Some(binding) = config.dictate_binding.clone() {
+        println!("[{PLUGIN_ID}] dictation on hotkey binding '{binding}'");
+        tokio::spawn(daemon_plugin::dictate::task(
+            rpc.clone(),
+            Arc::clone(&state),
+            config.as_ref().clone(),
+            binding,
+            bus.subscribe(),
             outbound_tx.clone(),
         ));
     }
@@ -332,6 +345,7 @@ mod tests {
         fail_goal: bool,
         fail_tts: bool,
         fail_sound: bool,
+        fail_input: bool,
         /// `Some(status)`: `goal_start` parks on a confirmation gate and
         /// `goal_get` then reports this status.
         confirm: Option<&'static str>,
@@ -345,6 +359,7 @@ mod tests {
                 fail_stt: false,
                 fail_mic: false,
                 fail_goal: false,
+                fail_input: false,
                 fail_tts: false,
                 fail_sound: false,
                 confirm: None,
@@ -579,6 +594,14 @@ mod tests {
                     "player": "pw-cat",
                     "replaced": false
                 }))
+            }
+            "input_type" => {
+                if script.fail_input {
+                    return Err("ERR_INPUT_NO_BACKEND: neither wtype nor xdotool".into());
+                }
+                Ok(
+                    serde_json::json!({"typed": params["text"].as_str().unwrap_or("").chars().count()}),
+                )
             }
             other => Err(format!("fake kernel: unexpected action {other}")),
         }
@@ -1189,6 +1212,110 @@ mod tests {
             !names.contains(&"goal_start".to_string()),
             "names: {names:?}"
         );
+    }
+
+    fn dictate_config() -> Config {
+        Config {
+            dictate_binding: Some("dictate".into()),
+            ptt_max_hold_ms: 5_000,
+            ..fast_config()
+        }
+    }
+
+    #[tokio::test]
+    async fn dictation_hotkey_types_the_transcript_without_the_agent() {
+        // The voice loop stays disabled: dictation doesn't need it.
+        let shim = start_plugin(dictate_config()).await;
+        shim.tweak(|s| s.transcript = "  Hello, world.  ".into())
+            .await;
+
+        shim.inject_event(
+            daemon_plugin::EV_HOTKEY_PRESSED,
+            serde_json::json!({"binding": "dictate"}),
+        )
+        .await;
+        shim.wait_for_calls("mic_start", 1).await;
+        shim.inject_event(
+            daemon_plugin::EV_HOTKEY_RELEASED,
+            serde_json::json!({"binding": "dictate"}),
+        )
+        .await;
+
+        let event = wait_for_published(&shim, |(t, _)| t == "dictation.completed")
+            .await
+            .expect("dictation must publish its outcome");
+        assert_eq!(event.1["status"], "typed");
+        assert_eq!(event.1["text"], "Hello, world.");
+        assert_eq!(event.1["chars"], 13);
+        let typed = shim.params_of("input_type").await;
+        assert_eq!(typed, vec![serde_json::json!({"text": "Hello, world."})]);
+        assert!(shim.params_of("goal_start").await.is_empty());
+        assert!(shim.params_of("tts_synthesize").await.is_empty());
+
+        // Other bindings don't dictate.
+        shim.inject_event(
+            daemon_plugin::EV_HOTKEY_PRESSED,
+            serde_json::json!({"binding": "ptt"}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(shim.params_of("mic_start").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn dictate_action_types_skips_silence_and_reports_input_failure() {
+        let shim = start_plugin(fast_config()).await;
+        let r = shim
+            .call("daemon_dictate", serde_json::json!({"listen_ms": 500}))
+            .await
+            .unwrap();
+        assert_eq!(r["status"], "typed");
+        assert_eq!(r["text"], "what time is it");
+        assert_eq!(shim.params_of("input_type").await.len(), 1);
+
+        shim.tweak(|s| s.transcript = "   ".into()).await;
+        let r = shim
+            .call("daemon_dictate", serde_json::json!({"listen_ms": 500}))
+            .await
+            .unwrap();
+        assert_eq!(r["status"], "empty");
+        assert_eq!(
+            shim.params_of("input_type").await.len(),
+            1,
+            "silence types nothing"
+        );
+
+        shim.tweak(|s| {
+            s.transcript = "keep me".into();
+            s.fail_input = true;
+        })
+        .await;
+        let r = shim
+            .call("daemon_dictate", serde_json::json!({"listen_ms": 500}))
+            .await
+            .unwrap();
+        assert_eq!(r["status"], "error");
+        assert_eq!(
+            r["text"], "keep me",
+            "the transcript survives a typing failure"
+        );
+        assert!(r["error"]
+            .as_str()
+            .unwrap()
+            .contains("ERR_INPUT_NO_BACKEND"));
+
+        let e = shim
+            .call("daemon_dictate", serde_json::json!({"listen_ms": 10}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("listen_ms"), "{e}");
+
+        // The busy slot was released every time.
+        let st = shim
+            .call("daemon_status", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(st["busy"], false);
     }
 
     #[tokio::test]
