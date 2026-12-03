@@ -68,6 +68,27 @@ Errors: malformed params (`ERR_AGENT_BAD_PARAMS` naming the field),
 storage failures, `ai` transport errors (land as status `error`, not
 `ACTION_ERROR`, once the goal exists).
 
+### Background goals and progress
+
+`goal_start {"goal": "…", "background": true}` returns at once with the
+summary and `status: "running"`. The goal is persisted before the reply, so
+`goal_get` and `goal_cancel {id}` work immediately. When it ends, the agent
+publishes `plugin.agent.changed {op: <final status>, id}`. Use this for goals
+that may outlive the caller's action timeout (30 s by default).
+
+Every goal, background or not, publishes `plugin.agent.step` after each
+persisted step:
+
+```json
+{"id": "7", "status": "running", "n": 1, "kind": "tool_ok", "tool": "notify_send"}
+```
+
+`kind` is the step kind (`tool_ok`, `tool_error`, `final`, `halt_confirm`,
+`cancelled`, …); `tool` is present when the step names one. Events are best
+effort: a full channel drops them, and `n` lets consumers skip repeats.
+Subscribers on kernel 0.1.4+ need `plugin.agent.step` in their own
+`events` or `allowed_events`.
+
 ### `goal_get` / `goal_list`
 
 ```json
@@ -302,7 +323,8 @@ next; there is no append.
 - Confirmation-marked tools halt the goal until an approved resume; the
   engine never confirms its own calls (D-09 spirit).
 - Every mutation publishes best-effort `plugin.agent.changed`
-  `{op, id}` after the response (never blocks/fails the caller).
+  `{op, id}` after the response (never blocks/fails the caller); every
+  persisted step publishes `plugin.agent.step`.
 - Transcript and single tool results are size-capped (256 KB / 8 KB chars)
   so one chatty plugin can't blow the context or the storage doc.
 - `max_steps` bounds the loop; runaway goals end in

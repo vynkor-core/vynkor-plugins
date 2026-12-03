@@ -225,7 +225,13 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
             }
             Some(msg) = rpc_rx.recv() => {
                 seq += 1;
+                // Callers that timed out dropped their receiver; forget them
+                // so a peer that never answers can't grow the map forever.
+                pending.retain(|_, (_, reply)| !reply.is_closed());
                 match msg {
+                    ProxyMsg::Event { event_type, payload } => {
+                        let _ = client.send("kernel", event_envelope(&event_type, &payload)).await;
+                    }
                     ProxyMsg::Action(call) => {
                         let RpcCall { action, params_json, timeout_ms, reply } = call;
                         let action_id = format!("rpc-{seq}");
@@ -2856,6 +2862,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again["cancelled"], false);
+    }
+
+    #[tokio::test]
+    async fn background_goal_returns_at_once_then_finishes_with_events() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+        shim.push_ai_reply("Done in the background.").await;
+
+        let res = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "notify me", "background": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "running", "{res}");
+        let id = res["id"].as_str().unwrap().to_string();
+
+        let changed = wait_for_published(&shim, |(t, p)| {
+            t == "changed"
+                && p.get("id").and_then(Value::as_str) == Some(id.as_str())
+                && p["op"] != "running"
+        })
+        .await
+        .expect("final changed event missing");
+        assert_eq!(changed.1["op"], "completed");
+
+        let steps: Vec<Value> = shim
+            .published()
+            .await
+            .into_iter()
+            .filter(|(t, p)| t == "step" && p["id"] == id.as_str())
+            .map(|(_, p)| p)
+            .collect();
+        let kinds: Vec<&str> = steps.iter().filter_map(|p| p["kind"].as_str()).collect();
+        assert!(kinds.contains(&"tool_ok"), "{steps:?}");
+        assert!(kinds.contains(&"final"), "{steps:?}");
+        let tool_step = steps.iter().find(|p| p["kind"] == "tool_ok").unwrap();
+        assert_eq!(tool_step["tool"], "notify_send");
+
+        let got = shim
+            .call("goal_get", serde_json::json!({"id": id}))
+            .await
+            .unwrap();
+        assert_eq!(got["goal"]["status"], "completed");
+        assert_eq!(got["goal"]["final_answer"], "Done in the background.");
+    }
+
+    #[tokio::test]
+    async fn background_goal_can_be_cancelled_by_id() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply_value(serde_json::json!({"__hang__": true}))
+            .await;
+        let res = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "check the weather", "background": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "running");
+        // Visible to goal_get before the engine's first step.
+        let got = shim
+            .call("goal_get", serde_json::json!({"id": res["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(got["found"], true, "{got}");
+        for _ in 0..200 {
+            if !shim.ai_requests().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let cancelled = shim
+            .call("goal_cancel", serde_json::json!({"id": res["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(cancelled["cancelled"], true, "{cancelled}");
+        let changed = wait_for_published(&shim, |(t, p)| {
+            t == "changed" && p["id"] == res["id"] && p["op"] == "cancelled"
+        })
+        .await;
+        assert!(changed.is_some(), "cancelled event missing");
     }
 
     #[tokio::test]

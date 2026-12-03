@@ -37,13 +37,11 @@ actions, state persisted in `database`). Shipped as v0.1.0 — see README.md.
   the goal doc). Remaining Phase 2 (unscheduled): true multi-turn history —
   replaying assistant tool_use / tool_result blocks via an ai Message-blocks
   extension — only if models prove confused by the flat-text transcript.
-- **Background goals** — detach long goals from the caller: accept → run on
-  an internal task (calendar-style select branch) with progress events and
-  `goal_status` polling. Blocked on a real consumer needing >30 s goals
-  (the sync path already streams nothing).
+- **Background goals** — **shipped in 0.1.1**: `goal_start {background: true}`
+  returns `running` at once; the outcome arrives as `plugin.agent.changed`.
 - **Memory** — vector-db-backed long-term memory (facts between goals) —
   **shipped (v0.1.0, 2026-08-26)**.
-- **Streaming steps** — per-step events for webclient UIs.
+- **Streaming steps** — **shipped in 0.1.1** as `plugin.agent.step`.
 
 ## Known issues
 
@@ -77,8 +75,7 @@ actions, state persisted in `database`). Shipped as v0.1.0 — see README.md.
 
 ## Audit 2026-09-27 — next
 
-- **`goal_cancel {id}`** (AGT-10) — stop a running goal between steps; no
+- **`goal_cancel {id}`** (AGT-10, shipped) — stop a running goal between steps; no
   way to abort a runaway goal exists today short of restarting the plugin.
-- **Step events** — `plugin.agent.step {goal_id, n, tool, ok}` so
-  webclient/daemon/telegram can show progress (see "Streaming steps").
+- **Step events** — shipped in 0.1.1 (`plugin.agent.step {id, status, n, kind, tool?}`).
 - **Token/cost budgets** per goal and per day (AGT-06).
