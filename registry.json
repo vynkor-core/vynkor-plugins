@@ -402,6 +402,13 @@
         "signature": "e2061894a44351ade8d5a990df8a312deaf63ee2ed421f64d604a14504247d9597c5be340706c76302492c0608286e7f7c51b44bf202d1a9b8e5a092a85e760b",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.2": {
+        "archive_url": "dist/daemon/versions/0.2.2/daemon-0.2.2.zip",
+        "sha256": "0d37bbdbb7e5fc2415e530d28d768664c5a410570a8bc21d7cbbcb4a262fe913",
+        "signature": "29432d29dd84e319ec5969b00073cdc85bc95ea56ebfabffbafd153bf049b3c0b3db031168ea472a59e4cd2bdf2ae4d18a7af59fd5cffdc82c71d19d2d17200c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -864,6 +871,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.2": {
+        "archive_url": "dist/notify/versions/0.1.2/notify-0.1.2.zip",
+        "sha256": "3d6b69a8b950f8ebed7a14963f3e8b03e97cdc0520d0e657f4279d71751de0ad",
+        "signature": "85b2b97b9eb62b64defbb9ddfe70b250db3075bac88d4b4554af405603e62ede448b26992e33169312a85c882e9f1b8c1b813dde88d410b4fbc60faa53f3ff05",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -1267,6 +1284,17 @@
         "archive_url": "dist/telegram-bot/versions/0.2.1/telegram-bot-0.2.1.zip",
         "sha256": "47b7d0d0e52e502291ac4037c44653b7e9735985733de849e4b9ffb15311df09",
         "signature": "1dc00d6430c6f5d6629f9a0b4544bb758ea7310bca05fb3f35c9d2b07fc72fbb93f1b2399ec4162a9d28bab946ab63c071547cd56ba202d00b079f08a1f43c02",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0",
+          "agent": ">=0.0.0"
+        }
+      },
+      "0.2.2": {
+        "archive_url": "dist/telegram-bot/versions/0.2.2/telegram-bot-0.2.2.zip",
+        "sha256": "c1a1ab5def7efec238ff9ae970d3cba2e4c4d7b76a2028645255f60637b87e51",
+        "signature": "af32356d0e3d289f9d4734b8c28bd8bb20fbdd0343a9d5bc778d44ad4954926f531f8eac281aacfbb496c1d535e6b7fad8b1db81dee54f7330d00fd417c44907",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
