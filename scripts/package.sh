@@ -223,9 +223,16 @@ cp "$plugin_dir/Cargo.toml" "$src_root/"
 # Parse the dependency tables rather than grepping for `path =` — [lib] and
 # [[bin]] carry their own `path` keys (`src/lib.rs`), and a grep picks those
 # up and then fails claiming the plugin depends on its own source file.
-mapfile -t path_deps < <(
-  python3 - "$plugin_dir/Cargo.toml" <<'PY'
-import sys, tomllib
+# Parsed into a file, not a process substitution: a parser failure (Python
+# < 3.11 has no tomllib) must stop the release, not silently ship a src
+# archive without vendor/.
+path_deps_file=$(mktemp)
+python3 - "$plugin_dir/Cargo.toml" >"$path_deps_file" <<'PY'
+import sys
+try:
+    import tomllib
+except ImportError:  # Python < 3.11 (ubuntu 22.04 release image)
+    import tomli as tomllib
 with open(sys.argv[1], "rb") as fh:
     cargo = tomllib.load(fh)
 tables = ["dependencies", "dev-dependencies", "build-dependencies"]
@@ -242,7 +249,8 @@ for target in cargo.get("target", {}).values():
                 found.append(spec["path"])
 print("\n".join(sorted(set(found))))
 PY
-)
+mapfile -t path_deps <"$path_deps_file"
+rm -f "$path_deps_file"
 for rel in "${path_deps[@]:-}"; do
   [ -n "$rel" ] || continue
   dep_src="$plugin_dir/$rel"
