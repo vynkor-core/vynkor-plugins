@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "permissions": [
     "network",
     "secrets"
@@ -14,6 +14,12 @@
   "files": [
     "ai",
     "plugin.json"
+  ],
+  "requires": [
+    "network"
+  ],
+  "uses": [
+    "secrets"
   ],
   "actions": [
     {

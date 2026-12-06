@@ -1,6 +1,6 @@
 {
   "plugin_id": "github",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["PERMISSION_NETWORK", "PERMISSION_SECRETS"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,12 @@
   "binary": "github",
   "events": [],
   "files": ["github", "plugin.json"],
+  "requires": [
+    "network"
+  ],
+  "uses": [
+    "secrets"
+  ],
   "actions": [
     {
       "name": "gh_list_issues",

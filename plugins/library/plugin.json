@@ -1,6 +1,6 @@
 {
   "plugin_id": "library",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["PERMISSION_STORAGE", "PERMISSION_FILES_READ"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "library",
   "events": ["library_indexed"],
   "files": ["library", "plugin.json"],
+  "requires": [
+    "database"
+  ],
   "actions": [
     {
       "name": "library_scan",

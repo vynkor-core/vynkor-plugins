@@ -28,6 +28,8 @@ jobs:
         run: python3 scripts/check-action-docs.py
       - name: Check config_schema matches env vars read by code
         run: python3 scripts/check-config-schema.py
+      - name: Check every called plugin is a declared dependency
+        run: python3 scripts/check-requires.py
 
   test:
     name: Test plugins

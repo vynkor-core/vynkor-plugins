@@ -1,6 +1,6 @@
 {
   "plugin_id": "cloud-sync",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "PERMISSION_NETWORK",
     "PERMISSION_SECRETS"
@@ -18,6 +18,9 @@
   "requires": [
     "sync",
     "network"
+  ],
+  "uses": [
+    "secrets"
   ],
   "actions": [
     {
