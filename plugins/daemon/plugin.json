@@ -1,6 +1,6 @@
 {
   "plugin_id": "daemon",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "permissions": [
     "PERMISSION_AUDIO",
     "PERMISSION_EVENT_PUBLISH"
@@ -27,9 +27,8 @@
     "input",
     "mic",
     "sound",
-    "speech",
-    "stt",
-    "tts"
+    "stt@1",
+    "tts@1"
   ],
   "actions": [
     {

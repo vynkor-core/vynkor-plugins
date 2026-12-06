@@ -80,6 +80,11 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
   - `"uses": ["secrets", "tts"]`: **optional**. You degrade without it
     (vault-first secrets with an env fallback, voice replies off). Nothing
     is enforced at load; `vyn doctor` reports what is missing.
+  - When the actions you call belong to an interface (below), name the
+    interface in `uses` instead of plugins: `"uses": ["stt@1", "tts@1"]`.
+    Any plugin that implements it satisfies the dependency (`tts` or
+    `speech`), so `vyn doctor` stays quiet on a machine that runs only one
+    of them. `requires` names plugins only: the kernel starts those first.
 
   `scripts/check-requires.py` (CI) finds every string literal in your
   non-test source that names another plugin's action and fails when its

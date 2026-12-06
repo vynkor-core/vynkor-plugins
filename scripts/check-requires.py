@@ -11,6 +11,11 @@ declares itself are skipped (speech and stt both declare stt_*), and so are
 plugins in EXEMPT, whose calls are chosen at runtime (agent runs whatever
 tools the operator grants).
 
+A `uses` entry may name an interface instead of a plugin (`"tts@1"`, from
+scripts/interfaces/): it covers every action of that interface, whichever
+plugin implements it (tts or speech). `requires` names plugins only: the
+kernel starts those first, so it needs an id.
+
 Prints the line to add for every violation and exits 1. See vynkor
 docs/FOUNDATION.md, FND-02.
 """
@@ -32,6 +37,14 @@ def action_names(manifest):
             yield name
 
 
+def load_interfaces():
+    out = {}
+    for f in sorted((ROOT / "scripts" / "interfaces").glob("*.json")):
+        i = json.loads(f.read_text(encoding="utf-8"))
+        out[f"{i['name']}@{i['version']}"] = set(i["actions"])
+    return out
+
+
 def non_test_source(path):
     text = path.read_text(encoding="utf-8")
     # unit tests sit at the end of the file behind #[cfg(test)]
@@ -48,16 +61,20 @@ def main():
         for name in action_names(m):
             owners.setdefault(name, set()).add(slug)
 
+    interfaces = load_interfaces()
     failures = 0
     for slug, m in manifests.items():
         if slug in EXEMPT:
             continue
         own = set(action_names(m))
         declared = set(m.get("requires", [])) | set(m.get("uses", []))
+        covered = set()
+        for ref in declared:
+            covered |= interfaces.get(ref, set())
         calls = {}
         for src in sorted((ROOT / "plugins" / slug / "src").rglob("*.rs")):
             for name in LITERAL.findall(non_test_source(src)):
-                if name in own:
+                if name in own or name in covered:
                     continue
                 for owner in owners.get(name, ()):
                     if owner != slug:
@@ -72,8 +89,19 @@ def main():
                 f'uses it: add "{owner}" to "requires" (hard) or "uses" '
                 f"(optional) in plugins/{slug}/plugin.json"
             )
+        for dep in sorted(m.get("requires", [])):
+            if "@" in dep:
+                failures += 1
+                print(
+                    f"{slug}: requires {dep}: requires names plugins only "
+                    f"(the kernel starts them first); put interfaces in uses"
+                )
         for dep in sorted(declared):
-            if dep not in manifests:
+            if "@" in dep:
+                if dep not in interfaces:
+                    failures += 1
+                    print(f"{slug}: uses {dep}, which is not an interface in scripts/interfaces/")
+            elif dep not in manifests:
                 failures += 1
                 print(f"{slug}: declares dependency {dep}, which is not a plugin here")
     if failures:
