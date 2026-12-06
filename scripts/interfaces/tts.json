@@ -1,0 +1,6 @@
+{
+  "name": "tts",
+  "version": 1,
+  "description": "Text to speech: synthesize to audio, speak through sound (whole or streamed), list voices.",
+  "actions": ["tts_speak", "tts_speak_stream", "tts_synthesize", "tts_voices"]
+}

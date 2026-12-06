@@ -86,6 +86,16 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
   plugin is in neither list. `agent` is exempt: its calls are chosen at
   runtime.
 
+- Sharing action names with another plugin (FND-01): only through an
+  **interface**. `speech` declares the same `stt_*` / `tts_*` actions as
+  `stt` and `tts`, so all three say `"implements": ["stt@1"]` (and/or
+  `"tts@1"`). The kernel refuses calls to a shared action until the
+  operator picks one with `providers: {stt: speech}`, or the caller sets
+  `target_plugin`. Interfaces are defined in vynkor-wire `interfaces/`
+  (copied to `scripts/interfaces/`); `scripts/check-interfaces.py` (CI)
+  fails when two plugins declare the same action outside an interface they
+  both implement.
+
 ## 3. Testing against a fake kernel
 
 `UnixStream::pair()` + `VynkorClient::from_stream` on both ends drives the

@@ -1,6 +1,6 @@
 {
   "plugin_id": "tts",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "network",
     "PERMISSION_AUDIO_STREAM",
@@ -20,6 +20,9 @@
   "uses": [
     "network",
     "secrets"
+  ],
+  "implements": [
+    "tts@1"
   ],
   "actions": [
     {

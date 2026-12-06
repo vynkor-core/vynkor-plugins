@@ -1,6 +1,6 @@
 {
   "plugin_id": "speech",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": [
     "PERMISSION_AUDIO_STREAM",
     "PERMISSION_EVENT_PUBLISH",
@@ -17,6 +17,10 @@
   "files": [
     "speech",
     "plugin.json"
+  ],
+  "implements": [
+    "stt@1",
+    "tts@1"
   ],
   "actions": [
     {

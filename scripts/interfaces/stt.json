@@ -1,0 +1,6 @@
+{
+  "name": "stt",
+  "version": 1,
+  "description": "Speech to text: one-shot transcription, model listing and the streaming listen session fed by mic.",
+  "actions": ["stt_listen_start", "stt_listen_stop", "stt_models", "stt_transcribe"]
+}
