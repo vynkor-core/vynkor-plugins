@@ -96,6 +96,13 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
   fails when two plugins declare the same action outside an interface they
   both implement.
 
+- Declare a `<slug>_status` action (dashes become underscores, FND-08).
+  `vyn status` calls it with a 3 s timeout for its HEALTH column. Answer
+  `{"ok": true, "version": "0.1.0", "checks": [{"name": "db", "ok": true,
+  "detail": ""}]}`; `"ok": false` or a failing check shows as degraded with
+  the first failing check's detail. Keep it cheap: no network calls that
+  can hang. `scripts/check-status.py` (CI) requires it for new plugins.
+
 ## 3. Testing against a fake kernel
 
 `UnixStream::pair()` + `VynkorClient::from_stream` on both ends drives the
