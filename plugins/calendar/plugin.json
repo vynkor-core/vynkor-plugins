@@ -1,6 +1,6 @@
 {
   "plugin_id": "calendar",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
@@ -18,6 +18,9 @@
   ],
   "requires": [
     "database"
+  ],
+  "uses": [
+    "notify"
   ],
   "actions": [
     {

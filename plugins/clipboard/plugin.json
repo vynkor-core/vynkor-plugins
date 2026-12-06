@@ -1,6 +1,6 @@
 {
   "plugin_id": "clipboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["clipboard", "PERMISSION_STORAGE"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "clipboard",
   "events": [],
   "files": ["clipboard", "plugin.json"],
+  "uses": [
+    "database"
+  ],
   "actions": [
     {
       "name": "clipboard_read",

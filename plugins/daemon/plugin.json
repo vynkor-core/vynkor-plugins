@@ -1,6 +1,6 @@
 {
   "plugin_id": "daemon",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": [
     "PERMISSION_AUDIO",
     "PERMISSION_EVENT_PUBLISH"
@@ -21,6 +21,15 @@
   "files": [
     "daemon",
     "plugin.json"
+  ],
+  "uses": [
+    "agent",
+    "input",
+    "mic",
+    "sound",
+    "speech",
+    "stt",
+    "tts"
   ],
   "actions": [
     {

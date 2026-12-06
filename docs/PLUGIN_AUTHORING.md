@@ -72,6 +72,19 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
 - `ActionRequest.caller_plugin_id` is stamped by the kernel from the
   authenticated sender (inbound value discarded). `database` namespaces
   storage per caller, so a wrapper plugin gets a private namespace free.
+- Declare every plugin whose actions you call (FND-02):
+  - `"requires": ["database"]`: **hard**. The plugin cannot work without
+    it. The kernel starts it first and refuses to load your plugin when it
+    is not configured, so the operator gets a clear reason at boot instead
+    of every call failing later.
+  - `"uses": ["secrets", "tts"]`: **optional**. You degrade without it
+    (vault-first secrets with an env fallback, voice replies off). Nothing
+    is enforced at load; `vyn doctor` reports what is missing.
+
+  `scripts/check-requires.py` (CI) finds every string literal in your
+  non-test source that names another plugin's action and fails when its
+  plugin is in neither list. `agent` is exempt: its calls are chosen at
+  runtime.
 
 ## 3. Testing against a fake kernel
 

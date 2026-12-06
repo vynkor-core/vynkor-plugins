@@ -1,6 +1,6 @@
 {
   "plugin_id": "home",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": [
     "PERMISSION_HOME",
     "PERMISSION_NETWORK",
@@ -17,6 +17,10 @@
   "files": [
     "home",
     "plugin.json"
+  ],
+  "uses": [
+    "mqtt",
+    "secrets"
   ],
   "actions": [
     {

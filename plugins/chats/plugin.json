@@ -1,6 +1,6 @@
 {
   "plugin_id": "chats",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -14,6 +14,11 @@
   "files": [
     "chats",
     "plugin.json"
+  ],
+  "uses": [
+    "agent",
+    "ai",
+    "vector-db"
   ],
   "actions": [
     {
