@@ -1,6 +1,6 @@
 {
   "plugin_id": "notify",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "PERMISSION_NOTIFY",
     "PERMISSION_NETWORK"
@@ -16,8 +16,7 @@
     "plugin.json"
   ],
   "uses": [
-    "speech",
-    "tts"
+    "tts@1"
   ],
   "actions": [
     {
