@@ -11,8 +11,6 @@
 #   cargo build --release -p ai-plugin
 # NOTE: the binary lands in <root>/target/release/, NOT
 # plugins/<name>/target/release/ — scripts/package.sh knows this.
-#
-# scripts/vyn-act is deliberately NOT a member (standalone dev tool).
 
 [workspace]
 resolver = "2"
@@ -22,7 +20,7 @@ resolver = "2"
 # graph. plugins/network is out too: it was pinned to different
 # vynkor-sdk/wire versions than the rest. Everything now uses vynkor-sdk
 # 0.0.7 / vynkor-wire 0.0.5, so it could join the workspace (as mqtt did).
-# examples/, reference/ and scripts/vyn-* are standalone crates (own lock).
+# examples/, reference/ and scripts/vyn-ask are standalone crates (own lock).
 # They keep building standalone into their own target/.
 exclude = [
     "plugins/database",
@@ -32,7 +30,6 @@ exclude = [
     "plugins/network",
     "examples/ping-pong-rs",
     "reference/gated-write",
-    "scripts/vyn-act",
     "scripts/vyn-ask",
 ]
 members = [

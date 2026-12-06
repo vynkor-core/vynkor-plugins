@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "daemon-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "notify-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "telegram-bot-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

@@ -1,6 +1,6 @@
 {
   "plugin_id": "telegram-bot",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "permissions": [
     "PERMISSION_NETWORK",
     "PERMISSION_SECRETS"
@@ -21,9 +21,8 @@
   ],
   "uses": [
     "secrets",
-    "speech",
-    "stt",
-    "tts"
+    "stt@1",
+    "tts@1"
   ],
   "actions": [
     {

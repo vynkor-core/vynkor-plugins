@@ -17,8 +17,9 @@
 # 0.1.4+). Your real
 # ~/.config/vyn is never read or touched.
 #
-# Kernel binary: $VYN_BIN or ~/.local/bin/vyn. Action client: $VYN_ACT,
-# ~/.local/bin/vyn-act, or scripts/vyn-act built on first use.
+# Kernel binary: $VYN_BIN or ~/.local/bin/vyn (>= 0.1.6). `act` runs
+# `vyn call` of that binary; VYN_CALL_PERMISSIONS="secrets network" adds
+# permissions beyond the one the provider declares for the action.
 #
 # Example:
 #   scripts/test-kernel.sh up z home mqtt -e mqtt:MQTT_PLUGIN_BROKER_HOST=127.0.0.1
@@ -35,16 +36,6 @@ die() { echo "test-kernel: $*" >&2; exit 1; }
 dir_of() {
   [[ $1 =~ ^[a-z0-9_-]+$ ]] || die "NAME must be [a-z0-9_-]+"
   echo "/tmp/vyn-$1"
-}
-
-act_bin() {
-  if [ -n "${VYN_ACT:-}" ]; then echo "$VYN_ACT"; return; fi
-  if [ -x "$HOME/.local/bin/vyn-act" ]; then echo "$HOME/.local/bin/vyn-act"; return; fi
-  cargo build -q --release --manifest-path "$ROOT/scripts/vyn-act/Cargo.toml" >&2
-  local t
-  t=$(cargo metadata -q --format-version 1 --no-deps --manifest-path "$ROOT/scripts/vyn-act/Cargo.toml" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
-  echo "$t/release/vyn-act"
 }
 
 # Builds plugin $1 and copies binary + plugin.json to $2/bin/$1/.
@@ -150,8 +141,10 @@ EOF
     T=$(dir_of "$1")
     [ -S "$T/vyn.sock" ] || die "$1 is not up"
     params=${3:-'{}'}
-    VYN_SOCKET_PATH="$T/vyn.sock" "$(act_bin)" "$2" "$params" "${4:-10000}" </dev/null
-    echo
+    perms=()
+    for p in ${VYN_CALL_PERMISSIONS:-}; do perms+=(--permission "$p"); done
+    # Exit status is vyn call's: 0 only when the action answered OK.
+    "$VYN_BIN" call -c "$T/config.yaml" -t "${4:-10000}" "${perms[@]}" "$2" "$params" </dev/null
     ;;
   logs)
     T=$(dir_of "${1:?usage: logs NAME [LINES]}")

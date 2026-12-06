@@ -6,7 +6,7 @@
 # Usage: scripts/smoke-voice.sh [--no-llm] [--min-plugins N]
 #   --no-llm      skip the chat_completion check (gateway flake shouldn't
 #                 fail an otherwise-green local stack)
-# Requires: curl, jq, python3; vyn-act (built on demand via cargo).
+# Requires: curl, jq, python3; vyn >= 0.1.6 (`vyn call`).
 set -uo pipefail
 
 CONFIG="${CONFIG:-$HOME/.config/vyn/config.yaml}"
@@ -21,25 +21,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ACT="$HOME/.local/bin/vyn-act"
-if [[ ! -x "$ACT" ]]; then
-    echo "==> building vyn-act"
-    (cd "$REPO/scripts/vyn-act" && cargo build --release) || exit 1
-    install -m 0755 "$REPO/scripts/vyn-act/target/release/vyn-act" "$HOME/.local/bin/"
-fi
-
-CACHE="$HOME/.local/state/vyn/act-token"
-if [[ -s "$CACHE" ]]; then
-    TOK=$(cat "$CACHE")
-else
-    TOK=$(cd "$(dirname "$CONFIG")" && vyn token mint --device vyn-act --ttl-seconds 31536000 \
-        --permissions "network,files_read,files_write,system,audio,notify,scheduler,browser,ipc_send,audio_stream,kernel_admin,event_publish,storage,secrets,clipboard,launch" | tail -1)
-fi
-# kernel >= 0.1.3: frame-MAC key is per plugin (HKDF of jwt_secret, plugin_id);
-# the master jwt_secret itself is rejected with "frame MAC invalid"
-JS=$(vyn token -c "$CONFIG" plugin-secret --plugin vyn-act)
-export VYN_JWT_TOKEN="$TOK" VYN_JWT_SECRET="$JS"
+vyn call --help >/dev/null 2>&1 || { echo "needs vyn >= 0.1.6 (vyn call) on PATH" >&2; exit 1; }
 
 FAILS=0
 check() { # name expected_substr cmd...
@@ -64,20 +46,12 @@ else
     FAILS=$((FAILS+1))
 fi
 
-# The kernel drops a disconnected plugin's registration asynchronously, so a
-# vyn-act started right after the previous one exits can hit "plugin already
-# registered: vyn-act" for a few hundred ms. Retry that one error only.
+# run ACTION [PARAMS_JSON|@FILE] [TIMEOUT_MS]. Each call registers as its own
+# vyn-cli-<pid>, so back-to-back calls don't collide.
 run() {
-    local out err i
-    err=$(mktemp)
-    for i in 1 2 3 4 5 6; do
-        out=$(timeout 60 vyn-act "$@" 2>"$err")
-        [[ "$out$(<"$err")" == *"plugin already registered"* ]] || break
-        sleep 0.3
-    done
-    cat "$err" >&2
-    rm -f "$err"
-    printf '%s\n' "$out"
+    local params="${2:-}" t="${3:-30000}"
+    [[ -n "$params" ]] || params='{}'
+    timeout $(( t / 1000 + 30 )) vyn call -c "$CONFIG" -t "$t" "$1" "$params"
 }
 
 echo "==> system plugin (routing sanity)"

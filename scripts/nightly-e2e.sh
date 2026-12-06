@@ -17,18 +17,9 @@ TK="$ROOT/scripts/test-kernel.sh"
 export WAIT_REGISTER=${WAIT_REGISTER:-8}
 export RUSTC_WRAPPER=${RUSTC_WRAPPER-}
 
-# The action client from this checkout (an installed one may predate
-# VYN_ACT_PERMISSIONS).
-if [ -z "${VYN_ACT:-}" ]; then
-  cargo build -q --release --manifest-path "$ROOT/scripts/vyn-act/Cargo.toml" || exit 1
-  VYN_ACT=$(cargo metadata -q --format-version 1 --no-deps --manifest-path "$ROOT/scripts/vyn-act/Cargo.toml" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release/vyn-act
-  export VYN_ACT
-fi
-
 # plugin | action | params | extra plugins, test-kernel args, and
-# act:VAR=VALUE env for the action client (e.g. VYN_ACT_PERMISSIONS for
-# permission-gated actions)
+# act:VAR=VALUE env for `test-kernel.sh act` (e.g. VYN_CALL_PERMISSIONS for
+# a permission the action's provider does not declare)
 # (notes/contacts/scheduler/automations/calendar keep their data in
 # `database` without declaring it in `requires`)
 CASES=$(cat <<'CASES'
@@ -45,7 +36,7 @@ rss         | rss_status       | {}            |
 network     | network_status   | {}            |
 agent       | tools_list       | {}            |
 chats       | chat_sessions_list | {}          | -e chats:CHATS_DATA_DIR=@DATA@/chats
-secrets     | secret_list      | {}            | -e secrets:SECRETS_PLUGIN_DATA_DIR=@DATA@/secrets -e secrets:SECRETS_PLUGIN_MASTER_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff act:VYN_ACT_PERMISSIONS=PERMISSION_SECRETS
+secrets     | secret_list      | {}            | -e secrets:SECRETS_PLUGIN_DATA_DIR=@DATA@/secrets -e secrets:SECRETS_PLUGIN_MASTER_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff act:VYN_CALL_PERMISSIONS=secrets
 CASES
 )
 
@@ -92,8 +83,7 @@ while IFS='|' read -r plugin action params extra; do
     echo "FAIL $plugin: kernel/plugin did not come up"; echo "$up" | tail -5
     fail=$((fail + 1)); failed+=("$plugin"); "$TK" down "$name" >/dev/null 2>&1; continue
   fi
-  out=$(env "${act_env[@]}" "$TK" act "$name" "$action" "$params" 20000 2>&1)
-  if grep -q "status=1 " <<<"$out"; then
+  if out=$(env "${act_env[@]}" "$TK" act "$name" "$action" "$params" 20000 2>&1); then
     echo "ok   $plugin $action"
     pass=$((pass + 1))
   else
