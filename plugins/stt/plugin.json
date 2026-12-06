@@ -1,6 +1,6 @@
 {
   "plugin_id": "stt",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": [
     "network",
     "secrets",
@@ -16,6 +16,10 @@
   "files": [
     "stt",
     "plugin.json"
+  ],
+  "uses": [
+    "network",
+    "secrets"
   ],
   "actions": [
     {

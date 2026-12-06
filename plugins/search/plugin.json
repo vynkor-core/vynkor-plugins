@@ -1,6 +1,6 @@
 {
   "plugin_id": "search",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["network", "secrets"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,12 @@
   "binary": "search",
   "events": [],
   "files": ["search", "plugin.json"],
+  "requires": [
+    "network"
+  ],
+  "uses": [
+    "secrets"
+  ],
   "actions": [
     {
       "name": "web_search",

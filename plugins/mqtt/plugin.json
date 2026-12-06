@@ -1,6 +1,6 @@
 {
   "plugin_id": "mqtt",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "permissions": ["PERMISSION_NETWORK", "PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "mqtt",
   "events": [],
   "files": ["mqtt", "plugin.json"],
+  "uses": [
+    "secrets"
+  ],
   "actions": [
     {
       "name": "mqtt_connect",

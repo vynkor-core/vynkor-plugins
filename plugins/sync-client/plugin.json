@@ -1,6 +1,6 @@
 {
   "plugin_id": "sync-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "permissions": ["PERMISSION_SCHEDULER", "PERMISSION_IPC_SEND"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "sync-client",
   "events": ["plugin.sync.sync.delta"],
   "files": ["sync-client", "plugin.json"],
+  "requires": [
+    "sync"
+  ],
   "actions": [
     {
       "name": "sync_client_get_state",

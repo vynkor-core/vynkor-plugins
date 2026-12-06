@@ -1,6 +1,6 @@
 {
   "plugin_id": "email",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": ["secrets"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -9,6 +9,9 @@
   "binary": "email",
   "events": [],
   "files": ["email", "plugin.json"],
+  "uses": [
+    "secrets"
+  ],
   "actions": [
     {
       "name": "email_send",

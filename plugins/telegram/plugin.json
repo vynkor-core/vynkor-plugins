@@ -1,7 +1,7 @@
 {
   "plugin_id": "telegram",
   "name": "Telegram",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Full Telegram MTProto user-client for vynkor — N-account, agent delegate. Read/write/search from personal and corporate accounts.",
   "author": "vynkor-core",
   "license": "MIT",
@@ -19,6 +19,9 @@
     "PERMISSION_STORAGE",
     "PERMISSION_SECRETS",
     "PERMISSION_EVENT_PUBLISH"
+  ],
+  "uses": [
+    "secrets"
   ],
   "actions": [
     {
