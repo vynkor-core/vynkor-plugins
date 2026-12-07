@@ -72,6 +72,12 @@ impl SyncClientHandler {
     }
 
     async fn handle_action(&self, action: &str, params_json: &[u8]) -> Result<Vec<u8>, String> {
+        if action == "sync_client_status" {
+            return serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .map_err(|e| e.to_string());
+        }
         let _req = request::parse_request(action, params_json)?;
         let mirror = self.mirror.read().await;
         serde_json::to_vec(&*mirror).map_err(|e| format!("failed to encode response: {e}"))
@@ -90,7 +96,7 @@ impl ConcurrentHandler for SyncClientHandler {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             permissions: vec!["PERMISSION_SCHEDULER".into(), "PERMISSION_IPC_SEND".into()],
-            actions: vec!["sync_client_get_state".into()],
+            actions: vec!["sync_client_get_state".into(), "sync_client_status".into()],
             action_specs: vynkor_plugin_manifest::action_specs(),
             events: vec!["plugin.sync.sync.delta".into()],
             // caller side of the shared contract: this plugin invokes the

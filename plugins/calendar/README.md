@@ -25,6 +25,7 @@ delivery through the [`notify`](../notify/) plugin's gated `notify_send`).
 | `event_upcoming` | `{limit?, horizon_days?, tag?}` | `{events: [...]}` |
 | `calendar_ics_import` | `{ics_base64}` | `{imported, updated, parsed, window_days, event_ids}` |
 | `calendar_ics_export` | `{}` | `{ics_base64}` |
+| `calendar_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 An event document:
 

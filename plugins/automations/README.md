@@ -16,6 +16,7 @@ event deliveries; actions are kernel-routed action calls.
 | `rule_enable` | `{id, enabled}` | `{id, enabled}` |
 | `rule_history` | `{id}` | `{id, fire_count, last_error, fires[]}` last 10, newest first |
 | `rule_test` | `{id \| rule, payload, event_type?}` | `{would_fire, trigger_matches, subscribed, enabled, conditions_hold, cooldown_ok, requires_confirmation, actions[{target_action, params \| error}]}` — dispatches nothing |
+| `automations_status` | — | `{ok, version}` — health check for `vyn status` |
 
 - **Trigger** — a kernel event type, or a family with `*`
   (`plugin.presence.*`; `*` alone is refused). It must be covered by the

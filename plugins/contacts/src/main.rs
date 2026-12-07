@@ -25,12 +25,13 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "contacts";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 6] = [
     "contact_create",
     "contact_get",
     "contact_list",
     "contact_update",
     "contact_delete",
+    "contacts_status",
 ];
 
 fn manifest() -> PluginManifest {

@@ -144,6 +144,12 @@ pub async fn handle_action(
     action: &str,
     params_json: &[u8],
 ) -> Result<ActionResult, String> {
+    if action == "calendar_status" {
+        return Ok(ActionResult {
+            data: serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            event: None,
+        });
+    }
     let req = request::parse_request(action, params_json)?;
     let db = store::Db::new(rpc, config.db_timeout_ms);
     match req {

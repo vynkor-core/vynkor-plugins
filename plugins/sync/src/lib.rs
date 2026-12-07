@@ -43,6 +43,7 @@ impl ConcurrentHandler for SyncHandler {
                 "sync_get".into(),
                 "sync_set".into(),
                 "sync_del".into(),
+                "sync_status".into(),
             ],
             action_specs: vynkor_plugin_manifest::action_specs(),
             events: vec![DELTA_EVENT_TYPE.into()],

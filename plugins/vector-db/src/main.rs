@@ -30,6 +30,7 @@ fn manifest() -> PluginManifest {
             "vec_list".into(),
             "vec_stats".into(),
             "vec_embed".into(),
+            "vector_db_status".into(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()

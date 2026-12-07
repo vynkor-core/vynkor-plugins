@@ -39,6 +39,7 @@ impl ConcurrentHandler for Handler {
                 "fs_mkdir".into(),
                 "fs_rename".into(),
                 "fs_move".into(),
+                "filesystem_status".into(),
             ],
             action_specs: vynkor_plugin_manifest::action_specs(),
             ..Default::default()

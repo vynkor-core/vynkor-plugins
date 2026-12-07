@@ -49,6 +49,7 @@ fn manifest() -> PluginManifest {
             "stt_models".to_string(),
             "stt_listen_start".to_string(),
             "stt_listen_stop".to_string(),
+            "stt_status".to_string(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
@@ -67,6 +68,15 @@ async fn handle_action_request(
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
     let reply = match req.action.as_str() {
+        "stt_status" => ActionResponse {
+            action_id: req.action_id,
+            status: ActionStatus::ActionOk as i32,
+            data_json: serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .unwrap_or_default(),
+            error: String::new(),
+        },
         "stt_transcribe" => match handler::handle_stt_transcribe(client, &req.params_json).await {
             Ok(data_json) => ActionResponse {
                 action_id: req.action_id,

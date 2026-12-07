@@ -7,8 +7,8 @@ has `"ok": false`, `"healthy": false` or a `checks` entry with `"ok": false`
 (`{"ok": bool, "version": "...", "checks": [{"name", "ok", "detail"}]}`).
 See vynkor docs/FOUNDATION.md, FND-08.
 
-LEGACY lists plugins that predate the rule. It may only shrink: a plugin
-in it that declares the action fails the check until it is removed here.
+LEGACY lists plugins that predate the rule; empty since every plugin got
+one (2026-12-07). Adding a name back needs a reason in the commit message.
 """
 
 import json
@@ -16,12 +16,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LEGACY = {
-    "agent", "ai", "automations", "calendar", "chats", "clipboard",
-    "contacts", "email", "filesystem", "github", "indexer", "launcher",
-    "library", "notes", "notify", "scheduler", "search", "secrets", "stt",
-    "sync", "sync-client", "system", "telegram-bot", "tts", "vector-db",
-}
+LEGACY: set[str] = set()
 
 
 def main():

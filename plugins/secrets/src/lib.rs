@@ -34,6 +34,7 @@ impl ConcurrentHandler for handler::Handler {
                 "secret_get".into(),
                 "secret_delete".into(),
                 "secret_list".into(),
+                "secrets_status".into(),
             ],
             action_specs: vynkor_plugin_manifest::action_specs(),
             ..Default::default()

@@ -64,6 +64,7 @@ resulting reading, not an echo of the request.
 | `sys_lock` | — | `{ ok }` — ScreenSaver first, logind broadcast fallback |
 | `sys_power_profile` | — | `{ profile, available: [...] }` |
 | `sys_power_profile_set` | `profile`: `performance`\|`balanced`\|`power-saver` | `{ profile, available }` after the switch |
+| `system_status` | — | `{ok, version}` — health check for `vyn status` |
 
 ## Error taxonomy
 

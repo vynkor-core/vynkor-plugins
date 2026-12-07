@@ -25,7 +25,7 @@ fn manifest() -> PluginManifest {
         // callers of a gated action to hold its permission too (matches
         // plugin.json `permissions`; Manifest v2 per-action model).
         permissions: vec!["PERMISSION_NETWORK".into(), "PERMISSION_SECRETS".into()],
-        actions: vec!["web_search".to_string()],
+        actions: vec!["web_search".to_string(), "search_status".to_string()],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
     }
@@ -43,6 +43,15 @@ async fn handle_action_request(
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
     let reply = match req.action.as_str() {
+        "search_status" => ActionResponse {
+            action_id: req.action_id,
+            status: ActionStatus::ActionOk as i32,
+            data_json: serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .unwrap_or_default(),
+            error: String::new(),
+        },
         "web_search" => match handler::handle_web_search(client, &req.params_json).await {
             Ok(data_json) => ActionResponse {
                 action_id: req.action_id,

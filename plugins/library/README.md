@@ -14,6 +14,7 @@ Thin schema over `database` (like `notes`/`contacts`): entries are `library:<id>
 | `library_random` | `{kind?, count?1..20}` | `{results: [entry...]}` |
 | `library_recent` | `{kind?, limit?1..100}` | `{results: [entry...]}` |
 | `library_stats` | — | `{total, by_kind: {audio,photo,video,other}, last_scan_ms}` |
+| `library_status` | — | `{ok, version}` — health check for `vyn status` |
 
 Entry:
 ```json

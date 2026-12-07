@@ -85,6 +85,10 @@ impl Handler {
         params_json: &[u8],
     ) -> Result<Vec<u8>, String> {
         match action {
+            "secrets_status" => serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .map_err(|e| e.to_string()),
             "secret_set" => self.secret_set(caller_plugin_id, params_json).await,
             "secret_get" => self.secret_get(caller_plugin_id, params_json).await,
             "secret_delete" => self.secret_delete(caller_plugin_id, params_json).await,

@@ -77,6 +77,7 @@ fn manifest() -> PluginManifest {
             "list_agents".to_string(),
             "refresh_models".to_string(),
             "usage_stats".to_string(),
+            "ai_status".to_string(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
@@ -120,6 +121,10 @@ async fn handle_action_request(
         }
     }
     let outcome = match req.action.as_str() {
+        "ai_status" => serde_json::to_vec(
+            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+        )
+        .map_err(|e| e.to_string()),
         "chat_completion" => {
             let meta = handler::CallMeta::new(&req.caller_plugin_id, &req.params_json);
             handler::handle_chat_completion(caller, &meta, &req.params_json, db).await

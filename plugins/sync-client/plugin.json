@@ -1,6 +1,6 @@
 {
   "plugin_id": "sync-client",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": ["PERMISSION_SCHEDULER", "PERMISSION_IPC_SEND"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -34,6 +34,32 @@
         },
         "required": ["version", "state"],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "sync_client_status",
+      "description": "Plugin health check for `vyn status`: {ok, version}. Answers while the plugin runs. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "version"
+        ],
+        "additionalProperties": true
       }
     }
   ],

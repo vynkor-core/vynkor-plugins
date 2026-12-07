@@ -19,7 +19,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "automations";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     "rule_set",
     "rule_get",
     "rule_list",
@@ -27,6 +27,7 @@ const ACTIONS: [&str; 7] = [
     "rule_enable",
     "rule_history",
     "rule_test",
+    "automations_status",
 ];
 
 /// Permissions the operator lets rule actions use, on top of the two this
@@ -98,6 +99,9 @@ struct Handler(Arc<Engine>);
 #[async_trait]
 impl vynkor_plugin_runtime::Handler for Handler {
     async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        if action == "automations_status" {
+            return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
+        }
         self.0.handle(request::parse_request(action, params)?).await
     }
 }
@@ -164,7 +168,10 @@ mod tests {
 
     #[test]
     fn grants_extend_the_manifest() {
-        std::env::set_var("AUTOMATIONS_PLUGIN_GRANTS", "network, PERMISSION_HOME,network");
+        std::env::set_var(
+            "AUTOMATIONS_PLUGIN_GRANTS",
+            "network, PERMISSION_HOME,network",
+        );
         assert_eq!(
             granted_permissions(),
             [

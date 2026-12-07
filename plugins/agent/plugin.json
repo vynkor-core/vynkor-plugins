@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -633,6 +633,32 @@
           "ids"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "agent_status",
+      "description": "Plugin health check for `vyn status`: {ok, version}. Answers while the plugin runs. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "version"
+        ],
+        "additionalProperties": true
       }
     }
   ],
