@@ -12,12 +12,13 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "clipboard";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 6] = [
     "clipboard_read",
     "clipboard_write",
     "clipboard_providers",
     "clipboard_history",
     "clipboard_clear",
+    "clipboard_status",
 ];
 
 fn manifest() -> PluginManifest {
@@ -60,6 +61,9 @@ async fn handle_action(
     params_json: &[u8],
 ) -> Result<Value, String> {
     match action {
+        "clipboard_status" => {
+            Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+        }
         "clipboard_read" => {
             let h_cfg = handler::Config {
                 timeout_ms: config.timeout_ms,

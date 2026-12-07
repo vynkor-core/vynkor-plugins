@@ -55,6 +55,7 @@ fn manifest() -> PluginManifest {
             "tts_voices".to_string(),
             "tts_speak".to_string(),
             "tts_speak_stream".to_string(),
+            "tts_status".to_string(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ipc_targets,
@@ -74,6 +75,15 @@ async fn handle_action_request(
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
     let reply = match req.action.as_str() {
+        "tts_status" => ActionResponse {
+            action_id: req.action_id,
+            status: ActionStatus::ActionOk as i32,
+            data_json: serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .unwrap_or_default(),
+            error: String::new(),
+        },
         "tts_synthesize" => match handler::handle_tts_synthesize(client, &req.params_json).await {
             Ok(data_json) => ActionResponse {
                 action_id: req.action_id,

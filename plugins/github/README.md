@@ -12,6 +12,7 @@ No inbound webhook, no local clone. The plugin is a caller of `network` (T-19), 
 | `gh_list_prs` | `{repo, state?("open"/"closed"/"all"), limit?1..100, pat_env?}` | `{prs: [...]}` |
 | `gh_create_issue` | `{repo, title 1..256, body?≤10000, pat_env?}` | `{issue: {...}}` |
 | `gh_list_runs` | `{repo, branch?, limit?1..100, pat_env?}` | `{runs: [...]}` |
+| `github_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 - `repo` is `owner/repo` (trimmed, `must contain '/'`, ≤200 bytes). `state` defaults to `open`, `limit` defaults vary (`20` for issues/PRs, `10` for runs), all clamped server-side.
 - Pagination is `per_page` only (no cursor) — ask the agent to page with successive calls if needed.

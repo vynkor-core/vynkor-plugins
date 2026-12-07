@@ -9,6 +9,7 @@ vCard-ish contact store as a thin schema over `database`.
 | `contact_list` | `{query?, tag?, limit?, offset?}` | `{contacts: [...], total}` |
 | `contact_update` | `{id, name?, email?, phone?, notes?, tags?}` | `{updated, contact}` |
 | `contact_delete` | `{id}` | `{deleted}` |
+| `contacts_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 `query` is case-insensitive substring over `name/email/phone/notes`. Publishes `plugin.contacts.changed` `{op: created|updated|deleted, id}` best-effort after response, same contract as `notes`.
 

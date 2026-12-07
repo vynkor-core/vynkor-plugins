@@ -50,6 +50,7 @@ cleanup, compaction of old unused sessions and a monthly review for the owner.
 | `chat_review_apply` | `id, accept:[key], exclude?:[session_id]` | `{deleted, compressed, skipped, rev}` |
 | `chat_recall` | `vector, model, exclude_session_id?, top_k?(3, max 10), min_score?` | `{hits:[{session_id, title, summary, at, score}]}` |
 | `chat_sync` | `since_rev, limit?` | `{changes, rev, more, review_pending, reset}` |
+| `chats_status` | — | `{ok, version}` — health check for `vyn status` |
 
 Times are unix milliseconds from the host clock (client time is never
 accepted); ids are ULIDs. `kind` is `chat` (never times out) or `voice`

@@ -30,11 +30,12 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "scheduler";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 4] = [
+const ACTIONS: [&str; 5] = [
     "schedule_set",
     "schedule_get",
     "schedule_list",
     "schedule_delete",
+    "scheduler_status",
 ];
 
 fn manifest() -> PluginManifest {

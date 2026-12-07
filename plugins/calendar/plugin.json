@@ -1,6 +1,6 @@
 {
   "plugin_id": "calendar",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
@@ -416,6 +416,32 @@
           "ics_base64"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "calendar_status",
+      "description": "Plugin health check for `vyn status`: {ok, version}. Answers while the plugin runs. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "version"
+        ],
+        "additionalProperties": true
       }
     }
   ],

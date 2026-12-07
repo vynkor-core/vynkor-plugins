@@ -16,6 +16,7 @@ INDEXER_PLUGIN_ROOTS ─walk─▶ changed files ─extract─▶ chunks ─vec_
 | `index_search` | low | best passages for a natural-language query: path, title, score, text; optional `path_prefix` |
 | `index_status` | low | roots, files and passages indexed, scan running, last scan counts, recent errors |
 | `index_rescan` | medium | scan now in the background (`full: true` re-embeds everything) |
+| `indexer_status` | low | alias of `index_status`, for `vyn status` |
 
 ## How it works
 

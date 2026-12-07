@@ -10,11 +10,12 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "github";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 4] = [
+const ACTIONS: [&str; 5] = [
     "gh_list_issues",
     "gh_create_issue",
     "gh_list_prs",
     "gh_list_runs",
+    "github_status",
 ];
 
 fn manifest() -> PluginManifest {

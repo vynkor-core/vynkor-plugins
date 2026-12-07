@@ -26,6 +26,7 @@ pub const ACTIONS: &[&str] = &[
     "launch_command",
     "launch_list",
     "launch_providers",
+    "launcher_status",
 ];
 
 #[derive(Debug)]
@@ -148,6 +149,9 @@ impl<L: Launcher> LauncherPlugin<L> {
         params_json: &[u8],
     ) -> Result<serde_json::Value, LauncherError> {
         match action {
+            "launcher_status" => {
+                Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+            }
             "launch" => {
                 let (_, provider, args, _) =
                     request::parse_launch(params_json).map_err(LauncherError::BadParams)?;

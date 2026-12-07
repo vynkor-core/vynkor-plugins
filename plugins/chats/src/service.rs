@@ -60,6 +60,9 @@ impl Service {
 
     pub async fn handle(&self, action: &str, params: &[u8], now: i64) -> Result<Value, String> {
         match action {
+            "chats_status" => {
+                Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+            }
             "chat_search" => {
                 let r = if self.cfg.semantic {
                     self.hybrid_search(request::parse(action, params)?).await?

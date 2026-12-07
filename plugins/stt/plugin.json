@@ -1,6 +1,6 @@
 {
   "plugin_id": "stt",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": [
     "network",
     "secrets",
@@ -289,6 +289,32 @@
           ],
           "additionalProperties": false
         }
+      }
+    },
+    {
+      "name": "stt_status",
+      "description": "Plugin health check for `vyn status`: {ok, version}. Answers while the plugin runs. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "version"
+        ],
+        "additionalProperties": true
       }
     }
   ],

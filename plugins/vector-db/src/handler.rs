@@ -450,6 +450,9 @@ impl Handler {
         rpc: Option<Rpc>,
         embed_cfg: Option<&EmbedConfig>,
     ) -> Result<Value, String> {
+        if action == "vector_db_status" {
+            return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
+        }
         sanitize_caller_id(caller_plugin_id)?;
         let req = parse_request(action, params_json)?;
 

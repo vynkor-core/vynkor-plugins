@@ -121,6 +121,7 @@ Cloud (без Ollama) — то же, но base_url/api_key_env указываю�
 | `vec_delete` | `{collection, id}` | `{deleted}` |
 | `vec_list` | `{prefix?}` | `{collections: [...]}` |
 | `vec_stats` | `{collection}` | `{count, dim}` |
+| `vector_db_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 - `vec_upsert` requires at least one of `text` or `vector`. If `vector` is given it is L2-normalized and must match the collection's existing `dim` (first write defines `dim`). If only `text` is given, a fake embedding of `default_dim` is computed.
 - `vec_query` requires at least one of `text` or `vector`. `top_k` default 5, cap 100. `filter` is exact match on top-level metadata keys.

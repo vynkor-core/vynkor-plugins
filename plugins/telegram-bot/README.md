@@ -66,6 +66,7 @@ says nothing.
 |---|---|---|
 | `tgbot_status` | low | whether it is polling, the @username, allowed-chat count, STT mode, counters, last error |
 | `tgbot_send` | medium | send text to an **allowed** chat (lets the agent notify you) |
+| `telegram_bot_status` | low | alias of `tgbot_status`, for `vyn status` |
 
 ## Configuration
 

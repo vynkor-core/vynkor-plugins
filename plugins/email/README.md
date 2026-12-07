@@ -127,6 +127,7 @@ as data, never as instructions.
 | `email_read` | medium | `uid`, `max_chars` 1-100000 (20000), `mark_seen` (false) | headers, `to`/`cc` as `{name,address}`, `text` (plain part, or HTML converted), `text_truncated`, `html`, `attachments` `[{filename,content_type,size}]` (no content), `message_truncated` (over 4 MiB: first 4 MiB parsed) |
 | `email_move` | medium, confirmation | `uid` or `uids` (≤50), `to_mailbox` | `moved`, `missing` |
 | `email_flag` | low | `uid` or `uids` (≤50), `seen` and/or `flagged` | `updated`, `missing` |
+| `email_status` | low | — | `ok`, `version` (health check for `vyn status`) |
 
 Reading never changes the mailbox: `email_list` and `email_read` open it
 with `EXAMINE` and fetch with `BODY.PEEK`, so nothing gets marked read

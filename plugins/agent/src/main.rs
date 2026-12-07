@@ -26,7 +26,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "agent";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 14] = [
+const ACTIONS: [&str; 15] = [
     "goal_start",
     "goal_get",
     "goal_list",
@@ -41,6 +41,7 @@ const ACTIONS: [&str; 14] = [
     "memory_forget_session",
     "goal_delete",
     "goal_cancel",
+    "agent_status",
 ];
 
 fn manifest() -> PluginManifest {

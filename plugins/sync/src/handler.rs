@@ -80,6 +80,13 @@ impl SyncHandler {
         action: &str,
         params_json: &[u8],
     ) -> Result<(Vec<u8>, Vec<Delta>), String> {
+        if action == "sync_status" {
+            let data = serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok((data, Vec::new()));
+        }
         if caller_plugin_id.is_empty() {
             return Err(
                 "missing caller_plugin_id (rejected before touching any database)".to_string(),

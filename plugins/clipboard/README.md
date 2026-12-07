@@ -33,6 +33,7 @@ listing what was tried.
 | `clipboard_providers` | — | `{ session, readers, writers }` |
 | `clipboard_history` | `query?` (case-insensitive substring), `limit?` (1..500, default 100), `offset?` | `{ entries, total }` — newest first |
 | `clipboard_clear` | — | `{ cleared }` — erases the stored history only, never the live clipboard |
+| `clipboard_status` | — | `{ok, version}` — health check for `vyn status` |
 
 ### History
 

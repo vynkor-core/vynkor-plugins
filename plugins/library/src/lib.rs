@@ -87,6 +87,13 @@ pub async fn handle_action(
     params_json: &[u8],
     _start: std::time::Instant,
 ) -> Result<ActionResult, String> {
+    if action == "library_status" {
+        let data = serde_json::to_vec(
+            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+        )
+        .map_err(|e| format!("failed to encode response: {e}"))?;
+        return Ok(ActionResult { data, event: None });
+    }
     let req = request::parse_request(action, params_json)?;
     let db = Db::new(rpc.clone(), config.db_timeout_ms);
     match req {

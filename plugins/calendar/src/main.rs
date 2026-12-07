@@ -23,7 +23,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "calendar";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 8] = [
+const ACTIONS: [&str; 9] = [
     "event_create",
     "event_get",
     "event_list",
@@ -32,6 +32,7 @@ const ACTIONS: [&str; 8] = [
     "event_upcoming",
     "calendar_ics_import",
     "calendar_ics_export",
+    "calendar_status",
 ];
 
 fn manifest() -> PluginManifest {

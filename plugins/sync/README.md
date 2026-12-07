@@ -21,6 +21,7 @@ select a namespace).
 | `sync_get` | `{key}` | `{found, value}` |
 | `sync_set` | `{key, value}` | `{ok: true, version}` (+ `sync.delta` event) |
 | `sync_del` | `{key}` | `{deleted, version}` (+ `sync.delta` event) |
+| `sync_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 Values are arbitrary JSON, stored as JSON text (like `database`'s `db_set`);
 `sync_get`/`sync_get_snapshot` return the decoded JSON value, not the raw
