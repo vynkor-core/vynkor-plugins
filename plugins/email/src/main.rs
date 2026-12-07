@@ -18,12 +18,13 @@ const PLUGIN_ID: &str = "email";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Every action, in `plugin.json` order.
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 6] = [
     "email_send",
     "email_list",
     "email_read",
     "email_move",
     "email_flag",
+    "email_status",
 ];
 
 fn manifest() -> PluginManifest {
@@ -54,6 +55,12 @@ async fn handle_action_request(
 ) -> Envelope {
     let p = &req.params_json;
     let result = match req.action.as_str() {
+        "email_status" => Some(
+            serde_json::to_vec(
+                &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            )
+            .map_err(|e| e.to_string()),
+        ),
         "email_send" => Some(handler::handle_email_send(client, p).await),
         "email_list" => Some(handler::handle_email_list(client, p).await),
         "email_read" => Some(handler::handle_email_read(client, p).await),

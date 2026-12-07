@@ -33,6 +33,9 @@ impl Handler {
     }
 
     pub fn handle(&self, action: &str, params_json: &[u8]) -> Result<Value, String> {
+        if action == "filesystem_status" {
+            return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
+        }
         match parse_request(action, params_json)? {
             Request::List(p) => self.fs_list(&p),
             Request::Read(p) => self.fs_read(&p),

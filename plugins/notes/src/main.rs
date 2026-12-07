@@ -18,13 +18,14 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "notes";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "note_create",
     "note_get",
     "note_list",
     "note_update",
     "note_delete",
     "note_tags",
+    "notes_status",
 ];
 
 fn manifest() -> PluginManifest {
@@ -47,6 +48,9 @@ struct Handler {
 #[async_trait]
 impl vynkor_plugin_runtime::Handler for Handler {
     async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
+        if action == "notes_status" {
+            return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
+        }
         let rpc = Rpc::new(self.kernel.clone());
         let result = handle_action(rpc, &self.config, action, params).await?;
         if let Some(ev) = result.event {

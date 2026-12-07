@@ -20,6 +20,7 @@ gated party here is `scheduler` calling `db_*`) and `PERMISSION_EVENT_PUBLISH`
 | `schedule_get` | `{id}` | `{found, schedule?}` |
 | `schedule_list` | `{limit?, offset?}` | `{schedules: [...], total}` |
 | `schedule_delete` | `{id}` | `{deleted}` |
+| `scheduler_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 A trigger and a fire kind are each mandatory, exactly one variant:
 

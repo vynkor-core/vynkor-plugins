@@ -1,6 +1,6 @@
 {
   "plugin_id": "indexer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "PERMISSION_FILES_READ",
     "PERMISSION_STORAGE"
@@ -179,6 +179,20 @@
           "started"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "indexer_status",
+      "description": "Plugin health check for `vyn status` (same answer as index_status). No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": true
       }
     }
   ],

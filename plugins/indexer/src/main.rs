@@ -17,7 +17,12 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "indexer";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 3] = ["index_search", "index_status", "index_rescan"];
+const ACTIONS: [&str; 4] = [
+    "index_search",
+    "index_status",
+    "index_rescan",
+    "indexer_status",
+];
 
 fn manifest() -> PluginManifest {
     PluginManifest {
@@ -116,7 +121,7 @@ async fn handle_action(
             };
             engine.search(query, top_k, prefix).await
         }
-        "index_status" => Ok(engine.status()),
+        "index_status" | "indexer_status" => Ok(engine.status()),
         "index_rescan" => {
             let full = match &params["full"] {
                 Value::Null => false,

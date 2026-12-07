@@ -50,6 +50,7 @@ its own file.
 | `secret_get` | `{name}` | `{found, value}` |
 | `secret_delete` | `{name}` | `{deleted}` |
 | `secret_list` | `{}` | `{names: [...]}` (sorted; names are not secret, values are) |
+| `secrets_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 Secret names are `[a-zA-Z0-9_.-]`, max 256 bytes. Values are max 256 KiB.
 Size caps reject — they never truncate.

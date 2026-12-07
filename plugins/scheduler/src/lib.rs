@@ -140,6 +140,13 @@ pub async fn handle_action(
     params_json: &[u8],
     now_ms: i64,
 ) -> Result<ActionResult, String> {
+    if action == "scheduler_status" {
+        let data = serde_json::to_vec(
+            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+        )
+        .map_err(|e| format!("failed to encode response: {e}"))?;
+        return Ok(ActionResult { data, event: None });
+    }
     let req = request::parse_request(action, params_json, now_ms)?;
     let db = store::Db::new(rpc, config.db_timeout_ms);
     match req {

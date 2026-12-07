@@ -53,6 +53,7 @@ pub const ACTIONS: &[&str] = &[
     "sys_lock",
     "sys_power_profile",
     "sys_power_profile_set",
+    "system_status",
 ];
 
 /// Dispatch one action to its backend.
@@ -64,6 +65,9 @@ pub async fn handle_action(
     params_json: &[u8],
     be: &SystemBackends,
 ) -> Result<serde_json::Value, SystemError> {
+    if action == "system_status" {
+        return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
+    }
     match request::parse(action, params_json)? {
         SysRequest::NoParams => handle_get(action, be).await,
         SysRequest::VolumeSet { percent } => {

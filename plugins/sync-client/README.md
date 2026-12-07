@@ -18,6 +18,7 @@ because per-connection event delivery is in-order).
 | Action | Params | Result |
 |---|---|---|
 | `sync_client_get_state` | `{}` (or empty) | `{version, state}` — the local mirror's store version and key→value map |
+| `sync_client_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 ## Shared contract (with the `sync` plugin)
 

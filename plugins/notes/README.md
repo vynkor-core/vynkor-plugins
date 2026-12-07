@@ -21,6 +21,7 @@ own. Agents and clients get structured CRUD without raw storage access.
 | `note_update` | `{id, title?, body?, tags?, pinned?, archived?}` | `{updated, note}` |
 | `note_delete` | `{id}` | `{deleted}` |
 | `note_tags` | `{}` | `{tags: [{tag, count}]}` |
+| `notes_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
 At least one of `title`/`body` must be non-empty on create; an update may not
 leave both empty. A note document:

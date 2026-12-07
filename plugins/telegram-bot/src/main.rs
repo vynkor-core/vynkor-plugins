@@ -24,7 +24,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "telegram-bot";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 2] = ["tgbot_status", "tgbot_send"];
+const ACTIONS: [&str; 3] = ["tgbot_status", "tgbot_send", "telegram_bot_status"];
 
 fn manifest() -> PluginManifest {
     PluginManifest {
@@ -187,7 +187,7 @@ async fn handle_action(shared: &Shared, action: &str, params_json: &[u8]) -> Res
             .map_err(|e| format!("ERR_TGBOT_BAD_PARAMS: invalid JSON: {e}"))?
     };
     match action {
-        "tgbot_status" => Ok(match shared.bot() {
+        "tgbot_status" | "telegram_bot_status" => Ok(match shared.bot() {
             Some(bot) => {
                 let mut s = bot.status(shared.polling.load(Ordering::SeqCst));
                 s["error"] = json!(shared.setup_error.lock().unwrap().clone());

@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::config::Config;
 use crate::{retention, search, store, sync};
 
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 12] = [
     "chat_session_resolve",
     "chat_turn_append",
     "chat_sessions_list",
@@ -18,6 +18,7 @@ pub const ACTIONS: [&str; 11] = [
     "chat_recall",
     "chat_review_get",
     "chat_review_apply",
+    "chats_status",
 ];
 
 /// Whether a successful `action` with this `result` changed stored state and

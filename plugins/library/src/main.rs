@@ -10,13 +10,14 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "library";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "library_scan",
     "library_search",
     "library_get",
     "library_random",
     "library_recent",
     "library_stats",
+    "library_status",
 ];
 
 fn manifest() -> PluginManifest {

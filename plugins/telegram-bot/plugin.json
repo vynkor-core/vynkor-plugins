@@ -1,6 +1,6 @@
 {
   "plugin_id": "telegram-bot",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": [
     "PERMISSION_NETWORK",
     "PERMISSION_SECRETS"
@@ -130,6 +130,20 @@
           "chat_id"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "telegram_bot_status",
+      "description": "Plugin health check for `vyn status` (same answer as tgbot_status). No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": true
       }
     }
   ],

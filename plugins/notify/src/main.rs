@@ -37,6 +37,7 @@ fn manifest() -> PluginManifest {
             "notify_mark_read".to_string(),
             "notify_delete".to_string(),
             "push_send".to_string(),
+            "notify_status".to_string(),
         ],
         action_specs: notify_plugin::manifest::action_specs(),
         ..Default::default()
@@ -52,6 +53,10 @@ fn unix_millis() -> u64 {
 
 async fn handle_action_request(client: &mut VynkorClient, req: ActionRequest) -> Envelope {
     let outcome = match req.action.as_str() {
+        "notify_status" => serde_json::to_vec(
+            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+        )
+        .map_err(|e| e.to_string()),
         "notify_send" => handler::handle_notify_send(client, &req.params_json).await,
         "notify_providers" => handler::handle_notify_providers(),
         "notify_list" => handler::handle_notify_list(&req.params_json),
