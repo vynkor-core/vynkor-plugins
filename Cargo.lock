@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "sound-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "speech-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "speech-listen",
