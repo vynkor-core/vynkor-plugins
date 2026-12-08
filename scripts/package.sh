@@ -135,7 +135,11 @@ if ! jq -e '(.files // []) | type == "array" and all(type == "string")' "$manife
 fi
 
 echo "==> building release binary for $plugin_dir_name ($slug $version)"
-cargo build --release --manifest-path "$plugin_dir/Cargo.toml"
+# Store binaries must not need libopus0 on the host (speech, tts): build
+# the bundled opus and link it statically instead of the system .so that
+# pkg-config finds. Found by scripts/store-smoke.sh (FND-11).
+LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 \
+    cargo build --release --manifest-path "$plugin_dir/Cargo.toml"
 
 # Workspace members emit into the workspace root target/; excluded plugins
 # (see root Cargo.toml) still emit into their own target/.
