@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "sync-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1202,6 +1202,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "vynkor-plugin-manifest",
+ "vynkor-plugin-schema",
  "vynkor-sdk",
  "vynkor-wire",
 ]
@@ -1407,6 +1408,10 @@ dependencies = [
  "tracing",
  "vynkor-sdk",
 ]
+
+[[package]]
+name = "vynkor-plugin-schema"
+version = "0.1.0"
 
 [[package]]
 name = "vynkor-sdk"

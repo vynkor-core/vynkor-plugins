@@ -40,6 +40,9 @@ const META_TABLE_DDL: &str = "create table if not exists meta (\
 /// disk quota, then create both tables and seed the version counter. `meta`
 /// holds the persisted monotonic version under key `"version"` (TEXT, so a
 /// restarted plugin resumes where it left off instead of re-zeroing).
+/// `PRAGMA user_version` this build writes (FND-07, vynkor-plugin-schema).
+pub const SCHEMA_VERSION: u32 = 1;
+
 pub async fn open_pool(config: &DbConfig) -> Result<SqlitePool, String> {
     std::fs::create_dir_all(&config.data_dir)
         .map_err(|e| format!("failed to create data_dir: {e}"))?;
@@ -68,6 +71,15 @@ pub async fn open_pool(config: &DbConfig) -> Result<SqlitePool, String> {
         .await
         .map_err(|e| format!("failed to open database: {e}"))?;
 
+    // FND-07: refuse data a newer build wrote, before touching it
+    let found: i64 = sqlx::query_scalar("pragma user_version")
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| format!("failed to read user_version: {e}"))?;
+    let found = u32::try_from(found).map_err(|_| format!("bad user_version {found}"))?;
+    let step = vynkor_plugin_schema::check("sync", Some(found), SCHEMA_VERSION)
+        .map_err(|e| e.to_string())?;
+
     sqlx::query(STATE_TABLE_DDL)
         .execute(&pool)
         .await
@@ -86,5 +98,46 @@ pub async fn open_pool(config: &DbConfig) -> Result<SqlitePool, String> {
     .await
     .map_err(|e| format!("failed to init version: {e}"))?;
 
+    // v1 = the state/meta tables above; data from before the convention
+    // (user_version 0) is already v1
+    if step != vynkor_plugin_schema::Step::Current {
+        sqlx::query(&format!("pragma user_version = {SCHEMA_VERSION}"))
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("failed to record schema version: {e}"))?;
+    }
+
     Ok(pool)
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    fn config(dir: &std::path::Path) -> DbConfig {
+        DbConfig {
+            data_dir: dir.to_path_buf(),
+            pool_size: 1,
+            busy_timeout_ms: 1000,
+            max_db_bytes: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn records_version_and_refuses_newer_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_pool(&config(dir.path())).await.unwrap();
+        let v: i64 = sqlx::query_scalar("pragma user_version")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION as i64);
+        sqlx::query("pragma user_version = 9")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let err = open_pool(&config(dir.path())).await.unwrap_err();
+        assert!(err.contains("schema version 9"), "{err}");
+    }
 }

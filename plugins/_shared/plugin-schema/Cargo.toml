@@ -1,0 +1,13 @@
+[package]
+name = "vynkor-plugin-schema"
+version = "0.1.0"
+edition = "2021"
+description = "Plugin data schema versions (FND-07): ordered forward migrations, refuse data newer than the build."
+publish = false
+
+[lib]
+name = "vynkor_plugin_schema"
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3"
