@@ -49,6 +49,9 @@ fn manifest() -> PluginManifest {
             "sound_devices".to_string(),
         ],
         action_specs: manifest::action_specs(),
+        // no-auth kernels take the plugin's permissions from registration;
+        // without this every action (all need `audio`) is denied there
+        permissions: vec!["PERMISSION_AUDIO".to_string()],
         ..Default::default()
     }
 }

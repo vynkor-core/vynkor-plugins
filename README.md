@@ -101,3 +101,7 @@ uploads to R2 and opens a PR with the new `registry.json`. Display metadata
 [`scripts/registry-meta.json`](scripts/registry-meta.json);
 `python3 scripts/check-registry.py` fails if a plugin has none. Locally:
 `scripts/release-all.sh [slug…]` then `scripts/publish-r2.sh`.
+After the registry PR is merged and the store serves it,
+`scripts/store-smoke.sh [slug…]` installs each plugin from the live store in
+a clean ubuntu:22.04 container with the latest released `vyn` and `vynm`
+and calls its `<slug>_status` (FND-11).
