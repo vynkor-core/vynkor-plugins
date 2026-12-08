@@ -10,10 +10,17 @@ its stored sha256. Nothing is written unless every entry signs cleanly.
 Usage:
   VYNKOR_SIGNING_KEY_HEX=<64-hex seed> scripts/resign.py          # re-sign
   VYNKOR_SIGNING_KEY_FILE=<path> scripts/resign.py                # re-sign
+  gpg -d key.gpg | VYNKOR_SIGNING_KEY_FILE=/dev/stdin scripts/resign.py
   scripts/resign.py --check                                       # verify only
 
+Options:
+  --root DIR         use DIR/registry.json and DIR/dist (default: the repo)
+  --fetch BASE_URL   download zips missing from dist/ from the store first
+                     (a key rotation re-signs every published version)
+
 --check verifies existing signatures against the pinned maintainer public
-key without any private key material.
+key(s) without any private key material. PINNED_PUBKEYS (comma-separated)
+replaces the pinned list; during a key rotation it names the new key.
 """
 
 import hashlib
@@ -32,7 +39,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = REPO_ROOT / "registry.json"
 DIST_DIR = REPO_ROOT / "dist"
-PINNED = "6ee352d706eaf5b5114a1252fb76bb8a2bfbf177b0e4c8e9c21f73b9019083ee"
+PINNED_LIST = [
+    k
+    for k in os.environ.get(
+        "PINNED_PUBKEYS",
+        "6ee352d706eaf5b5114a1252fb76bb8a2bfbf177b0e4c8e9c21f73b9019083ee",
+    )
+    .replace(",", " ")
+    .split()
+]
 
 
 def fail(msg: str) -> None:
@@ -98,10 +113,26 @@ def collect_plan(registry: dict) -> list:
             if not zip_name:
                 fail(f"{slug}@{version}: version entry has no archive_url")
             zip_path = DIST_DIR / slug / "versions" / version / zip_name
+            if not zip_path.is_file() and FETCH_BASE:
+                fetch(ve["archive_url"].split("?")[0], zip_path)
             if not zip_path.is_file():
                 fail(f"{slug}@{version}: published zip missing at {zip_path}")
             plan.append((slug, version, ve, entry_status(registry, slug), zip_path))
     return plan
+
+
+FETCH_BASE = ""
+
+
+def fetch(archive_url: str, dest: Path) -> None:
+    import urllib.request
+
+    url = f"{FETCH_BASE.rstrip('/')}/{archive_url}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "vynkor-release/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        dest.write_bytes(r.read())
+    print(f"  fetched {archive_url}")
 
 
 def assert_zips_byte_true(plan: list) -> None:
@@ -116,7 +147,14 @@ def assert_zips_byte_true(plan: list) -> None:
 
 
 def main() -> None:
-    check_only = "--check" in sys.argv[1:]
+    global REGISTRY_PATH, DIST_DIR, FETCH_BASE
+    args = sys.argv[1:]
+    check_only = "--check" in args
+    if "--root" in args:
+        root = Path(args[args.index("--root") + 1])
+        REGISTRY_PATH, DIST_DIR = root / "registry.json", root / "dist"
+    if "--fetch" in args:
+        FETCH_BASE = args[args.index("--fetch") + 1]
     try:
         registry = json.loads(REGISTRY_PATH.read_text())
     except (json.JSONDecodeError, OSError) as exc:
@@ -127,7 +165,16 @@ def main() -> None:
     plan = collect_plan(registry)
     assert_zips_byte_true(plan)
 
-    pinned_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(PINNED))
+    pinned_keys = [Ed25519PublicKey.from_public_bytes(bytes.fromhex(k)) for k in PINNED_LIST]
+
+    def verifies(sig: bytes, msg: bytes) -> bool:
+        for k in pinned_keys:
+            try:
+                k.verify(sig, msg)
+                return True
+            except Exception:
+                pass
+        return False
 
     if check_only:
         bad, unsigned = [], []
@@ -137,9 +184,7 @@ def main() -> None:
             if len(sig_hex) != 128:
                 unsigned.append(f"{slug}@{version}")
                 continue
-            try:
-                pinned_key.verify(bytes.fromhex(sig_hex), msg)
-            except Exception:
+            if not verifies(bytes.fromhex(sig_hex), msg):
                 bad.append(f"{slug}@{version}")
         print(f"checked: {len(plan)} versions, "
               f"valid: {len(plan) - len(bad) - len(unsigned)}, "
@@ -151,10 +196,10 @@ def main() -> None:
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw,
     ).hex()
-    if derived_hex != PINNED:
+    if derived_hex not in PINNED_LIST:
         print(
             f"warning: signing public key {derived_hex} does not match the "
-            f"pinned maintainer key {PINNED} — vynm will reject these "
+            f"pinned maintainer key(s) {', '.join(PINNED_LIST)} — vynm will reject these "
             "entries until signed with the pinned key",
             file=sys.stderr,
         )
