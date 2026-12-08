@@ -140,6 +140,9 @@ fn now_millis() -> i64 {
         .as_millis() as i64
 }
 
+/// `PRAGMA user_version` this build writes (FND-07, vynkor-plugin-schema).
+pub const SCHEMA_VERSION: u32 = 1;
+
 impl AiDb {
     /// Open (or create) `ai.db` under `data_dir`. With `None`, use an
     /// in-memory database — fine for running without a kernel data dir, at
@@ -152,6 +155,11 @@ impl AiDb {
             }
             None => Connection::open_in_memory()?,
         };
+        // FND-07: refuse data a newer build wrote, before touching it
+        let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let found =
+            u32::try_from(found).map_err(|_| anyhow::anyhow!("bad user_version {found}"))?;
+        let step = vynkor_plugin_schema::check("ai", Some(found), SCHEMA_VERSION)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS models (
                 id            TEXT PRIMARY KEY,
@@ -185,6 +193,11 @@ impl AiDb {
             CREATE INDEX IF NOT EXISTS idx_usage_created ON usage(created_at);",
         )?;
         migrate_usage(&conn)?;
+        // v1 = these tables plus the usage columns; data from before the
+        // convention (user_version 0) is brought there by migrate_usage
+        if step != vynkor_plugin_schema::Step::Current {
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         Ok(AiDb {
             conn: Mutex::new(conn),
         })
@@ -442,6 +455,30 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
         is_default: row.get::<_, i64>(6)? != 0,
         created_at: row.get(7)?,
     })
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    #[test]
+    fn records_version_and_refuses_newer_data() {
+        let dir = std::env::temp_dir().join(format!("ai-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(AiDb::open(Some(&dir)).unwrap());
+        let conn = Connection::open(dir.join("ai.db")).unwrap();
+        let v: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION as i64);
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        drop(conn);
+        let err = AiDb::open(Some(&dir))
+            .err()
+            .expect("newer data must be refused");
+        assert!(err.to_string().contains("schema version 4"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ members = [
     "plugins/_shared/dbus-connect",
     "plugins/_shared/plugin-manifest",
     "plugins/_shared/plugin-runtime",
+    "plugins/_shared/plugin-schema",
     "plugins/a11y",
     "plugins/agent",
     "plugins/ai",
