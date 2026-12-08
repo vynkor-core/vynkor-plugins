@@ -227,6 +227,32 @@ return `elapsed`. Plugins with lazy engines (speech, vector-db) set
 `vynkor_sdk::status::status_response(version, start, ready, last_error, counters)` builds the JSON; no kernel change needed — `status` is just another
 registered action, polled via ordinary `send_action` to each plugin.
 
+## 7a. Data schema versions (FND-07)
+
+A plugin that keeps data records its format version and checks it at start,
+before touching anything (`plugins/_shared/plugin-schema`,
+`vynkor_plugin_schema::check`):
+
+| Data | Version lives in |
+|------|------------------|
+| own SQLite file | `PRAGMA user_version` (ai, chats, sync, vector-db) |
+| `database` KV namespace | key `schema_version` |
+| files in `VYN_DATA_DIR` | file `schema_version` |
+
+- Older data: run the forward migrations in order, then record the new
+  version. No recorded version counts as 0.
+- **Newer data: refuse to start** with `TooNew`'s message. A rolled-back
+  binary must not read what a newer one migrated.
+- Going back is `vynm rollback <slug>`: since vynm 0.1.4 an update snapshots
+  the plugin's `VYN_DATA_DIR` and its `database` namespace, and rollback
+  restores them with the old binary.
+- Bump the version, with a migration step, whenever an older build could
+  misread the new data.
+
+The KV plugins (agent, automations, calendar, clipboard, contacts, library,
+metrics, notes, rss, scheduler, tasks, uptime) have not adopted the
+`schema_version` key yet; the first format change in each adds it.
+
 ## 8. Running against a live secured kernel
 
 For a quick live run on a dev machine (no auth, plugins unsandboxed unless

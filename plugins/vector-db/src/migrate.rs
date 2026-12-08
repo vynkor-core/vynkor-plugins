@@ -89,7 +89,12 @@ pub async fn run(pool: &SqlitePool, db_path: &Path) -> Result<MigrateReport, Str
         from_version: version,
         ..Default::default()
     };
-    if version >= SCHEMA_VERSION {
+    // FND-07: never read data a newer build wrote
+    let known = SCHEMA_VERSION as u32;
+    let found = u32::try_from(version).map_err(|_| format!("bad user_version {version}"))?;
+    if let vynkor_plugin_schema::Step::Current =
+        vynkor_plugin_schema::check("vector-db", Some(found), known).map_err(|e| e.to_string())?
+    {
         return Ok(report);
     }
 
@@ -484,6 +489,22 @@ mod tests {
             .unwrap();
         assert_eq!(v, 1);
         assert!(!backup_path(&dir.path().join("fresh.db")).exists());
+    }
+
+    #[tokio::test]
+    async fn data_from_a_newer_build_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let p = pools(dir.path());
+            let pool = p.pool_for("newer").await.unwrap();
+            sqlx::query("pragma user_version = 7")
+                .execute(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+        let err = pools(dir.path()).pool_for("newer").await.unwrap_err();
+        assert!(err.contains("schema version 7"), "{err}");
     }
 
     async fn open_ro(path: &Path) -> sqlx::SqliteConnection {
