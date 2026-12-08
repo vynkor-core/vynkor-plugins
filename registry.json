@@ -115,6 +115,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.7": {
+        "archive_url": "dist/ai/versions/0.1.7/ai-0.1.7.zip",
+        "sha256": "a1e1c7db4e34a39efb75840c75087a3bfcfcde9ed086273b55488f157fee7e4d",
+        "signature": "5407986b51653ab650fd1d6aba37635fd3baabe3cf7d77d0776bfb10f773eab10b2c6f7afa063d89a7965fb797a0dc57fd672e366e6f0653ff99288994195705",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -1315,6 +1325,13 @@
         "signature": "133d00196868ed526a635e34ef7f33a91640a7851d07782d11fec7761cd68c79929fa8209d1777937076e330c0da6e09b7b529a3b097bc1b1abc87d39e67c701",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/sync/versions/0.1.2/sync-0.1.2.zip",
+        "sha256": "efec2ef7ab8b4d566988d6b2c107abf2b971799daeb3d042a60d90757f24a8b1",
+        "signature": "9c3ab3612ee3a33918df8bcb71beff5730910992b219bb8043dab3b30ab514d5e87b802dc25ff0be4a07d80e09e1ec23d94cf6c5aa0d9f536ee02ea13d79a105",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1616,6 +1633,13 @@
         "archive_url": "dist/vector-db/versions/0.1.2/vector-db-0.1.2.zip",
         "sha256": "cd2bd215272e94865f4413c86914c3d425e9590f25c903aaa70e11a59ce322f0",
         "signature": "fc70e934da98eeb2692cabe019a024c98ca1df8bafed5e8f08771b4a5d3a2dfedb04d53fb4be804a726a6cdc229c015ed1629146875c69ba8ccfea3135b07b05",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.3": {
+        "archive_url": "dist/vector-db/versions/0.1.3/vector-db-0.1.3.zip",
+        "sha256": "837b663c213056746324103e3f84463054e665c8253a6eb05bea8bca103497b8",
+        "signature": "7eb14238e65d9cb0084087b5b63af6319b928dd89383b1a5055a652b2c0a69295735a1311962dad32a5c41949599c7ac00423d3b0e1b8a6776483f3d6e8b8c04",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
