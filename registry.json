@@ -15,7 +15,7 @@
       "gui"
     ],
     "status": "beta",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/a11y",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/a11y",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/a11y/versions/0.1.0/a11y-0.1.0.zip",
@@ -37,7 +37,7 @@
       "memory"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/agent",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/agent",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/agent/versions/0.1.0/agent-0.1.0.zip",
@@ -73,7 +73,7 @@
       "vision"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/ai",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/ai",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/ai/versions/0.1.0/ai-0.1.0.zip",
@@ -138,7 +138,7 @@
       "automation"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/automations",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/automations",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/automations/versions/0.1.0/automations-0.1.0.zip",
@@ -179,7 +179,7 @@
       "extension"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/browser",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/browser",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/browser/versions/0.1.0/browser-0.1.0.zip",
@@ -201,7 +201,7 @@
       "ics"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/calendar",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/calendar",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/calendar/versions/0.1.0/calendar-0.1.0.zip",
@@ -252,7 +252,7 @@
       "ocr"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/capture",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/capture",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/capture/versions/0.1.0/capture-0.1.0.zip",
@@ -280,7 +280,7 @@
       "search"
     ],
     "status": "experimental",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/chats",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/chats",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/chats/versions/0.1.0/chats-0.1.0.zip",
@@ -315,7 +315,7 @@
       "x11"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/clipboard",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/clipboard",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/clipboard/versions/0.1.0/clipboard-0.1.0.zip",
@@ -351,7 +351,7 @@
       "s3"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/cloud-sync",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/cloud-sync",
     "versions": {
       "0.1.1": {
         "archive_url": "dist/cloud-sync/versions/0.1.1/cloud-sync-0.1.1.zip",
@@ -390,7 +390,7 @@
       "devices"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/connectivity",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/connectivity",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/connectivity/versions/0.1.0/connectivity-0.1.0.zip",
@@ -410,7 +410,7 @@
       "address-book"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/contacts",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/contacts",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/contacts/versions/0.1.0/contacts-0.1.0.zip",
@@ -451,7 +451,7 @@
       "push-to-talk"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/daemon",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/daemon",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/daemon/versions/0.1.0/daemon-0.1.0.zip",
@@ -493,7 +493,7 @@
       "sqlite"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/database",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/database",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/database/versions/0.1.0/database-0.1.0.zip",
@@ -514,7 +514,7 @@
       "imap"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/email",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/email",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/email/versions/0.1.0/email-0.1.0.zip",
@@ -555,7 +555,7 @@
       "sandbox"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/filesystem",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/filesystem",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/filesystem/versions/0.1.0/filesystem-0.1.0.zip",
@@ -583,7 +583,7 @@
       "ci"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/github",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/github",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/github/versions/0.1.0/github-0.1.0.zip",
@@ -626,7 +626,7 @@
       "iot"
     ],
     "status": "beta",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/home",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/home",
     "versions": {
       "0.1.3": {
         "archive_url": "dist/home/versions/0.1.3/home-0.1.3.zip",
@@ -654,7 +654,7 @@
       "push-to-talk"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/hotkey",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/hotkey",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/hotkey/versions/0.1.0/hotkey-0.1.0.zip",
@@ -683,7 +683,7 @@
       "documents"
     ],
     "status": "beta",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/indexer",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/indexer",
     "versions": {
       "0.1.1": {
         "archive_url": "dist/indexer/versions/0.1.1/indexer-0.1.1.zip",
@@ -718,7 +718,7 @@
       "automation"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/input",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/input",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/input/versions/0.1.0/input-0.1.0.zip",
@@ -739,7 +739,7 @@
       "launch"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/launcher",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/launcher",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/launcher/versions/0.1.0/launcher-0.1.0.zip",
@@ -768,7 +768,7 @@
       "index"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/library",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/library",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/library/versions/0.1.0/library-0.1.0.zip",
@@ -809,7 +809,7 @@
       "playback"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/media",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/media",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/media/versions/0.1.0/media-0.1.0.zip",
@@ -836,7 +836,7 @@
       "monitoring"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/metrics",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/metrics",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/metrics/versions/0.1.0/metrics-0.1.0.zip",
@@ -867,7 +867,7 @@
       "capture"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/mic",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/mic",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/mic/versions/0.1.0/mic-0.1.0.zip",
@@ -888,7 +888,7 @@
       "home"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/mqtt",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/mqtt",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/mqtt/versions/0.1.0/mqtt-0.1.0.zip",
@@ -922,7 +922,7 @@
       "network"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/network",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/network",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/network/versions/0.1.0/network-0.1.0.zip",
@@ -941,7 +941,7 @@
       "notes"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notes",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/notes",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/notes/versions/0.1.0/notes-0.1.0.zip",
@@ -982,7 +982,7 @@
       "ntfy"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/notify",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/notify",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/notify/versions/0.1.0/notify-0.1.0.zip",
@@ -1037,7 +1037,7 @@
       "wifi"
     ],
     "status": "beta",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/presence",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/presence",
     "versions": {
       "0.1.1": {
         "archive_url": "dist/presence/versions/0.1.1/presence-0.1.1.zip",
@@ -1058,7 +1058,7 @@
       "feeds"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/rss",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/rss",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/rss/versions/0.1.0/rss-0.1.0.zip",
@@ -1090,7 +1090,7 @@
       "timers"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/scheduler",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/scheduler",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/scheduler/versions/0.1.0/scheduler-0.1.0.zip",
@@ -1130,7 +1130,7 @@
       "web"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/search",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/search",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/search/versions/0.1.0/search-0.1.0.zip",
@@ -1171,7 +1171,7 @@
       "credentials"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/secrets",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/secrets",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/secrets/versions/0.1.0/secrets-0.1.0.zip",
@@ -1198,7 +1198,7 @@
       "playback"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sound",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/sound",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/sound/versions/0.1.0/sound-0.1.0.zip",
@@ -1227,7 +1227,7 @@
       "voice"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/speech",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/speech",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/speech/versions/0.1.0/speech-0.1.0.zip",
@@ -1269,7 +1269,7 @@
       "legacy"
     ],
     "status": "deprecated",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/stt",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/stt",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/stt/versions/0.1.0/stt-0.1.0.zip",
@@ -1310,7 +1310,7 @@
       "state"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/sync",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/sync/versions/0.1.0/sync-0.1.0.zip",
@@ -1344,7 +1344,7 @@
       "state"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/sync-client",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/sync-client",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/sync-client/versions/0.1.0/sync-client-0.1.0.zip",
@@ -1387,7 +1387,7 @@
       "power"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/system",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/system",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/system/versions/0.1.0/system-0.1.0.zip",
@@ -1421,7 +1421,7 @@
       "todo"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/tasks",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/tasks",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/tasks/versions/0.1.0/tasks-0.1.0.zip",
@@ -1452,7 +1452,7 @@
       "messaging"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/telegram",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/telegram",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/telegram/versions/0.1.0/telegram-0.1.0.zip",
@@ -1488,7 +1488,7 @@
       "voice"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/telegram-bot",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/telegram-bot",
     "versions": {
       "0.2.0": {
         "archive_url": "dist/telegram-bot/versions/0.2.0/telegram-bot-0.2.0.zip",
@@ -1546,7 +1546,7 @@
       "legacy"
     ],
     "status": "deprecated",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/tts",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/tts",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/tts/versions/0.1.0/tts-0.1.0.zip",
@@ -1581,7 +1581,7 @@
       "health"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/uptime",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/uptime",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/uptime/versions/0.1.0/uptime-0.1.0.zip",
@@ -1613,7 +1613,7 @@
       "search"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/vector-db",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/vector-db",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/vector-db/versions/0.1.0/vector-db-0.1.0.zip",
@@ -1654,7 +1654,7 @@
       "forecast"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/weather",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/weather",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/weather/versions/0.1.0/weather-0.1.0.zip",
@@ -1685,7 +1685,7 @@
       "hyprland"
     ],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/window",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/window",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/window/versions/0.1.0/window-0.1.0.zip",

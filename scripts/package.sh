@@ -293,7 +293,7 @@ printf '%s  %s\n' "$sha256" "$archive_name" > "$version_dir/checksum.sha256"
 # base URL, so host migration (github → R2 → custom domain) never breaks
 # signatures (the S1 message covers archive_url as written)
 archive_url="dist/$slug/versions/$version/$archive_name"
-source_url="https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/$plugin_dir_name"
+source_url="https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/$plugin_dir_name"
 
 # ---- signing (optional) ----------------------------------------------------
 seed=""
