@@ -65,14 +65,16 @@ plugin). Copy `config.example.yaml` for the documented defaults.
 | `SYNC_CLIENT_DEVICE_ID` | `$HOSTNAME` → `"local"` | device id used in the heartbeat key (`heartbeat.<device_id>`) |
 | `SYNC_CLIENT_SNAPSHOT_TIMEOUT_MS` | `5000` | timeout for the `sync_get_snapshot` pull at (re)connect |
 
-## Known limitation (v1)
+## Two-kernel deployments
 
-In a two-kernel deployment the kernel bridge (`device.<cap>` registrations)
-does not yet relay host→client event subscriptions, so cross-kernel delta
-delivery needs a kernel follow-up. Single-kernel deployments (the `sync` and
-`sync-client` plugins on one kernel) work fully. This plugin implements the
-correct protocol subscription regardless — the wire contract is in place for
-when the bridge relays subscriptions.
+With the `sync` plugin on the host kernel and `sync-client` on a
+`role: client` kernel, the bridge mirrors this plugin's
+`plugin.sync.sync.delta` subscription to the host (kernel 0.1.12+,
+protocol 1.10, FND-10). The host streams the deltas in order; after the
+client kernel reconnects or restarts it resumes from its saved cursor,
+so deltas published while it was away are replayed, not lost. Replay
+reaches back as far as the host's `event_retention_secs`; the snapshot
+pull at (re)connect still covers anything older.
 
 ## Status
 
