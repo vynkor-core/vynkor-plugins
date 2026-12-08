@@ -92,15 +92,16 @@ copy, `checksum.sha256`, `signature.sig`). The store itself lives on
 Cloudflare R2; `dist/` is build output and is not committed, and the
 `registry.json` here mirrors the published one.
 
-Releases run in CI (`.github/workflows/release.yml`, built on ubuntu-22.04 so
-the binaries start on older glibc): push a `<slug>-v<semver>` tag matching the
-manifest version for one plugin, or `gh workflow run release.yml -f
-publish=true [-f plugins="a b"]` for many. The run signs with the pinned key,
-uploads to R2 and opens a PR with the new `registry.json`. Display metadata
-(name, description, category, tags, status) for every plugin is in
+Releases are built in CI and signed on the maintainer machine
+([`docs/RELEASING.md`](docs/RELEASING.md)): a `<slug>-v<semver>` tag or
+`gh workflow run release.yml [-f plugins="a b"]` builds unsigned archives on
+ubuntu-22.04 (so binaries start on older glibc), then
+`scripts/sign-and-publish.sh --run <run id>` checks the build against the
+live store, signs it, uploads to R2 and opens the registry PR. No signing
+key or store credentials live in GitHub. Display metadata (name,
+description, category, tags, status) for every plugin is in
 [`scripts/registry-meta.json`](scripts/registry-meta.json);
-`python3 scripts/check-registry.py` fails if a plugin has none. Locally:
-`scripts/release-all.sh [slug…]` then `scripts/publish-r2.sh`.
+`python3 scripts/check-registry.py` fails if a plugin has none.
 After the registry PR is merged and the store serves it,
 `scripts/store-smoke.sh [slug…]` installs each plugin from the live store in
 a clean ubuntu:22.04 container with the latest released `vyn` and `vynm`
