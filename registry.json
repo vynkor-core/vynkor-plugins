@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-07"
+    "lastUpdated": "2026-12-08"
   },
   "revoked": [],
   "a11y": {
@@ -1196,6 +1196,13 @@
         "signature": "8797681aa83606ff9ff584ed8b8b61883402ea56205a106e95819ae242a857b0c72f1a7487ecbd27fd74fdfe78d7c7f2efd0a6e570b0b508468853198a9ed605",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/sound/versions/0.1.1/sound-0.1.1.zip",
+        "sha256": "32006ecd2e24eff4fee2e1a30ffff6d9fd3f5b79b78615f0f7da525f4a1c77e3",
+        "signature": "fe907ecd9db187b427385fbfd75aae6e87e33eba14c37a6b925df6e6bc5dcb9bf45c3c94793939d052e887c9c5a13bd9c181373c75df734cefd9cbe5373c3201",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1230,6 +1237,13 @@
         "archive_url": "dist/speech/versions/0.2.1/speech-0.2.1.zip",
         "sha256": "99f84f0a6012aea56684693b3b172167535cf8b1717b444589740d396c6f269b",
         "signature": "487711cf4ec2e728fe499eaead72287d5f556fe83a88dfe9c8857722242f3366cb9c3ec7b38c397778f826b246f66d3f4bd3b1c4caa67e887fb53c8027dc8a09",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.2": {
+        "archive_url": "dist/speech/versions/0.2.2/speech-0.2.2.zip",
+        "sha256": "f8a5d3fcaadfc03a3cb136300a886fb922d56127a86df6b65cd9ca9bc5b61428",
+        "signature": "34cb9a5d8720e173799e13f9adf3c404723dee31ed3a9f41d4b6fe3ee8f62675bbccb5c0abacc4503f4ab62a68a07923db6f4272eaf0f0d651f81f564bd3c504",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
