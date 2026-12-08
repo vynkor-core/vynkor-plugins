@@ -393,7 +393,7 @@ and the R10-03 cache is ready:
     "category": "ai",
     "tags": ["llm"],
     "status": "stable",
-    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/main/plugins/ai",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/ai",
     "versions": {
       "0.1.0": {
         "archive_url": "dist/ai/versions/0.1.0/ai-0.1.0.zip",
