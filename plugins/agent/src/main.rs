@@ -120,6 +120,7 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<Envelope>(64);
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<ProxyMsg>(64);
     let rpc = Rpc::new(rpc_tx);
+    tokio::spawn(agent_plugin::selfcheck::run(rpc.clone()));
     if agent_plugin::routines::enabled() {
         tokio::spawn(agent_plugin::routine_mining_loop(
             rpc.clone(),

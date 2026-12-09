@@ -31,6 +31,7 @@ pub mod recall;
 pub mod request;
 pub mod routines;
 pub mod running;
+pub mod selfcheck;
 pub mod sessions;
 pub mod smalltalk;
 pub mod store;
@@ -651,9 +652,11 @@ pub async fn handle_action(
     params_json: &[u8],
 ) -> Result<ActionResult, String> {
     if action == "agent_status" {
-        let data = serde_json::to_vec(
-            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
-        )
+        let data = serde_json::to_vec(&serde_json::json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "warnings": selfcheck::warnings(),
+        }))
         .map_err(|e| format!("failed to encode response: {e}"))?;
         return Ok(ActionResult { data, event: None });
     }
