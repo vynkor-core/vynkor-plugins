@@ -28,6 +28,10 @@ plugins:
       # allowlist above).
       # - EMAIL_PLUGIN_DEFAULT_ACCOUNT=me@example.com
       # - EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV=EMAIL_SMTP_PASS
+      # - EMAIL_PLUGIN_DEFAULT_IMAP_HOST=imap.gmail.com
+      # - EMAIL_PLUGIN_DEFAULT_IMAP_PORT=993
+      # - EMAIL_PLUGIN_DEFAULT_SMTP_HOST=smtp.gmail.com
+      # - EMAIL_PLUGIN_DEFAULT_SMTP_PORT=465
 
       # The SMTP password. Callers reference it by name via
       # "credentials_env" in their email_send request; the password itself

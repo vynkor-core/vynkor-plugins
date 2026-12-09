@@ -548,6 +548,22 @@
         "type": "string",
         "description": "Credential name used when a call leaves credentials_env out. Must still be listed in EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
       },
+      "EMAIL_PLUGIN_DEFAULT_IMAP_HOST": {
+        "type": "string",
+        "description": "IMAP server used when a call leaves imap_host out."
+      },
+      "EMAIL_PLUGIN_DEFAULT_IMAP_PORT": {
+        "type": "integer",
+        "description": "IMAP port used when a call leaves imap_port out."
+      },
+      "EMAIL_PLUGIN_DEFAULT_SMTP_HOST": {
+        "type": "string",
+        "description": "SMTP server used when email_send leaves smtp_host out."
+      },
+      "EMAIL_PLUGIN_DEFAULT_SMTP_PORT": {
+        "type": "integer",
+        "description": "SMTP port used when email_send leaves smtp_port out."
+      },
       "EMAIL_PLUGIN_ALLOWED_CRED_ENVS": {
         "type": "string",
         "description": "Required, default-deny: comma-separated, exact-match allowlist of every env var name a caller's credentials_env may reference. Without it every email_send request is rejected."
