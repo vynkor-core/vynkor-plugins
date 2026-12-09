@@ -121,6 +121,11 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<ProxyMsg>(64);
     let rpc = Rpc::new(rpc_tx);
     tokio::spawn(agent_plugin::selfcheck::run(rpc.clone()));
+    {
+        let rpc = rpc.clone();
+        let timeout = config.db_timeout_ms;
+        tokio::spawn(async move { agent_plugin::param_usage::load(&rpc, timeout).await });
+    }
     if agent_plugin::routines::enabled() {
         tokio::spawn(agent_plugin::routine_mining_loop(
             rpc.clone(),

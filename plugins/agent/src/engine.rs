@@ -590,6 +590,9 @@ pub(crate) async fn dispatch_observe_value(
     params: Value,
 ) -> Result<Option<Value>, String> {
     let started = std::time::Instant::now();
+    if let Some(snapshot) = crate::param_usage::record(name, &params) {
+        crate::param_usage::save(rpc, 5_000, snapshot);
+    }
     let mut outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
     if outcome.is_err() && is_device_target(name) {
         let err = outcome.as_ref().err().unwrap().to_string();
@@ -743,7 +746,11 @@ pub async fn run(
     // Tool filtering sees the same text the model will: a follow-up like
     // "and tomorrow?" must keep the tools the previous turn needed.
     let hint = catalog_hint(doc);
-    let effective = effective_catalog(rpc, catalog, &doc.goal, &hint, query.as_ref()).await;
+    // The model sees the filtered catalog with never-used optional params
+    // pruned; dispatch keeps validating against the full one.
+    let effective = crate::param_usage::prune_catalog(
+        effective_catalog(rpc, catalog, &doc.goal, &hint, query.as_ref()).await,
+    );
     let llm_catalog = &effective;
     let dispatch_catalog = catalog;
     match entry {

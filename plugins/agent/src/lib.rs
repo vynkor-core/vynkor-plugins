@@ -27,6 +27,7 @@ pub mod discovery;
 pub mod engine;
 pub mod llm;
 pub mod memory;
+pub mod param_usage;
 pub mod recall;
 pub mod request;
 pub mod routines;

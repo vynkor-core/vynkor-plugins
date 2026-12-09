@@ -150,6 +150,14 @@ lives in the `database` key `routines`. Design:
 {}            // routine_mine → {"candidates": 1, "created": 1, "updated": 0, "dropped": 0, "skipped": 0}
 ```
 
+### Start-up self-check
+
+A few seconds after start the agent checks that every `ai` profile it is set
+to use exists (`AGENT_PLUGIN_AI_AGENT_ID`, `_FALLBACK_AGENT_ID`,
+`_MEMORY_AGENT_ID`, `_ROUTINES_AGENT_ID`, `_SMALL_TALK_AGENT_ID`) and that
+the JSON files and prompts directory it points at load. Problems are logged
+as `self-check:` lines and returned by `agent_status` as `warnings`.
+
 ### Token watchdog
 
 Every goal step's prompt size (ai's `usage.input_tokens`) feeds a rolling
@@ -304,6 +312,12 @@ Env vars set in the kernel's config under this plugin's `env:` list — see
 | `AGENT_PLUGIN_LOCAL_DEVICE` | `host` | Device name recorded for goals started by local plugins. |
 | `AGENT_PLUGIN_HISTORY_TURNS` | `6` | Recent session turns fed to the model; `0` disables history. |
 | `AGENT_PLUGIN_CHATS_TIMEOUT_MS` | `2000` | Per-call timeout for `chats` round-trips. |
+| `AGENT_PLUGIN_HISTORY_OLD_CHARS` | `300` | Older session turns are cut to this many characters a text; only the latest keeps 2000. `0` = no cut. |
+| `AGENT_PLUGIN_SMALL_TALK_CANNED` | `off` | `on`: a bare greeting, thanks, goodbye or how-are-you (small talk must be on) is answered from fixed replies with no LLM call, unless the session has history. |
+| `AGENT_PLUGIN_SMALL_TALK_REPLIES` | *(unset)* | JSON file `{"greeting": [...], "thanks": [...], "bye": [...], "how": [...]}` replacing the built-in replies per kind. |
+| `AGENT_PLUGIN_ANSWER_TEMPLATES` | *(unset)* | JSON file `{"<tool>": "text with {path.into.result}"}`. A short single-purpose goal whose first tool call returns ok is answered from the template, skipping the phrasing step. Any unresolved placeholder falls back to the model. |
+| `AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS` | `20` | After this many calls of a tool, optional parameters the model never passed are left out of the schema it sees (dispatch still accepts them). Usage is saved in `database` under `agent:param_usage`. `0` = off. |
+| `AGENT_PLUGIN_DEDUPE_MS` | `5000` | The same goal text from the same caller, session and source within this window joins the goal already started. `0` = off. |
 | `AGENT_PLUGIN_RECALL` | `on` | `off` skips the past-session lookup (the goal embedding is still computed). |
 | `AGENT_PLUGIN_RECALL_TOP_K` | `3` | Max past sessions blended into a turn (1..=10). |
 | `AGENT_PLUGIN_RECALL_MIN_SCORE` | `0.72` | Minimum similarity of a past session. |

@@ -48,6 +48,11 @@ AGENT_PLUGIN_MEMORY_COLLECTION=agent-memory   # vector-db collection name
 # AGENT_PLUGIN_EMBED_MIN_SCORE=0.35    # cosine floor for that filter
 AGENT_PLUGIN_SMALL_TALK=off            # on: greetings/thanks skip the tool loop
 # AGENT_PLUGIN_SMALL_TALK_AGENT_ID=    # ai profile for those replies (default: the goal's)
+# AGENT_PLUGIN_SMALL_TALK_CANNED=on     # answer those from fixed replies, no LLM call (no session history only)
+# AGENT_PLUGIN_SMALL_TALK_REPLIES=/path/replies.json   # {"greeting": [...], "thanks": [...], "bye": [...], "how": [...]}
+# AGENT_PLUGIN_ANSWER_TEMPLATES=/path/templates.json   # {"weather_now": "Сейчас {current.temperature_2m}°C"}
+# AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS=20 # hide never-used optional params after N calls of a tool; 0 = off
+# AGENT_PLUGIN_DEDUPE_MS=5000           # same goal twice within this window joins the first; 0 = off
 
 # --- Learned routines -----------------------------------------------------------
 # Repeated single-tool device commands are mined nightly on a LOCAL model and
@@ -63,4 +68,5 @@ AGENT_PLUGIN_ROUTINES=off                     # on | off
 # --- Chat sessions (chats plugin; optional, a missing chats never breaks goals) ---
 # AGENT_PLUGIN_LOCAL_DEVICE=host        # device name for goals from local plugins
 # AGENT_PLUGIN_HISTORY_TURNS=6          # prior session turns fed to the model; 0 = off
+# AGENT_PLUGIN_HISTORY_OLD_CHARS=300    # older turns cut to this many chars; the latest keeps 2000; 0 = no cut
 # AGENT_PLUGIN_CHATS_TIMEOUT_MS=2000    # per-call timeout for chats round-trips
