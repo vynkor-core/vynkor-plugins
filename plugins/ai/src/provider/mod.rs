@@ -55,6 +55,9 @@ pub struct ChatResult {
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Of `input_tokens`, how many the provider served from its prompt
+    /// cache; 0 when it does not report it.
+    pub cached_input_tokens: u64,
 }
 
 /// One increment of a streamed completion, forwarded to the caller as it
