@@ -1,6 +1,6 @@
 {
   "plugin_id": "email",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": ["secrets"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -50,7 +50,7 @@
           },
           "credentials_env": {
             "type": "string",
-            "description": "Required. Name under which the email process resolves the SMTP password at call time (vault-first, env-var fallback; never a literal password). Must be on the operator's EMAIL_PLUGIN_ALLOWED_CRED_ENVS allowlist."
+            "description": "Required unless EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV is set. Name under which the email process resolves the SMTP password at call time (vault-first, env-var fallback; never a literal password). Must be on the operator's EMAIL_PLUGIN_ALLOWED_CRED_ENVS allowlist."
           },
           "smtp_host": {
             "type": "string",
@@ -111,7 +111,7 @@
             "description": "Optional file attachments, max 10 per call. Sending switches the message to multipart/mixed."
           }
         },
-        "required": ["to", "subject", "body", "credentials_env"],
+        "required": ["to", "subject", "body"],
         "additionalProperties": true
       },
       "output": {
@@ -157,11 +157,11 @@
           },
           "imap_user": {
             "type": "string",
-            "description": "Required IMAP auth username (often the email address)."
+            "description": "IMAP auth username (often the email address). Defaults to EMAIL_PLUGIN_DEFAULT_ACCOUNT."
           },
           "credentials_env": {
             "type": "string",
-            "description": "Required. Name under which the email process resolves the IMAP password at call time (vault-first, env-var fallback; never a literal password). Must be on the operator's EMAIL_PLUGIN_ALLOWED_CRED_ENVS allowlist."
+            "description": "Required unless EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV is set. Name under which the email process resolves the IMAP password at call time (vault-first, env-var fallback; never a literal password). Must be on the operator's EMAIL_PLUGIN_ALLOWED_CRED_ENVS allowlist."
           },
           "mailbox": {
             "type": "string",
@@ -190,7 +190,7 @@
             "description": "IMAP operation timeout. Default and cap 30000."
           }
         },
-        "required": ["imap_user", "credentials_env"],
+        "required": [],
         "additionalProperties": true
       },
       "output": {
@@ -245,11 +245,11 @@
           },
           "imap_user": {
             "type": "string",
-            "description": "Required IMAP auth username (often the email address)."
+            "description": "IMAP auth username (often the email address). Defaults to EMAIL_PLUGIN_DEFAULT_ACCOUNT."
           },
           "credentials_env": {
             "type": "string",
-            "description": "Required. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
+            "description": "Required unless EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV is set. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
           },
           "mailbox": {
             "type": "string",
@@ -279,7 +279,7 @@
             "description": "Set \\Seen after reading. Default false."
           }
         },
-        "required": ["imap_user", "credentials_env", "uid"],
+        "required": ["uid"],
         "additionalProperties": true
       },
       "output": {
@@ -375,11 +375,11 @@
           },
           "imap_user": {
             "type": "string",
-            "description": "Required IMAP auth username (often the email address)."
+            "description": "IMAP auth username (often the email address). Defaults to EMAIL_PLUGIN_DEFAULT_ACCOUNT."
           },
           "credentials_env": {
             "type": "string",
-            "description": "Required. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
+            "description": "Required unless EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV is set. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
           },
           "mailbox": {
             "type": "string",
@@ -414,7 +414,7 @@
             "description": "Required destination mailbox, e.g. Archive. Must differ from mailbox."
           }
         },
-        "required": ["imap_user", "credentials_env", "to_mailbox"],
+        "required": ["to_mailbox"],
         "additionalProperties": true
       },
       "output": {
@@ -453,11 +453,11 @@
           },
           "imap_user": {
             "type": "string",
-            "description": "Required IMAP auth username (often the email address)."
+            "description": "IMAP auth username (often the email address). Defaults to EMAIL_PLUGIN_DEFAULT_ACCOUNT."
           },
           "credentials_env": {
             "type": "string",
-            "description": "Required. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
+            "description": "Required unless EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV is set. Name under which the email process resolves the IMAP password (vault-first, env fallback). Must be on EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
           },
           "mailbox": {
             "type": "string",
@@ -488,7 +488,7 @@
           "seen": { "type": "boolean", "description": "true sets \\Seen, false clears it." },
           "flagged": { "type": "boolean", "description": "true sets \\Flagged, false clears it." }
         },
-        "required": ["imap_user", "credentials_env"],
+        "required": [],
         "additionalProperties": true
       },
       "output": {
@@ -540,6 +540,14 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
+      "EMAIL_PLUGIN_DEFAULT_ACCOUNT": {
+        "type": "string",
+        "description": "Mailbox address used when a call leaves it out: imap_user for IMAP actions, from for email_send."
+      },
+      "EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV": {
+        "type": "string",
+        "description": "Credential name used when a call leaves credentials_env out. Must still be listed in EMAIL_PLUGIN_ALLOWED_CRED_ENVS."
+      },
       "EMAIL_PLUGIN_ALLOWED_CRED_ENVS": {
         "type": "string",
         "description": "Required, default-deny: comma-separated, exact-match allowlist of every env var name a caller's credentials_env may reference. Without it every email_send request is rejected."

@@ -22,6 +22,13 @@ plugins:
       # password) and hand its value to the SMTP client.
       - EMAIL_PLUGIN_ALLOWED_CRED_ENVS=EMAIL_SMTP_PASS
 
+      # Optional account defaults, used when a call leaves the field out:
+      # the address as imap_user (IMAP actions) / from (email_send), the
+      # credential name as credentials_env (still checked against the
+      # allowlist above).
+      # - EMAIL_PLUGIN_DEFAULT_ACCOUNT=me@example.com
+      # - EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV=EMAIL_SMTP_PASS
+
       # The SMTP password. Callers reference it by name via
       # "credentials_env" in their email_send request; the password itself
       # never leaves the host except on the SMTP connection.

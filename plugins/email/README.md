@@ -170,6 +170,14 @@ with the plugin's own env vars as fallback.
 exact-match allowlist of every env var name a caller's `credentials_env` may
 reference. Default-deny — omit it and every `email_send`/`email_list` request is rejected.
 
+`EMAIL_PLUGIN_DEFAULT_ACCOUNT` and `EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV`
+fill a call's account fields when it leaves them out (or blank): the address
+becomes `imap_user` for IMAP actions and `from` for `email_send`; the
+credential name becomes `credentials_env`. A value the caller passes always
+wins, and the default credential name must still be in the allowlist. With
+both set, an assistant can list or send mail without repeating the mailbox
+on every call.
+
 `EMAIL_PLUGIN_SMTP_STUB=true` switches `email_send` into stub mode (no network,
 clearly-marked success). `EMAIL_PLUGIN_IMAP_STUB=true` does the same for
 `email_list` (either flag stubs `email_list` for offline tests).
@@ -182,6 +190,8 @@ plugins:
     env:
       - EMAIL_PLUGIN_ALLOWED_CRED_ENVS=EMAIL_SMTP_PASS
       - EMAIL_SMTP_PASS=<smtp password>   # or store it in the secrets vault instead
+      # - EMAIL_PLUGIN_DEFAULT_ACCOUNT=me@example.com
+      # - EMAIL_PLUGIN_DEFAULT_CREDENTIALS_ENV=EMAIL_SMTP_PASS
       # - EMAIL_PLUGIN_SMTP_STUB=true     # smoke-test mode
 ```
 
