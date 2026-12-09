@@ -1,6 +1,6 @@
 {
   "plugin_id": "weather",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "PERMISSION_NETWORK"
   ],
@@ -190,6 +190,12 @@
         "type": "string",
         "default": "auto",
         "description": "Default timezone for queries."
+      },
+      "WEATHER_PLUGIN_CACHE_SECS": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 600,
+        "description": "A repeat of the same request within this many seconds is answered from memory without a network call. 0 = off."
       },
       "WEATHER_PLUGIN_TIMEOUT_MS": {
         "type": "integer",
