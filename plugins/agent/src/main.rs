@@ -1107,6 +1107,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn double_submit_joins_the_first_goal() {
+        let shim = start_plugin(Config {
+            dedupe_window_ms: 5_000,
+            ..Config::default()
+        })
+        .await;
+        shim.push_ai_reply("Done once.").await;
+        let goal = serde_json::json!({"goal": "check the thing", "session_id": "s-dup"});
+        let (a, b) = tokio::join!(
+            shim.call("goal_start", goal.clone()),
+            shim.call("goal_start", goal.clone())
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a["id"], b["id"], "{a} / {b}");
+        assert_eq!(a["final_answer"], "Done once.");
+        assert_eq!(b["final_answer"], "Done once.");
+        assert_eq!(shim.ai_requests().await.len(), 1, "one goal, one LLM call");
+    }
+
+    #[tokio::test]
     async fn answer_template_skips_the_phrasing_step() {
         let mut templates = std::collections::BTreeMap::new();
         templates.insert("notify_send".to_string(), "Готово: {ok}".to_string());
