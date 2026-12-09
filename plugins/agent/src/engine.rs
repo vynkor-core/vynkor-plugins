@@ -573,6 +573,22 @@ pub(crate) async fn dispatch_and_observe(
     name: &str,
     params: Value,
 ) -> Result<bool, String> {
+    Ok(
+        dispatch_observe_value(rpc, doc, spec_timeout_ms, name, params)
+            .await?
+            .is_some(),
+    )
+}
+
+/// [`dispatch_and_observe`] that also hands back the tool's result on
+/// success (`None` on a tool error), for answer templates.
+pub(crate) async fn dispatch_observe_value(
+    rpc: &Rpc,
+    doc: &mut GoalDoc,
+    spec_timeout_ms: u32,
+    name: &str,
+    params: Value,
+) -> Result<Option<Value>, String> {
     let started = std::time::Instant::now();
     let mut outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
     if outcome.is_err() && is_device_target(name) {
@@ -582,11 +598,13 @@ pub(crate) async fn dispatch_and_observe(
             outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
         }
     }
+    let mut value = None;
     let (status, body) = match outcome {
-        Ok(v) => (
-            "ok",
-            serde_json::to_string(&v).unwrap_or_else(|_| "{}".into()),
-        ),
+        Ok(v) => {
+            let body = serde_json::to_string(&v).unwrap_or_else(|_| "{}".into());
+            value = Some(v);
+            ("ok", body)
+        }
         Err(e) => ("error", e),
     };
     let ok = status == "ok";
@@ -607,7 +625,7 @@ pub(crate) async fn dispatch_and_observe(
         if ok { "tool_ok" } else { "tool_error" },
         json!({"tool": name, "params": params}),
     );
-    Ok(ok)
+    Ok(value)
 }
 
 pub(crate) fn check_quota(doc: &GoalDoc, spec: &crate::tools::ToolSpec) -> Result<(), String> {
@@ -670,6 +688,24 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
     Ok(true)
 }
 
+/// End a goal with an answer produced without the LLM (canned small talk,
+/// an answer template). `via` lands in the final step for `goal_get`.
+async fn finish_canned(
+    db: &Db,
+    doc: &mut GoalDoc,
+    answer: String,
+    via: &str,
+) -> Result<(), String> {
+    if doc.transcript.is_empty() {
+        push_turn(doc, "user", doc.goal.clone())?;
+    }
+    push_turn(doc, "assistant", answer.clone())?;
+    doc.status = STATUS_COMPLETED.to_string();
+    doc.final_answer = answer;
+    next_step(doc, "final", json!({"fast_path": via}));
+    persist(db, doc).await
+}
+
 pub async fn run(
     db: &Db,
     rpc: &Rpc,
@@ -684,13 +720,18 @@ pub async fn run(
     {
         return Ok(());
     }
-    if matches!(entry, Entry::Fresh { .. })
-        && doc.transcript.is_empty()
-        && smalltalk::enabled()
-        && smalltalk::is_small_talk(&doc.goal)
-        && run_small_talk(db, rpc, doc).await?
-    {
-        return Ok(());
+    if let Entry::Fresh { history, .. } = &entry {
+        if doc.transcript.is_empty() && smalltalk::enabled() && smalltalk::is_small_talk(&doc.goal)
+        {
+            let seed = u64::try_from(store::now_ms()).unwrap_or(0);
+            if let Some(answer) = crate::canned::answer(&doc.goal, !history.is_empty(), seed) {
+                finish_canned(db, doc, answer, "canned").await?;
+                return Ok(());
+            }
+            if run_small_talk(db, rpc, doc).await? {
+                return Ok(());
+            }
+        }
     }
     let query = match &entry {
         Entry::Fresh { history, query } => {
@@ -1000,7 +1041,21 @@ pub async fn run(
                     .and_modify(|c| *c += 1)
                     .or_insert(1);
                 doc.tool_last_ms.insert(name.clone(), store::now_ms());
-                dispatch_and_observe(rpc, doc, spec.timeout_ms, &name, params).await?;
+                let first_call = doc.tool_trace.is_empty();
+                if let Some(result) =
+                    dispatch_observe_value(rpc, doc, spec.timeout_ms, &name, params).await?
+                {
+                    if let Some(answer) = crate::templates::answer(
+                        &config.templates,
+                        &doc.goal,
+                        &name,
+                        first_call,
+                        &result,
+                    ) {
+                        finish_canned(db, doc, answer, "template").await?;
+                        return Ok(());
+                    }
+                }
                 persist(db, doc).await?;
             }
         }

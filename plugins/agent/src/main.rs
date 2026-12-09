@@ -1107,6 +1107,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn answer_template_skips_the_phrasing_step() {
+        let mut templates = std::collections::BTreeMap::new();
+        templates.insert("notify_send".to_string(), "Готово: {ok}".to_string());
+        let config = Config {
+            templates: std::sync::Arc::new(templates),
+            ..Config::default()
+        };
+        let shim = start_plugin(config).await;
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "notify me"}))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "completed", "{res}");
+        assert_eq!(res["final_answer"], "Готово: да");
+        assert_eq!(shim.ai_requests().await.len(), 1, "no phrasing step");
+
+        // Two requests in one goal: the model must phrase it.
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+        shim.push_ai_reply("Notified, and nothing else to do.")
+            .await;
+        let res = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "notify me and then check mail"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["final_answer"], "Notified, and nothing else to do.");
+    }
+
+    #[tokio::test]
     async fn tool_then_final_completes_and_persists() {
         let shim = start_plugin(Config::default()).await;
         shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
@@ -2136,6 +2171,21 @@ mod tests {
             !seed.contains("EXACTLY ONE JSON object"),
             "tool protocol leaked: {seed}"
         );
+
+        // Canned replies: the same kind of goal, answered with no LLM call.
+        std::env::set_var(agent_plugin::canned::CANNED_ENV, "on");
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "спасибо!"}))
+            .await
+            .unwrap();
+        std::env::remove_var(agent_plugin::canned::CANNED_ENV);
+        assert_eq!(res["status"], "completed", "{res}");
+        let answer = res["final_answer"].as_str().unwrap();
+        assert!(
+            ["Пожалуйста!", "Обращайся.", "Всегда рад."].contains(&answer),
+            "{answer}"
+        );
+        assert_eq!(shim.ai_requests().await.len(), 1, "no new LLM call");
     }
 
     #[tokio::test]

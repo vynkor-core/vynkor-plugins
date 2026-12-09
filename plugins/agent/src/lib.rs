@@ -21,6 +21,7 @@
 //! and confirmation-marked tools halt the goal until an approved resume —
 //! see `src/tools.rs`.
 
+pub mod canned;
 pub mod discovery;
 pub mod engine;
 pub mod llm;
@@ -32,6 +33,7 @@ pub mod running;
 pub mod sessions;
 pub mod smalltalk;
 pub mod store;
+pub mod templates;
 pub mod tools;
 pub mod watchdog;
 
@@ -69,6 +71,8 @@ pub struct Config {
     pub embed_timeout_ms: u32,
     /// Goals running now, for `goal_cancel`.
     pub running: running::Running,
+    /// Answer templates by tool name (`AGENT_PLUGIN_ANSWER_TEMPLATES`).
+    pub templates: std::sync::Arc<std::collections::BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -84,6 +88,7 @@ impl Default for Config {
             recall_budget_ms: 150,
             embed_timeout_ms: 5000,
             running: running::Running::default(),
+            templates: Default::default(),
         }
     }
 }
@@ -144,6 +149,7 @@ impl Config {
             recall_budget_ms,
             embed_timeout_ms,
             running: d.running,
+            templates: std::sync::Arc::new(templates::load()),
         }
     }
 }
