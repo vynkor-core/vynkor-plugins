@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "permissions": [
     "network",
     "secrets"
@@ -477,6 +477,10 @@
               },
               "output_tokens": {
                 "type": "integer"
+              },
+              "cached_input_tokens": {
+                "type": "integer",
+                "description": "Of input_tokens, how many the provider served from its prompt cache (OpenAI-compatible prompt_tokens_details.cached_tokens, Anthropic cache_read_input_tokens); 0 when not reported."
               }
             }
           },

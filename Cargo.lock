@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "ai-plugin"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "email-plugin"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "imap",
@@ -3888,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "weather-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "serde",

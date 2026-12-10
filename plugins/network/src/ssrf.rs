@@ -46,7 +46,10 @@ impl Blocklist {
                 }
             }
         }
-        Self { extra_ips, extra_hosts }
+        Self {
+            extra_ips,
+            extra_hosts,
+        }
     }
 
     /// Load from [`EXTRA_BLOCKLIST_ENV`]; empty (blocks nothing extra) if
@@ -130,6 +133,17 @@ impl Allowlist {
     }
 }
 
+/// Error text for a host SSRF policy refuses. In allowlist mode the cause is
+/// almost always a host missing from [`ALLOWLIST_ENV`], not a private
+/// address, so the message names the setting to change.
+pub fn denied_message(host: &str, allowlist: &Allowlist) -> String {
+    if allowlist.is_empty() {
+        format!("all resolved IPs for {host} are blocked by SSRF policy")
+    } else {
+        format!("host {host} is not in {ALLOWLIST_ENV}; add it there to reach it")
+    }
+}
+
 /// Gate for URLs whose host is already a literal IP address (as opposed to
 /// a hostname needing DNS resolution). `reqwest`/`hyper` skip the custom
 /// resolver entirely for literal-IP hosts (`hyper-util`'s
@@ -163,7 +177,10 @@ pub fn check_literal_ip_host(
         !is_blocked_ip(ip)
     };
     if !allowed {
-        return Err(format!("IP {ip} is blocked by SSRF policy"));
+        if allowlist.is_empty() {
+            return Err(format!("IP {ip} is blocked by SSRF policy"));
+        }
+        return Err(denied_message(host, allowlist));
     }
     Ok(())
 }
@@ -339,18 +356,17 @@ mod tests {
 
     #[test]
     fn literal_ip_host_allows_public_ip_by_default() {
-        assert!(check_literal_ip_host("8.8.8.8", &Blocklist::default(), &Allowlist::default())
-            .is_ok());
+        assert!(
+            check_literal_ip_host("8.8.8.8", &Blocklist::default(), &Allowlist::default()).is_ok()
+        );
     }
 
     #[test]
     fn literal_ip_host_ignores_hostnames() {
-        assert!(check_literal_ip_host(
-            "example.com",
-            &Blocklist::default(),
-            &Allowlist::default()
-        )
-        .is_ok());
+        assert!(
+            check_literal_ip_host("example.com", &Blocklist::default(), &Allowlist::default())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -370,7 +386,10 @@ mod tests {
     fn literal_ip_host_allowlist_blocks_unlisted_ip() {
         let al = Allowlist::parse("10.0.0.5");
         let err = check_literal_ip_host("10.0.0.6", &Blocklist::default(), &al).unwrap_err();
-        assert!(err.contains("blocked"), "error was: {err}");
+        assert!(
+            err.contains("not in NETWORK_PLUGIN_ALLOWED_HOSTS"),
+            "error was: {err}"
+        );
     }
 
     #[test]

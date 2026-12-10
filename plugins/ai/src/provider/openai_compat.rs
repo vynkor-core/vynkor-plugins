@@ -144,6 +144,13 @@ impl Provider for OpenAiCompatProvider {
             prompt_tokens: u64,
             #[serde(default)]
             completion_tokens: u64,
+            #[serde(default)]
+            prompt_tokens_details: Option<PromptDetails>,
+        }
+        #[derive(serde::Deserialize, Default)]
+        struct PromptDetails {
+            #[serde(default)]
+            cached_tokens: u64,
         }
         #[derive(serde::Deserialize)]
         struct Response {
@@ -180,6 +187,11 @@ impl Provider for OpenAiCompatProvider {
             usage: Usage {
                 input_tokens: resp.usage.prompt_tokens,
                 output_tokens: resp.usage.completion_tokens,
+                cached_input_tokens: resp
+                    .usage
+                    .prompt_tokens_details
+                    .map(|d| d.cached_tokens)
+                    .unwrap_or(0),
             },
         })
     }
@@ -292,7 +304,7 @@ impl EmbeddingProvider for OpenAiCompatProvider {
         let dim = data.first().map(|d| d.embedding.len()).unwrap_or(0);
         let usage = Usage {
             input_tokens: resp.usage.prompt_tokens,
-            output_tokens: 0,
+            ..Default::default()
         };
         let (embedding, embeddings) = if many {
             (None, Some(data.into_iter().map(|d| d.embedding).collect()))
@@ -341,6 +353,9 @@ impl StreamParser for OpenAiStream {
             self.usage = Usage {
                 input_tokens: u["prompt_tokens"].as_u64().unwrap_or(0),
                 output_tokens: u["completion_tokens"].as_u64().unwrap_or(0),
+                cached_input_tokens: u["prompt_tokens_details"]["cached_tokens"]
+                    .as_u64()
+                    .unwrap_or(0),
             };
         }
         let mut out = Vec::new();
@@ -556,6 +571,27 @@ mod tests {
     }
 
     #[test]
+    fn reports_cached_prompt_tokens() {
+        let body = serde_json::json!({
+            "choices": [{"message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 251, "completion_tokens": 2,
+                      "prompt_tokens_details": {"cached_tokens": 128}}
+        })
+        .to_string();
+        let r = OpenAiCompatProvider
+            .parse_response(body.as_bytes())
+            .unwrap();
+        assert_eq!(r.usage.cached_input_tokens, 128);
+
+        let mut p = OpenAiCompatProvider.stream_parser();
+        p.feed(r#"{"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}"#)
+            .unwrap();
+        p.feed(r#"{"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":8}}}"#)
+            .unwrap();
+        assert_eq!(p.finish().unwrap().usage.cached_input_tokens, 8);
+    }
+
+    #[test]
     fn parses_tool_calls_and_null_content() {
         let body = serde_json::json!({
             "choices": [{
@@ -663,7 +699,8 @@ mod tests {
             r.usage,
             Usage {
                 input_tokens: 7,
-                output_tokens: 5
+                output_tokens: 5,
+                cached_input_tokens: 0,
             }
         );
     }

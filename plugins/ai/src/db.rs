@@ -52,6 +52,9 @@ pub struct UsageRow {
     pub model_id: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Of `input_tokens`, how many the provider served from its prompt
+    /// cache (0 when it does not say).
+    pub cached_input_tokens: u64,
     /// Kernel-stamped plugin id of the requester (`caller_plugin_id`) —
     /// unspoofable, so embeddings from `vector-db` are told apart from
     /// `agent`'s chats even when neither names an `agent_id`.
@@ -70,6 +73,8 @@ pub struct UsageBucket {
     pub requests: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cached_input_tokens: u64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
@@ -91,6 +96,7 @@ const USAGE_ADDED_COLUMNS: &[(&str, &str)] = &[
     ("purpose", "TEXT NOT NULL DEFAULT ''"),
     ("goal_id", "TEXT NOT NULL DEFAULT ''"),
     ("latency_ms", "INTEGER NOT NULL DEFAULT 0"),
+    ("cached_input_tokens", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 fn migrate_usage(conn: &Connection) -> rusqlite::Result<()> {
@@ -113,7 +119,8 @@ fn usage_grouped_by(
     column: &str,
 ) -> rusqlite::Result<Vec<(String, UsageBucket)>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {column}, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)
+        "SELECT {column}, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+                COALESCE(SUM(cached_input_tokens),0)
          FROM usage GROUP BY {column} ORDER BY 2 DESC"
     ))?;
     let rows = stmt.query_map([], |r| {
@@ -123,6 +130,7 @@ fn usage_grouped_by(
                 requests: r.get::<_, i64>(1)? as u64,
                 input_tokens: r.get::<_, i64>(2)? as u64,
                 output_tokens: r.get::<_, i64>(3)? as u64,
+                cached_input_tokens: r.get::<_, i64>(4)? as u64,
             },
         ))
     })?;
@@ -370,8 +378,8 @@ impl AiDb {
     pub fn record_usage(&self, row: &UsageRow) -> anyhow::Result<()> {
         self.conn().execute(
             "INSERT INTO usage (id, agent_id, model_id, input_tokens, output_tokens, created_at,
-                                caller, purpose, goal_id, latency_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                caller, purpose, goal_id, latency_ms, cached_input_tokens)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 uuid::Uuid::new_v4().to_string(),
                 row.agent_id,
@@ -383,6 +391,7 @@ impl AiDb {
                 row.purpose,
                 row.goal_id,
                 row.latency_ms as i64,
+                row.cached_input_tokens as i64,
             ],
         )?;
         Ok(())
@@ -406,7 +415,8 @@ impl AiDb {
         {
             let conn = self.conn();
             let mut stmt = conn.prepare(
-                "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)
+                "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+                        COALESCE(SUM(cached_input_tokens),0)
                  FROM usage",
             )?;
             if let Ok(row) = stmt.query_row([], |r| {
@@ -414,12 +424,14 @@ impl AiDb {
                     r.get::<_, i64>(0)? as u64,
                     r.get::<_, i64>(1)? as u64,
                     r.get::<_, i64>(2)? as u64,
+                    r.get::<_, i64>(3)? as u64,
                 ))
             }) {
                 stats.totals = UsageBucket {
                     requests: row.0,
                     input_tokens: row.1,
                     output_tokens: row.2,
+                    cached_input_tokens: row.3,
                 };
             }
 
@@ -592,6 +604,22 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+
+        d.record_usage(&UsageRow {
+            model_id: "llama".into(),
+            input_tokens: 100,
+            cached_input_tokens: 64,
+            ..Default::default()
+        })
+        .unwrap();
+        let s = d.usage_stats().unwrap();
+        assert_eq!(s.totals.cached_input_tokens, 64);
+        let llama = s.by_model.iter().find(|(m, _)| m == "llama").unwrap();
+        assert_eq!(llama.1.cached_input_tokens, 64);
+        // the earlier assertions count the first three rows only
+        d.conn()
+            .execute("DELETE FROM usage WHERE input_tokens = 100", [])
+            .unwrap();
 
         let s = d.usage_stats().unwrap();
         assert_eq!(s.totals.requests, 3);

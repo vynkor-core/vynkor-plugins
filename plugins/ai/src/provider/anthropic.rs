@@ -119,6 +119,8 @@ impl Provider for AnthropicProvider {
             input_tokens: u64,
             #[serde(default)]
             output_tokens: u64,
+            #[serde(default)]
+            cache_read_input_tokens: u64,
         }
         #[derive(serde::Deserialize)]
         struct Response {
@@ -170,6 +172,7 @@ impl Provider for AnthropicProvider {
             usage: Usage {
                 input_tokens: resp.usage.input_tokens,
                 output_tokens: resp.usage.output_tokens,
+                cached_input_tokens: resp.usage.cache_read_input_tokens,
             },
         })
     }
@@ -307,6 +310,7 @@ impl StreamParser for AnthropicStream {
             usage: Usage {
                 input_tokens: self.input_tokens,
                 output_tokens: self.output_tokens,
+                ..Default::default()
             },
         })
     }
@@ -499,7 +503,8 @@ mod tests {
             r.usage,
             Usage {
                 input_tokens: 12,
-                output_tokens: 9
+                output_tokens: 9,
+                cached_input_tokens: 0,
             }
         );
     }
