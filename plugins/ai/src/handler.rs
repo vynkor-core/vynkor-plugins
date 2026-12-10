@@ -102,14 +102,14 @@ impl CallMeta {
         &self,
         agent_id: &Option<String>,
         model_id: &str,
-        input: u64,
-        output: u64,
+        usage: &crate::provider::Usage,
     ) -> UsageRow {
         UsageRow {
             agent_id: agent_id.clone().unwrap_or_default(),
             model_id: model_id.to_string(),
-            input_tokens: input,
-            output_tokens: output,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
             caller: self.caller.clone(),
             purpose: self.tags.purpose.clone(),
             goal_id: self.tags.goal_id.clone(),
@@ -124,12 +124,8 @@ fn record_chat_usage(
     params: &ChatCompletionParams,
     result: &ChatResult,
 ) {
-    if let Err(e) = db.record_usage(&meta.usage_row(
-        &params.agent_id,
-        &params.model,
-        result.usage.input_tokens,
-        result.usage.output_tokens,
-    )) {
+    if let Err(e) = db.record_usage(&meta.usage_row(&params.agent_id, &params.model, &result.usage))
+    {
         eprintln!("[ai] failed to record usage: {e}");
     }
     let _ = db.touch_model(&params.model);
@@ -433,12 +429,7 @@ pub async fn handle_embedding(
     let result = provider.parse_embedding_response(&body_bytes, expected, many)?;
 
     let model_id = params.model.clone();
-    if let Err(e) = db.record_usage(&meta.usage_row(
-        &params.agent_id,
-        &model_id,
-        result.usage.input_tokens,
-        result.usage.output_tokens,
-    )) {
+    if let Err(e) = db.record_usage(&meta.usage_row(&params.agent_id, &model_id, &result.usage)) {
         eprintln!("[ai] failed to record usage: {e}");
     }
     let _ = db.touch_model(&model_id);

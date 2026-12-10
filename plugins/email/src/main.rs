@@ -53,7 +53,12 @@ async fn handle_action_request(
     client: &mut VynkorClient,
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
-    let p = &req.params_json;
+    static DEFAULTS: std::sync::OnceLock<email_plugin::defaults::Defaults> =
+        std::sync::OnceLock::new();
+    let filled = DEFAULTS
+        .get_or_init(email_plugin::defaults::Defaults::from_env)
+        .fill(&req.action, &req.params_json);
+    let p = &filled;
     let result = match req.action.as_str() {
         "email_status" => Some(
             serde_json::to_vec(

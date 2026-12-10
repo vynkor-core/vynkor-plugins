@@ -309,6 +309,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeated_weather_now_is_served_from_cache() {
+        let shim = start_with(CURRENT_FIXTURE).await;
+        // A location no other test asks for: the cache is process-wide.
+        let at = serde_json::json!({"lat": 41.31, "lon": 69.28});
+        let first = shim.call("weather_now", at.clone()).await.unwrap();
+        let second = shim.call("weather_now", at).await.unwrap();
+        assert_eq!(first, second);
+        assert_eq!(shim.http_requests().await.len(), 1);
+    }
+
+    #[tokio::test]
     async fn weather_forecast_end_to_end() {
         let shim = start_with(DAILY_FIXTURE).await;
         let out = shim

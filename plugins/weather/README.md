@@ -47,6 +47,7 @@ For `PLAY`-briefing: call `weather_forecast {lat,lon,days:1}` + `calendar.due` +
 | `WEATHER_PLUGIN_DEFAULT_LON` | — | Home longitude (set both, or neither) |
 | `WEATHER_PLUGIN_DEFAULT_TIMEZONE` | `auto` | Timezone when a call omits `timezone` |
 | `WEATHER_PLUGIN_TIMEOUT_MS` | `10000` | Default HTTP timeout per open-meteo call (capped at 30000) |
+| `WEATHER_PLUGIN_CACHE_SECS` | `600` | Same request within this many seconds is answered from memory, no network call; `0` = off |
 
 With a home location set, `weather_now {}` answers "what's the weather?"
 without the agent having to know where you are.

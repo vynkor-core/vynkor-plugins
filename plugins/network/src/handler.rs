@@ -138,9 +138,7 @@ pub async fn check_host_reachable(
         .map_err(|e| format!("failed to resolve host {host}: {e}"))?;
     let allowed = filter_allowed_addrs(host, resolved, extra_blocklist, allowlist);
     if allowed.is_empty() {
-        return Err(format!(
-            "all resolved IPs for {host} are blocked by SSRF policy"
-        ));
+        return Err(ssrf::denied_message(host, allowlist));
     }
     Ok(())
 }
@@ -160,9 +158,7 @@ impl Resolve for SsrfSafeResolver {
 
             let allowed = filter_allowed_addrs(&host, resolved, &extra_blocklist, &allowlist);
             if allowed.is_empty() {
-                return Err(
-                    format!("all resolved IPs for {host} are blocked by SSRF policy").into(),
-                );
+                return Err(ssrf::denied_message(&host, &allowlist).into());
             }
             Ok(Box::new(allowed.into_iter()) as Addrs)
         })
@@ -1008,6 +1004,29 @@ mod tests {
             check_host_reachable("localhost", &Blocklist::default(), &allowlist)
                 .await
                 .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn check_host_reachable_names_the_allowlist_when_host_is_missing() {
+        let allowlist = Allowlist::parse("api.example.com");
+        let err = check_host_reachable("localhost", &Blocklist::default(), &allowlist)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("localhost is not in NETWORK_PLUGIN_ALLOWED_HOSTS"),
+            "error was: {err}"
+        );
+    }
+
+    #[test]
+    fn literal_ip_missing_from_allowlist_names_the_allowlist() {
+        let allowlist = Allowlist::parse("api.example.com");
+        let err =
+            ssrf::check_literal_ip_host("8.8.8.8", &Blocklist::default(), &allowlist).unwrap_err();
+        assert!(
+            err.contains("8.8.8.8 is not in NETWORK_PLUGIN_ALLOWED_HOSTS"),
+            "error was: {err}"
         );
     }
 

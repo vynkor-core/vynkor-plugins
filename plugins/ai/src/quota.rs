@@ -64,6 +64,7 @@ mod tests {
             purpose: String::new(),
             goal_id: String::new(),
             latency_ms: 0,
+            cached_input_tokens: 0,
         }
     }
 

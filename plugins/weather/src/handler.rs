@@ -31,6 +31,35 @@ fn urlencoding_simple(s: &str) -> String {
     s.replace('/', "%2F")
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn cache() -> &'static std::sync::Mutex<crate::cache::Cache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<crate::cache::Cache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(crate::cache::Cache::from_env()))
+}
+
+/// [`fetch_via_network`] behind the reply cache (see [`crate::cache`]).
+async fn fetch_cached(
+    client: &mut VynkorClient,
+    url: &str,
+    timeout_ms: u64,
+) -> Result<serde_json::Value, String> {
+    if let Some(hit) = cache().lock().ok().and_then(|c| c.get(url, now_ms())) {
+        return Ok(hit);
+    }
+    let v = fetch_via_network(client, url, timeout_ms).await?;
+    if let Ok(mut c) = cache().lock() {
+        c.put(url, now_ms(), v.clone());
+    }
+    Ok(v)
+}
+
 async fn fetch_via_network(
     client: &mut VynkorClient,
     url: &str,
@@ -84,7 +113,7 @@ pub async fn handle_weather_now(
 ) -> Result<Vec<u8>, String> {
     let p = parse_now(params_json, defaults)?;
     let url = open_meteo_now_url(p.lat, p.lon, &p.timezone);
-    let raw = fetch_via_network(client, &url, p.timeout_ms).await?;
+    let raw = fetch_cached(client, &url, p.timeout_ms).await?;
 
     // Normalize: keep raw but also surface key blocks for agent convenience
     let out = serde_json::json!({
@@ -105,7 +134,7 @@ pub async fn handle_weather_forecast(
 ) -> Result<Vec<u8>, String> {
     let p = parse_forecast(params_json, defaults)?;
     let url = open_meteo_forecast_url(p.lat, p.lon, p.days, &p.timezone);
-    let raw = fetch_via_network(client, &url, p.timeout_ms).await?;
+    let raw = fetch_cached(client, &url, p.timeout_ms).await?;
 
     let out = serde_json::json!({
         "latitude": raw.get("latitude").cloned().unwrap_or(serde_json::json!(p.lat)),
