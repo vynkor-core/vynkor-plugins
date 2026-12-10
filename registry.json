@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-08"
+    "lastUpdated": "2026-12-10"
   },
   "revoked": [],
   "a11y": {
@@ -57,6 +57,13 @@
         "archive_url": "dist/agent/versions/0.1.3/agent-0.1.3.zip",
         "sha256": "2f89a0481b149783da4dd01f5d54af7ada293ca22f424e09ac3549af35c47ffa",
         "signature": "342bb1fa912121cddcaaded2e81c740d159d0d9ea1b9a5afa1931a9fcb21d54ab481c1249c73198553d2e647c718fcb530ef80c5f484f55e078a22193eb3b70d",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/agent/versions/0.1.4/agent-0.1.4.zip",
+        "sha256": "f9f751487fc2a6836a9e22a1348168aeaec8ad403f4600ca205539eeacefeafb",
+        "signature": "5ff167dc89722a342d102bfc0197feef46910e3ab95e8e9696b06089e94282279fdd204ca998ba22229f0c23790882030f6d65fd7a845b0a795148b973d2fa00",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -120,6 +127,16 @@
         "archive_url": "dist/ai/versions/0.1.7/ai-0.1.7.zip",
         "sha256": "a1e1c7db4e34a39efb75840c75087a3bfcfcde9ed086273b55488f157fee7e4d",
         "signature": "5407986b51653ab650fd1d6aba37635fd3baabe3cf7d77d0776bfb10f773eab10b2c6f7afa063d89a7965fb797a0dc57fd672e366e6f0653ff99288994195705",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.8": {
+        "archive_url": "dist/ai/versions/0.1.8/ai-0.1.8.zip",
+        "sha256": "726b72ee068329b0fd0955dd2caf98b44ce5e039ba173526aa0514a67e39365d",
+        "signature": "8b489a6db3a349b8a50e56c61080116caa10e30e9d55f0f1e34e0641ee5df16c93844c164ba0e53a2bb63a73a2f45fc0f52160d1a9bc00c7cfcdf3bba7c1b703",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -543,6 +560,13 @@
         "signature": "704dfae957432878bfe49844b7afcd2d7e587c8fc5225f07ac701c3b0e01f2d8b9bfb519be1640cbd9de6d8226bed199319bfb5ec0eeac17208b4ace6b2b3009",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.3": {
+        "archive_url": "dist/email/versions/0.2.3/email-0.2.3.zip",
+        "sha256": "1433cbf65dca95dec79c0892915e0da155c80de0be76817f65f22c984260b913",
+        "signature": "3f58759aea0334bc5f77daa718365b124bc0cfdde51345546947446106faf35c4781cfb0b6d97148eb53b69437fef009df89f0c56a2c5433f97fea6f13787901",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -928,6 +952,13 @@
         "archive_url": "dist/network/versions/0.1.0/network-0.1.0.zip",
         "sha256": "45f44fbedb13cdf0e95da5b70e62095b34ce7aca076b15bfcaa1d3f31d878a5d",
         "signature": "d57c4b43de9235372aeb0e6ebf900ee0d6348aae9cedce31b91431e5e8fd80d42b1dfe828813a3b069f7e7ed6fc7484bc892210085d46553c6810910ea7d9d0c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/network/versions/0.1.1/network-0.1.1.zip",
+        "sha256": "c9d31d4a6ea54006ffd034ab8efa673342aa6be243e30a6fef30d5d55422b746",
+        "signature": "1d944bff1829a792b5139b76f3c974a7839cc3d97dc38c844b4730f9456efbeef0e5650791322214b1983bb1b5cb7e6c588061e79a5c52d1a1ce060e55d6ec01",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1667,6 +1698,16 @@
         "archive_url": "dist/weather/versions/0.1.1/weather-0.1.1.zip",
         "sha256": "c2905f74231d683d851bc57b08f7585187dc889f990c0815954bb419ae233a62",
         "signature": "dc16015639ea47b4f317d60dd148f3cec27adec7501a39b5e016cb05a944b8124d41a907d1b699864bdc4f356a1ba6e56617d75beb1b402f7b9027d02895d500",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.2": {
+        "archive_url": "dist/weather/versions/0.1.2/weather-0.1.2.zip",
+        "sha256": "b20df08d33227394c308d499e4969f3037ce40c94657fa85de0b8a98c81cf831",
+        "signature": "1fbe3179ce2abc4862f4943deec79139e55561bed82f6c501d8497c67d490452a9cb272e222c5d32a657617879276dd65667934a2aa1e5f6faa15937ca5dbf02",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
