@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -899,6 +899,41 @@
         "minimum": 1,
         "default": 5000,
         "description": "Timeout of the once-per-goal vec_embed of the goal text (5000)."
+      },
+      "AGENT_PLUGIN_SMALL_TALK_CANNED": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ],
+        "default": "off",
+        "description": "on = bare greeting/thanks/bye/how-are-you (small talk on) answered from fixed replies with no LLM call, unless the session has history."
+      },
+      "AGENT_PLUGIN_SMALL_TALK_REPLIES": {
+        "type": "string",
+        "description": "Optional JSON file {\"greeting\":[..],\"thanks\":[..],\"bye\":[..],\"how\":[..]} replacing the built-in canned replies per kind."
+      },
+      "AGENT_PLUGIN_ANSWER_TEMPLATES": {
+        "type": "string",
+        "description": "Optional JSON file {\"<tool>\": \"text {path.into.result}\"}; a short single-purpose goal whose first tool call succeeds is answered from the template, skipping the phrasing step."
+      },
+      "AGENT_PLUGIN_HISTORY_OLD_CHARS": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 300,
+        "description": "Older session turns are cut to this many characters per text; the latest keeps 2000. 0 = no cut."
+      },
+      "AGENT_PLUGIN_DEDUPE_MS": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "The same goal from the same caller, session and source within this window joins the goal already started. 0 = off."
+      },
+      "AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 20,
+        "description": "After this many calls of a tool, optional parameters the model never passed are hidden from its schema (dispatch still accepts them). 0 = off."
       }
     },
     "additionalProperties": true

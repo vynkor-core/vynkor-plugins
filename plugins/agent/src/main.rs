@@ -120,6 +120,12 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<Envelope>(64);
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<ProxyMsg>(64);
     let rpc = Rpc::new(rpc_tx);
+    tokio::spawn(agent_plugin::selfcheck::run(rpc.clone()));
+    {
+        let rpc = rpc.clone();
+        let timeout = config.db_timeout_ms;
+        tokio::spawn(async move { agent_plugin::param_usage::load(&rpc, timeout).await });
+    }
     if agent_plugin::routines::enabled() {
         tokio::spawn(agent_plugin::routine_mining_loop(
             rpc.clone(),
@@ -1104,6 +1110,61 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         None
+    }
+
+    #[tokio::test]
+    async fn double_submit_joins_the_first_goal() {
+        let shim = start_plugin(Config {
+            dedupe_window_ms: 5_000,
+            ..Config::default()
+        })
+        .await;
+        shim.push_ai_reply("Done once.").await;
+        let goal = serde_json::json!({"goal": "check the thing", "session_id": "s-dup"});
+        let (a, b) = tokio::join!(
+            shim.call("goal_start", goal.clone()),
+            shim.call("goal_start", goal.clone())
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a["id"], b["id"], "{a} / {b}");
+        assert_eq!(a["final_answer"], "Done once.");
+        assert_eq!(b["final_answer"], "Done once.");
+        assert_eq!(shim.ai_requests().await.len(), 1, "one goal, one LLM call");
+    }
+
+    #[tokio::test]
+    async fn answer_template_skips_the_phrasing_step() {
+        let mut templates = std::collections::BTreeMap::new();
+        templates.insert("notify_send".to_string(), "Готово: {ok}".to_string());
+        let config = Config {
+            templates: std::sync::Arc::new(templates),
+            ..Config::default()
+        };
+        let shim = start_plugin(config).await;
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "notify me"}))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "completed", "{res}");
+        assert_eq!(res["final_answer"], "Готово: да");
+        assert_eq!(shim.ai_requests().await.len(), 1, "no phrasing step");
+
+        // Two requests in one goal: the model must phrase it.
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+        shim.push_ai_reply("Notified, and nothing else to do.")
+            .await;
+        let res = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "notify me and then check mail"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["final_answer"], "Notified, and nothing else to do.");
     }
 
     #[tokio::test]
@@ -2136,6 +2197,21 @@ mod tests {
             !seed.contains("EXACTLY ONE JSON object"),
             "tool protocol leaked: {seed}"
         );
+
+        // Canned replies: the same kind of goal, answered with no LLM call.
+        std::env::set_var(agent_plugin::canned::CANNED_ENV, "on");
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "спасибо!"}))
+            .await
+            .unwrap();
+        std::env::remove_var(agent_plugin::canned::CANNED_ENV);
+        assert_eq!(res["status"], "completed", "{res}");
+        let answer = res["final_answer"].as_str().unwrap();
+        assert!(
+            ["Пожалуйста!", "Обращайся.", "Всегда рад."].contains(&answer),
+            "{answer}"
+        );
+        assert_eq!(shim.ai_requests().await.len(), 1, "no new LLM call");
     }
 
     #[tokio::test]

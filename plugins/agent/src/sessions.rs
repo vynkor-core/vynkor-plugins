@@ -410,20 +410,55 @@ pub async fn resolve(
     }
 }
 
-fn clip(s: &str) -> String {
-    if s.chars().count() <= HISTORY_TEXT_MAX_CHARS {
+/// Older turns are cut to this many characters; only the latest keeps
+/// [`HISTORY_TEXT_MAX_CHARS`] (`AGENT_PLUGIN_HISTORY_OLD_CHARS`, 0 = no cut).
+pub const HISTORY_OLD_CHARS_ENV: &str = "AGENT_PLUGIN_HISTORY_OLD_CHARS";
+pub const HISTORY_OLD_MAX_CHARS: usize = 300;
+
+fn old_turn_chars() -> usize {
+    std::env::var(HISTORY_OLD_CHARS_ENV)
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .map(|n| {
+            if n == 0 {
+                HISTORY_TEXT_MAX_CHARS
+            } else {
+                n.min(HISTORY_TEXT_MAX_CHARS)
+            }
+        })
+        .unwrap_or(HISTORY_OLD_MAX_CHARS)
+}
+
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
         s.to_string()
     } else {
-        let cut: String = s.chars().take(HISTORY_TEXT_MAX_CHARS).collect();
+        let cut: String = s.chars().take(max).collect();
         format!("{cut}…")
     }
 }
 
 /// Clip each text and drop the oldest pairs until the total fits the budget.
+/// The latest pair keeps [`HISTORY_TEXT_MAX_CHARS`] a text; older ones are
+/// compacted to [`old_turn_chars`]: a follow-up mostly refers to the last
+/// exchange, and the older ones only need to say what they were about.
 pub fn fit_history(pairs: Vec<(String, String)>) -> Vec<(String, String)> {
+    fit_history_with(pairs, old_turn_chars())
+}
+
+fn fit_history_with(pairs: Vec<(String, String)>, old_max: usize) -> Vec<(String, String)> {
+    let last = pairs.len().saturating_sub(1);
     let mut pairs: Vec<(String, String)> = pairs
         .into_iter()
-        .map(|(q, a)| (clip(&q), clip(&a)))
+        .enumerate()
+        .map(|(i, (q, a))| {
+            let max = if i == last {
+                HISTORY_TEXT_MAX_CHARS
+            } else {
+                old_max
+            };
+            (clip(&q, max), clip(&a, max))
+        })
         .collect();
     let size = |p: &[(String, String)]| p.iter().map(|(q, a)| q.len() + a.len()).sum::<usize>();
     while !pairs.is_empty() && size(&pairs) > HISTORY_TOTAL_MAX_BYTES {
@@ -719,17 +754,33 @@ mod tests {
     #[test]
     fn fit_history_clips_texts_and_drops_oldest_first() {
         let long = "x".repeat(HISTORY_TEXT_MAX_CHARS + 50);
-        let fitted = fit_history(vec![(long.clone(), "a".into())]);
+        let fitted = fit_history_with(vec![(long.clone(), "a".into())], 300);
         assert_eq!(fitted[0].0.chars().count(), HISTORY_TEXT_MAX_CHARS + 1);
         assert!(fitted[0].0.ends_with('…'));
-        // 5 pairs of ~2000 bytes each exceed 8000: the oldest go first.
+        // No compaction (old turns as long as the last): 5 pairs of ~2000
+        // bytes exceed 8000 and the oldest go first.
         let pairs: Vec<(String, String)> = (0..5)
             .map(|i| (format!("{i}{}", "q".repeat(999)), "a".repeat(1000)))
             .collect();
-        let fitted = fit_history(pairs);
+        let fitted = fit_history_with(pairs, HISTORY_TEXT_MAX_CHARS);
         assert_eq!(fitted.len(), 4);
         assert!(fitted[0].0.starts_with('1'), "oldest dropped, newest kept");
         assert!(fitted[3].0.starts_with('4'));
+    }
+
+    #[test]
+    fn fit_history_compacts_all_but_the_latest_turn() {
+        let pairs: Vec<(String, String)> = (0..5)
+            .map(|i| (format!("{i}{}", "q".repeat(999)), "a".repeat(1000)))
+            .collect();
+        let fitted = fit_history_with(pairs, 300);
+        assert_eq!(fitted.len(), 5, "compaction keeps every turn");
+        for (q, a) in &fitted[..4] {
+            assert_eq!(q.chars().count(), 301);
+            assert_eq!(a.chars().count(), 301);
+        }
+        assert_eq!(fitted[4].0.chars().count(), 1000, "the latest stays whole");
+        assert!(fitted[0].0.starts_with('0'));
     }
 
     #[test]
