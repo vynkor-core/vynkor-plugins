@@ -528,7 +528,7 @@ impl NetworkPlugin {
                     }
                 };
                 return HttpOutcome {
-                    response: response_json(&resp),
+                    response: response_json(&resp, 0),
                     status: entry.status,
                     host,
                     latency_ms: started.elapsed().as_millis() as u64,
@@ -618,7 +618,7 @@ impl NetworkPlugin {
                         }
                     }
                 }
-                (response_json(&resp), status)
+                (response_json(&resp, outcome.stats.attempts), status)
             }
             Err(e) => (Err(e), 0),
         };
@@ -677,9 +677,10 @@ fn event_envelope(outcome: &HttpOutcome) -> Envelope {
 
 /// Serialize the `http_request` response JSON. The `cache` field appears
 /// only when caching was requested for the request (never as `null`).
-fn response_json(resp: &handler::HttpResponseJson) -> Result<Vec<u8>, String> {
+fn response_json(resp: &handler::HttpResponseJson, http_attempts: u32) -> Result<Vec<u8>, String> {
     let mut obj = serde_json::Map::new();
     obj.insert("status".into(), serde_json::json!(resp.status));
+    obj.insert("http_attempts".into(), serde_json::json!(http_attempts));
     obj.insert("headers".into(), serde_json::json!(resp.headers));
     obj.insert("body".into(), serde_json::json!(resp.body));
     obj.insert(

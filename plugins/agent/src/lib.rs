@@ -347,7 +347,7 @@ async fn start_goal(
     let id = db.next_id().await?.to_string();
     // Registered before session resolve: a cancel that lands meanwhile is
     // kept as a permit and stops the engine on its first await.
-    let guard = config.running.register(&id, params.cancel_key.clone());
+    let guard = config.running.register(&id, params.cancel_key.clone())?;
     let now = store::now_ms();
     let llm = build_plan(&params);
 
@@ -396,6 +396,11 @@ async fn start_goal(
         pending_tool: String::new(),
         pending_params: Value::Null,
         native_tools_disabled: false,
+        native_tools: None,
+        fallback_catalog: None,
+        replay_before_step: None,
+        pending_calls: Default::default(),
+        checkpoint: store::Checkpoint::Unknown,
         llm,
         max_steps: if params.max_steps == 0 {
             std::env::var("AGENT_PLUGIN_MAX_STEPS")
@@ -487,7 +492,6 @@ async fn run_and_record(
             _ = stop.notified() => None,
         }
     };
-    drop(guard);
     let Some(result) = outcome else {
         // Cancelled: the engine future is dropped mid-step; an in-flight
         // tool call finishes on its plugin but its result is discarded.
@@ -519,11 +523,30 @@ async fn resume_goal(
     config: &Config,
     id: &str,
     approve: bool,
+    approval_step: Option<u32>,
 ) -> Result<ActionResult, String> {
+    let guard = config.running.register(id, None)?;
     let mut doc = db
         .get(id)
         .await?
         .ok_or_else(|| format!("goal not found: {id}"))?;
+    if doc.status == store::STATUS_RUNNING && approve && approval_step.is_none() {
+        if doc.checkpoint != store::Checkpoint::Replayable {
+            return Err(format!("goal {id} has no safe restart checkpoint; reconcile any in-flight tool before starting a new goal"));
+        }
+        let catalog = Catalog::load_with_discovery(rpc).await?;
+        run_and_record(
+            db,
+            rpc,
+            config,
+            &catalog,
+            &mut doc,
+            engine::Entry::Recovered,
+            guard,
+        )
+        .await?;
+        return ok(summary(&doc), Some(changed(&doc.status, &doc.id)));
+    }
     if doc.status != store::STATUS_NEEDS_CONFIRMATION {
         return Err(format!(
             "goal \"{id}\" is not awaiting confirmation (status: {})",
@@ -531,6 +554,7 @@ async fn resume_goal(
         ));
     }
 
+    doc.check_approval_step(approval_step)?;
     if !approve {
         let tool = doc.pending_tool.clone();
         doc.status = store::STATUS_DECLINED.to_string();
@@ -547,7 +571,6 @@ async fn resume_goal(
         return ok(summary(&doc), Some(changed(&doc.status, &doc.id)));
     }
 
-    let guard = config.running.register(&doc.id, None);
     let catalog = Catalog::load_with_discovery(rpc).await?;
     run_and_record(
         db,
@@ -572,6 +595,7 @@ fn summary(doc: &GoalDoc) -> Value {
         "error": doc.error,
         "steps": doc.steps,
         "pending_tool": doc.pending_tool,
+        "approval_step": doc.approval_step(),
         "max_steps": doc.max_steps,
         "session_id": doc.session_id,
     })
@@ -595,7 +619,9 @@ pub async fn handle_action(
         AgentRequest::GoalGet { id } => match db.get(&id).await? {
             Some(mut doc) => {
                 sessions::redact_goal(&mut doc);
-                ok(json!({"found": true, "goal": doc}), None)
+                let mut view = json!(doc);
+                view["approval_step"] = json!(doc.approval_step());
+                ok(json!({"found": true, "goal": view}), None)
             }
             None => ok(json!({"found": false, "goal": null}), None),
         },
@@ -603,9 +629,11 @@ pub async fn handle_action(
             let goals = db.list_summaries(limit).await?;
             ok(json!({"total": goals.len(), "goals": goals}), None)
         }
-        AgentRequest::GoalResume { id, approve } => {
-            resume_goal(&db, &rpc, config, &id, approve).await
-        }
+        AgentRequest::GoalResume {
+            id,
+            approve,
+            approval_step,
+        } => resume_goal(&db, &rpc, config, &id, approve, approval_step).await,
         AgentRequest::ToolsList => {
             let catalog = Catalog::load_with_discovery(&rpc).await?;
             ok(
