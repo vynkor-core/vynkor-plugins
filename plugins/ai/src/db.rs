@@ -185,12 +185,13 @@ impl AiDb {
             CREATE INDEX IF NOT EXISTS idx_usage_created ON usage(created_at);",
         )?;
         migrate_usage(&conn)?;
+        crate::telemetry::migrate(&conn)?;
         Ok(AiDb {
             conn: Mutex::new(conn),
         })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 

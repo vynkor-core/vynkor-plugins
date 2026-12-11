@@ -244,6 +244,11 @@
           "id": {
             "type": "string"
           },
+          "approval_step": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Confirmation step from the goal response. Required for subsequent native approvals."
+          },
           "approve": {
             "type": "boolean",
             "description": "true dispatches the pending tool and continues the loop; false declines the goal."

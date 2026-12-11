@@ -271,12 +271,11 @@ async fn effective_catalog(
 ) -> Catalog {
     if let Some(emb) = embedding_filtered_catalog(rpc, catalog, goal, query).await {
         eprintln!(
-            "[agent] embedding filter: {} -> {} tools (goal: {})",
+            "[agent] embedding filter: {} -> {} tools",
             catalog.tools.len(),
-            emb.tools.len(),
-            goal.chars().take(60).collect::<String>()
+            emb.tools.len()
         );
-        return emb;
+        return cap_native_tools(emb, goal);
     }
     cap_native_tools(llm::filtered_catalog(catalog, goal, context), goal)
 }
@@ -312,6 +311,15 @@ fn with_small_families(
 }
 
 /// Required params the call left out, per the tool's JSON Schema.
+fn snapshot_matches_live(doc: &GoalDoc, spec: &crate::tools::ToolSpec) -> bool {
+    let schema = llm::native_schema(spec);
+    doc.native_tools.as_ref().is_some_and(|tools| {
+        tools.iter().any(|tool| {
+            tool["name"].as_str() == Some(spec.name.as_str()) && tool["input_schema"] == schema
+        })
+    })
+}
+
 fn missing_required(spec: &crate::tools::ToolSpec, params: &Value) -> Vec<String> {
     spec.parameters
         .get("required")
@@ -446,21 +454,15 @@ fn weave_history(transcript: &mut Vec<Turn>, history: Vec<(String, String)>) {
     }
     let mut woven = Vec::new();
     for (i, (q, a)) in history.into_iter().enumerate() {
-        if i == 0 {
+        if i == 0 && transcript[0].role != "system" {
             transcript[0].content = format!(
                 "{}\n\n---\n[EARLIER IN THIS CONVERSATION]\n{q}",
                 transcript[0].content
             );
         } else {
-            woven.push(Turn {
-                role: "user".into(),
-                content: q,
-            });
+            woven.push(Turn::text("user", q));
         }
-        woven.push(Turn {
-            role: "assistant".into(),
-            content: a,
-        });
+        woven.push(Turn::text("assistant", a));
     }
     transcript.splice(1..1, woven);
 }
@@ -475,6 +477,7 @@ pub enum Entry {
     },
     /// Resumed after approval: dispatch the pending confirmation first.
     ApprovedResume,
+    Recovered,
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -493,10 +496,56 @@ fn truncate_chars(s: &str, max: usize) -> String {
 }
 
 fn push_turn(doc: &mut GoalDoc, role: &str, content: String) -> Result<(), String> {
-    doc.transcript.push(Turn {
-        role: role.to_string(),
-        content,
-    });
+    doc.transcript.push(Turn::text(role, content));
+    check_budget(doc)
+}
+
+fn push_tool_result(doc: &mut GoalDoc, content: String) -> Result<(), String> {
+    let mut turn = Turn::text("user", content);
+    if let Some(call) = doc.pending_calls.pop_front() {
+        turn.role = "tool".into();
+        turn.tool_call_id = Some(call.id);
+    }
+    doc.transcript.push(turn);
+    check_budget(doc)
+}
+
+fn queue_native_calls(
+    doc: &mut GoalDoc,
+    outcome: llm::ChatOutcome,
+    tools: &[Value],
+) -> Result<(), String> {
+    let mut ids: std::collections::HashSet<_> = doc
+        .transcript
+        .iter()
+        .flat_map(|turn| turn.tool_calls.iter().map(|call| call.id.as_str()))
+        .collect();
+    if outcome
+        .tool_calls
+        .iter()
+        .any(|call| call.id.is_empty() || call.name.is_empty() || !ids.insert(&call.id))
+    {
+        return Err("provider returned missing or duplicate native tool call identifiers".into());
+    }
+    let mut turn = Turn::text("assistant", outcome.content);
+    turn.tool_calls = outcome.tool_calls;
+    // A call outside the advertised set still needs a paired result, but
+    // must not bypass the active tool selection or permission checks.
+    doc.pending_calls = turn
+        .tool_calls
+        .iter()
+        .cloned()
+        .map(|mut call| {
+            if !tools
+                .iter()
+                .any(|tool| tool["name"].as_str() == Some(&call.name))
+            {
+                call.arguments_json.clear();
+            }
+            call
+        })
+        .collect();
+    doc.transcript.push(turn);
     check_budget(doc)
 }
 
@@ -504,7 +553,13 @@ fn check_budget(doc: &GoalDoc) -> Result<(), String> {
     let total: usize = doc
         .transcript
         .iter()
-        .map(|t| t.content.chars().count())
+        .map(|t| {
+            t.content.chars().count()
+                + t.tool_calls
+                    .iter()
+                    .map(|call| call.arguments_json.len() + call.id.len() + call.name.len())
+                    .sum::<usize>()
+        })
         .sum();
     if total > TRANSCRIPT_MAX_CHARS {
         return Err(format!(
@@ -557,7 +612,6 @@ pub(crate) fn next_step(doc: &mut GoalDoc, kind: &str, detail: Value) {
 fn is_retryable_device_error(err: &str) -> bool {
     err.contains("unknown target")
         || err.contains("not registered")
-        || err.contains("timed out")
         || err.contains("no live connection")
 }
 
@@ -601,7 +655,7 @@ pub(crate) async fn dispatch_and_observe(
         &format!("[TOOL RESULT name={name} status={status}]\n{body}"),
         OBSERVATION_MAX,
     );
-    push_turn(doc, "user", observation)?;
+    push_tool_result(doc, observation)?;
     next_step(
         doc,
         if ok { "tool_ok" } else { "tool_error" },
@@ -650,6 +704,8 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
+        session_id: doc.session_id.as_deref().unwrap_or_default(),
+        ..Default::default()
     };
     let answer = match llm::chat_with_fallback(rpc, &plan, &transcript, &[], &tag).await {
         Ok(o) => llm::strip_tool_markup(&o.content).trim().to_string(),
@@ -678,13 +734,17 @@ pub async fn run(
     doc: &mut GoalDoc,
     entry: Entry,
 ) -> Result<(), String> {
-    if matches!(entry, Entry::Fresh { .. })
+    let pilot = llm::pilot_profile(&doc.llm);
+    let mut recovering_model_round = matches!(entry, Entry::Recovered);
+    if !pilot
+        && matches!(entry, Entry::Fresh { .. })
         && routines::enabled()
         && routines::fire::try_fire(db, rpc, catalog, doc).await?
     {
         return Ok(());
     }
-    if matches!(entry, Entry::Fresh { .. })
+    if !pilot
+        && matches!(entry, Entry::Fresh { .. })
         && doc.transcript.is_empty()
         && smalltalk::enabled()
         && smalltalk::is_small_talk(&doc.goal)
@@ -697,12 +757,18 @@ pub async fn run(
             doc.history_hint = history_text(history);
             query.clone()
         }
-        Entry::ApprovedResume => None,
+        Entry::ApprovedResume | Entry::Recovered => None,
     };
     // Tool filtering sees the same text the model will: a follow-up like
     // "and tomorrow?" must keep the tools the previous turn needed.
     let hint = catalog_hint(doc);
-    let effective = effective_catalog(rpc, catalog, &doc.goal, &hint, query.as_ref()).await;
+    let effective = if doc.native_tools.is_some() {
+        // Resume replays the frozen wire catalog. Live discovery is still
+        // used below to authorize dispatch.
+        catalog.clone()
+    } else {
+        effective_catalog(rpc, catalog, &doc.goal, &hint, query.as_ref()).await
+    };
     let llm_catalog = &effective;
     let dispatch_catalog = catalog;
     match entry {
@@ -712,7 +778,18 @@ pub async fn run(
             // compute the exact same answer the loop's first iteration will
             // reach via `want_native_tools` below — the seed and the first
             // `tools` param are always in sync.
-            let native_seed = llm::want_native_tools(llm_catalog, doc.native_tools_disabled);
+            let native_seed = if pilot {
+                !llm_catalog.tools.is_empty()
+            } else {
+                llm::want_native_tools(llm_catalog, doc.native_tools_disabled)
+            };
+            doc.fallback_catalog =
+                native_seed.then(|| llm::degraded_tool_catalog_block(llm_catalog));
+            doc.native_tools = Some(if native_seed {
+                llm::catalog_tools_param(llm_catalog)
+            } else {
+                Vec::new()
+            });
             // A routine that failed its dispatch left [goal, observation]:
             // keep the observation so the model sees why the shortcut failed.
             let carried: Vec<Turn> = std::mem::take(&mut doc.transcript)
@@ -726,13 +803,27 @@ pub async fn run(
             } else {
                 ""
             };
-            doc.transcript = llm::opening_messages_with_full(
+            let opening = if pilot {
+                llm::pilot_messages
+            } else {
+                llm::opening_messages_with_full
+            };
+            doc.transcript = opening(
                 &doc.goal,
                 context,
                 llm_catalog,
                 dispatch_catalog,
                 native_seed,
             );
+            if pilot || llm::cache_first() {
+                if let (Some(origin), Some(goal_turn)) = (&doc.origin, doc.transcript.last_mut()) {
+                    goal_turn.content = format!(
+                        "[CHANNEL DATA]\n{}\n[/CHANNEL DATA]\n\n{}",
+                        json!({"kind": origin.kind}),
+                        goal_turn.content
+                    );
+                }
+            }
             weave_history(&mut doc.transcript, history);
             let (facts, past) = tokio::join!(
                 async {
@@ -771,34 +862,56 @@ pub async fn run(
                 "{}",
                 llm::prompt_breakdown(&doc.id, llm_catalog, dispatch_catalog, &doc.transcript)
             );
+            doc.checkpoint = store::Checkpoint::Replayable;
             persist(db, doc).await?;
         }
+        Entry::Recovered => {}
         Entry::ApprovedResume => {
             let name = std::mem::take(&mut doc.pending_tool);
             let params = std::mem::replace(&mut doc.pending_params, Value::Null);
-            let spec = catalog.get(&name);
-            let timeout = spec.map(|s| s.timeout_ms).unwrap_or(30_000);
-            doc.status = store::STATUS_RUNNING.to_string();
-            if let Some(s) = spec {
-                if let Err(e) = check_quota(doc, s) {
-                    doc.tool_trace
-                        .push(TraceRec::new(&name, &params, Err(&e), 0));
-                    push_turn(
-                        doc,
-                        "user",
-                        format!("[TOOL RESULT name={} status=error]\n{e}", name),
-                    )?;
-                    next_step(doc, "tool_error", json!({"tool": name, "error": e}));
-                    persist(db, doc).await?;
-                    return Ok(());
+            if let Some(call) = doc.pending_calls.front() {
+                if call.name != name
+                    || serde_json::from_str::<Value>(&call.arguments_json)
+                        .ok()
+                        .as_ref()
+                        != Some(&params)
+                {
+                    return Err("pending approval does not match the saved native call".into());
                 }
+            }
+            let spec = catalog
+                .get(&name)
+                .ok_or_else(|| format!("approved tool {name} is no longer available"))?;
+            if !doc.pending_calls.is_empty() && !snapshot_matches_live(doc, spec) {
+                return Err(format!(
+                    "approved tool {name} changed its schema; request fresh approval"
+                ));
+            }
+            let missing = missing_required(spec, &params);
+            if !missing.is_empty() {
+                return Err(format!(
+                    "approved tool {name} changed schema: missing {}",
+                    missing.join(", ")
+                ));
+            }
+            doc.status = store::STATUS_RUNNING.to_string();
+            if let Err(e) = check_quota(doc, spec) {
+                doc.tool_trace
+                    .push(TraceRec::new(&name, &params, Err(&e), 0));
+                push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\n{e}"))?;
+                next_step(doc, "tool_error", json!({"tool": name, "error": e}));
+            } else {
                 doc.tool_counts
                     .entry(name.clone())
                     .and_modify(|c| *c += 1)
                     .or_insert(1);
                 doc.tool_last_ms.insert(name.clone(), store::now_ms());
+                // Consume approval durably before entering any device/plugin RPC.
+                doc.checkpoint = store::Checkpoint::DispatchInFlight;
+                persist(db, doc).await?;
+                dispatch_and_observe(rpc, doc, spec.timeout_ms, &name, params).await?;
             }
-            dispatch_and_observe(rpc, doc, timeout, &name, params).await?;
+            doc.checkpoint = store::Checkpoint::Replayable;
             persist(db, doc).await?;
         }
     }
@@ -814,61 +927,117 @@ pub async fn run(
         // Out of guesses: no tools param, so neither a retry nor the text
         // protocol fallback hands the model another catalog to guess from.
         let tools_off = unknown_tool_streak(&doc.steps) >= UNKNOWN_TOOL_LIMIT;
-        let want_native =
-            !tools_off && llm::want_native_tools(llm_catalog, doc.native_tools_disabled);
-        let tools = if want_native {
-            llm::catalog_tools_param(llm_catalog)
-        } else {
-            Vec::new()
-        };
-
-        let tag = llm::CallTag {
-            purpose: "goal_step",
-            goal_id: &doc.id,
-        };
-        let outcome = llm::chat_with_fallback(rpc, &doc.llm, &doc.transcript, &tools, &tag).await;
-        let outcome = match outcome {
-            Ok(o) => o,
-            Err(e) if want_native => {
-                // Provider rejected the tools param (models without tool
-                // support) — retry this turn text-only and stay degraded
-                // for the rest of the goal instead of failing it.
-                eprintln!("[agent] native tools rejected ({e}); degrading goal to text protocol");
-                doc.native_tools_disabled = true;
-                // The seed never carried the text catalog (it went out
-                // native-only) — inject it now, once, before the text-only
-                // retry, so the model isn't left with neither channel
-                // informed for the rest of the goal.
-                push_turn(doc, "user", llm::degraded_tool_catalog_block(llm_catalog))?;
-                let tag = llm::CallTag {
-                    purpose: "goal_step",
-                    goal_id: &doc.id,
-                };
-                match llm::chat_with_fallback(rpc, &doc.llm, &doc.transcript, &[], &tag).await {
-                    Ok(o) => o,
-                    Err(e2) => {
-                        doc.status = STATUS_ERROR.to_string();
-                        doc.error = e2.clone();
-                        next_step(doc, "error", json!({"error": e2}));
-                        persist(db, doc).await?;
-                        return Ok(());
-                    }
+        let reply = if let Some(call) = doc.pending_calls.front() {
+            match serde_json::from_str::<Value>(&call.arguments_json)
+                .ok()
+                .filter(Value::is_object)
+            {
+                Some(params) => Reply::ToolCall {
+                    name: call.name.clone(),
+                    params,
+                },
+                None => {
+                    let name = call.name.clone();
+                    push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\nTool is unavailable in this snapshot or arguments are invalid."))?;
+                    next_step(doc, "tool_error", json!({"tool": name}));
+                    persist(db, doc).await?;
+                    continue;
                 }
             }
-            Err(e) => {
-                doc.status = STATUS_ERROR.to_string();
-                doc.error = e.clone();
-                next_step(doc, "error", json!({"error": e}));
+        } else {
+            let want_native = !tools_off
+                && !doc.native_tools_disabled
+                && doc.native_tools.as_ref().map_or_else(
+                    || llm::want_native_tools(llm_catalog, false),
+                    |tools| !tools.is_empty(),
+                );
+            let tools = if want_native {
+                doc.native_tools
+                    .clone()
+                    .unwrap_or_else(|| llm::catalog_tools_param(llm_catalog))
+            } else {
+                Vec::new()
+            };
+
+            let group = uuid::Uuid::new_v4().to_string();
+            let tag = llm::CallTag {
+                purpose: "goal_step",
+                goal_id: &doc.id,
+                session_id: doc.session_id.as_deref().unwrap_or_default(),
+                request_group: &group,
+                ..Default::default()
+            };
+            let outcome =
+                llm::chat_with_fallback(rpc, &doc.llm, &doc.transcript, &tools, &tag).await;
+            let outcome_is_text_fallback = outcome.is_err() && want_native && !pilot;
+            let outcome = match outcome {
+                Ok(o) => o,
+                Err(_) if want_native && !pilot => {
+                    // Provider rejected the tools param (models without tool
+                    // support) — retry this turn text-only and stay degraded
+                    // for the rest of the goal instead of failing it.
+                    eprintln!("[agent] native request failed; degrading goal to text protocol");
+                    doc.native_tools_disabled = true;
+                    // The seed never carried the text catalog (it went out
+                    // native-only) — inject it now, once, before the text-only
+                    // retry, so the model isn't left with neither channel
+                    // informed for the rest of the goal.
+                    let block = doc
+                        .fallback_catalog
+                        .clone()
+                        .unwrap_or_else(|| llm::degraded_tool_catalog_block(llm_catalog));
+                    push_turn(doc, "user", block)?;
+                    let tag = llm::CallTag {
+                        purpose: "goal_step",
+                        goal_id: &doc.id,
+                        session_id: doc.session_id.as_deref().unwrap_or_default(),
+                        request_group: &group,
+                        attempt_number: 3,
+                        fallback_reason: "native_failed",
+                    };
+                    match llm::chat_with_fallback(rpc, &doc.llm, &doc.transcript, &[], &tag).await {
+                        Ok(o) => o,
+                        Err(e2) => {
+                            doc.status = STATUS_ERROR.to_string();
+                            doc.error = e2.clone();
+                            next_step(doc, "error", json!({"error": e2}));
+                            persist(db, doc).await?;
+                            return Ok(());
+                        }
+                    }
+                }
+                Err(e) => {
+                    doc.status = STATUS_ERROR.to_string();
+                    doc.error = e.clone();
+                    next_step(doc, "error", json!({"error": e}));
+                    persist(db, doc).await?;
+                    return Ok(());
+                }
+            };
+            if let Some(alert) = watchdog::observe(outcome.input_tokens, store::now_ms()) {
+                raise_token_alert(rpc, alert);
+            }
+
+            let fallback_round = outcome.used_fallback || outcome_is_text_fallback;
+            doc.replay_before_step = (std::mem::take(&mut recovering_model_round)
+                || fallback_round)
+                .then(|| doc.steps.last().map_or(0, |step| step.n));
+            if !tools.is_empty() && !doc.native_tools_disabled && !outcome.tool_calls.is_empty() {
+                queue_native_calls(doc, outcome, &tools)?;
                 persist(db, doc).await?;
-                return Ok(());
+                continue;
+            }
+            push_turn(doc, "assistant", outcome.content.clone())?;
+            if outcome.tool_calls.is_empty() {
+                llm::outcome_to_reply(&outcome)
+            } else {
+                // A text fallback has no declared native schemas. Do not
+                // dispatch unsolicited structured calls.
+                return Err("provider returned native calls in text mode".into());
             }
         };
-        push_turn(doc, "assistant", outcome.content.clone())?;
-        if let Some(alert) = watchdog::observe(outcome.input_tokens, store::now_ms()) {
-            raise_token_alert(rpc, alert);
-        }
 
-        match llm::outcome_to_reply(&outcome) {
+        match reply {
             Reply::Final(answer) => {
                 // LLM calls = steps so far + this final turn
                 if let Some(alert) =
@@ -888,7 +1057,7 @@ pub async fn run(
                     .steps
                     .iter()
                     .any(|s| s.kind == "tool_error" || s.kind == "unknown_tool");
-                if memory::enabled() && !failed_tool {
+                if !pilot && memory::enabled() && !failed_tool {
                     // Detached: extraction is one extra LLM round-trip and
                     // must not sit between the finished goal and its caller.
                     let rpc = rpc.clone();
@@ -949,14 +1118,23 @@ pub async fn run(
                     };
                     doc.tool_trace
                         .push(TraceRec::new(&name, &params, Err(&msg), 0));
-                    push_turn(
+                    push_tool_result(
                         doc,
-                        "user",
                         format!("[TOOL RESULT name={name} status=error]\n{msg}"),
                     )?;
                     persist(db, doc).await?;
                     continue;
                 };
+                if !doc.pending_calls.is_empty() && !snapshot_matches_live(doc, spec) {
+                    push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\nThe published tool schema changed; start a new goal for this tool."))?;
+                    next_step(
+                        doc,
+                        "tool_error",
+                        json!({"tool": name, "reason": "schema_changed"}),
+                    );
+                    persist(db, doc).await?;
+                    continue;
+                }
                 // Before the confirmation gate: asking the operator to approve
                 // `launch` without an `app_id` only to fail afterwards is noise.
                 let missing = missing_required(spec, &params);
@@ -965,12 +1143,28 @@ pub async fn run(
                         "{name}: missing required params {}; check the tool's schema or use another tool",
                         missing.join(", ")
                     );
-                    push_turn(
+                    push_tool_result(
                         doc,
-                        "user",
                         format!("[TOOL RESULT name={name} status=error]\n{msg}"),
                     )?;
                     next_step(doc, "tool_error", json!({"tool": name, "error": msg}));
+                    persist(db, doc).await?;
+                    continue;
+                }
+                if doc.replay_before_step.is_some_and(|cutoff| {
+                    doc.steps.iter().any(|step| {
+                        step.n <= cutoff
+                            && matches!(step.kind.as_str(), "tool_ok" | "tool_error")
+                            && step.detail["tool"].as_str() == Some(&name)
+                            && step.detail["params"] == params
+                    })
+                }) {
+                    push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\nThe same call was already attempted before recovery or fallback. Use its recorded outcome and do not repeat it."))?;
+                    next_step(
+                        doc,
+                        "tool_error",
+                        json!({"tool": name, "reason": "duplicate_after_fallback"}),
+                    );
                     persist(db, doc).await?;
                     continue;
                 }
@@ -986,9 +1180,8 @@ pub async fn run(
                     let msg = quota_err.clone();
                     doc.tool_trace
                         .push(TraceRec::new(&name, &params, Err(&msg), 0));
-                    push_turn(
+                    push_tool_result(
                         doc,
-                        "user",
                         format!("[TOOL RESULT name={name} status=error]\n{msg}"),
                     )?;
                     next_step(doc, "tool_error", json!({"tool": name, "error": msg}));
@@ -1000,7 +1193,10 @@ pub async fn run(
                     .and_modify(|c| *c += 1)
                     .or_insert(1);
                 doc.tool_last_ms.insert(name.clone(), store::now_ms());
+                doc.checkpoint = store::Checkpoint::DispatchInFlight;
+                persist(db, doc).await?;
                 dispatch_and_observe(rpc, doc, spec.timeout_ms, &name, params).await?;
+                doc.checkpoint = store::Checkpoint::Replayable;
                 persist(db, doc).await?;
             }
         }
@@ -1269,16 +1465,7 @@ mod tests {
 
     #[test]
     fn weave_history_alternates_roles() {
-        let mut t = vec![
-            Turn {
-                role: "user".into(),
-                content: "ROLE".into(),
-            },
-            Turn {
-                role: "user".into(),
-                content: "goal".into(),
-            },
-        ];
+        let mut t = vec![Turn::text("user", "ROLE"), Turn::text("user", "goal")];
         weave_history(
             &mut t,
             vec![("q1".into(), "a1".into()), ("q2".into(), "a2".into())],
@@ -1287,5 +1474,127 @@ mod tests {
         assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
         assert!(t[0].content.starts_with("ROLE") && t[0].content.ends_with("q1"));
         assert_eq!(t[4].content, "goal");
+    }
+    #[tokio::test]
+    async fn native_replay_and_fallback_survive_a_saved_approval() {
+        use crate::ProxyMsg;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dispatches = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_requests = requests.clone();
+        let seen_dispatches = dispatches.clone();
+        let mock = tokio::spawn(async move {
+            while let Some(message) = rx.recv().await {
+                let ProxyMsg::Action(call) = message else {
+                    continue;
+                };
+                let params: Value = serde_json::from_slice(&call.params_json).unwrap();
+                let reply = match call.action.as_str() {
+                    "db_set" => Ok(json!({"ok": true})),
+                    "chat_completion" => {
+                        let mut seen = seen_requests.lock().unwrap();
+                        seen.push(params);
+                        match seen.len() {
+                            1 => Ok(json!({
+                                "content": "", "tool_calls": [
+                                    {"id": "a", "name": "mock_first", "arguments_json": "{\"v\":1}"},
+                                    {"id": "b", "name": "mock_approval", "arguments_json": "{\"v\":2}"}
+                                ]
+                            })),
+                            2 => Err("scripted native failure".into()),
+                            3 | 4 => {
+                                Ok(json!({"content": r#"{"tool":"mock_first","params":{"v":1}}"#}))
+                            }
+                            _ => Ok(json!({"content": "Done"})),
+                        }
+                    }
+                    "mock_first" | "mock_approval" => {
+                        seen_dispatches.lock().unwrap().push(call.action);
+                        Ok(json!({"done": true}))
+                    }
+                    _ => Err("not part of the mock".into()),
+                };
+                let _ = call.reply.send(reply);
+            }
+        });
+        let mut approved = spec("mock_approval", "requires confirmation");
+        approved.requires_confirmation = true;
+        let catalog = cat(vec![spec("mock_first", "first"), approved]);
+        let rpc = Rpc::new(tx);
+        let db = Db::new(rpc.clone(), 1000);
+        let config = Config {
+            recall: false,
+            ..Config::default()
+        };
+        let mut doc = crate::store::tests::sample(STATUS_COMPLETED);
+        doc.status = store::STATUS_RUNNING.into();
+        doc.max_steps = 12;
+        doc.checkpoint = store::Checkpoint::Replayable;
+        doc.native_tools = Some(llm::catalog_tools_param(&catalog));
+        doc.transcript = vec![Turn::text("system", "stable"), Turn::text("user", "goal")];
+        run(&db, &rpc, &config, &catalog, &mut doc, Entry::Recovered)
+            .await
+            .unwrap();
+        assert_eq!(doc.status, STATUS_NEEDS_CONFIRMATION);
+        assert_eq!(doc.pending_calls.front().unwrap().id, "b");
+        let saved = serde_json::to_vec(&doc).unwrap();
+        let mut restarted: GoalDoc = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(saved, serde_json::to_vec(&restarted).unwrap());
+        let changed_live_catalog = cat(vec![
+            catalog.tools[1].clone(),
+            catalog.tools[0].clone(),
+            spec("extra", "live change"),
+        ]);
+        run(
+            &db,
+            &rpc,
+            &config,
+            &changed_live_catalog,
+            &mut restarted,
+            Entry::ApprovedResume,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restarted.final_answer, "Done");
+        // Only the reply reconstructed through fallback is suppressed.
+        // A new model turn may deliberately issue the same operation.
+        assert_eq!(
+            *dispatches.lock().unwrap(),
+            ["mock_first", "mock_approval", "mock_first"]
+        );
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen[0]["tools"], seen[1]["tools"]);
+        let first = seen[0]["messages"].as_array().unwrap();
+        let second = seen[1]["messages"].as_array().unwrap();
+        assert_eq!(first, &second[..first.len()]);
+        assert_eq!(second[2]["tool_calls"].as_array().unwrap().len(), 2);
+        assert_eq!(second[3]["tool_call_id"], "a");
+        assert_eq!(second[4]["tool_call_id"], "b");
+        assert_eq!(seen[1]["request_group"], seen[2]["request_group"]);
+        assert_eq!(seen[2]["fallback_reason"], "native_failed");
+        assert!(seen[2]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["role"] != "tool"));
+        assert!(seen[3]["messages"]
+            .to_string()
+            .contains("already attempted before recovery or fallback"));
+        mock.abort();
+    }
+    #[test]
+    fn cache_first_history_is_separate_from_trusted_prefix() {
+        let mut turns = vec![
+            Turn::text("system", "trusted"),
+            Turn::text("user", "new goal"),
+        ];
+        weave_history(
+            &mut turns,
+            vec![("previous user data".into(), "old reply".into())],
+        );
+        assert_eq!(turns[0], Turn::text("system", "trusted"));
+        assert_eq!(turns[1], Turn::text("user", "previous user data"));
+        assert_eq!(turns[2], Turn::text("assistant", "old reply"));
+        assert_eq!(turns[3], Turn::text("user", "new goal"));
     }
 }

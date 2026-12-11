@@ -61,13 +61,27 @@ impl Rpc {
     }
 }
 
-fn ai_params(cfg: &EmbedConfig, input: Value) -> Value {
+fn embedding_purpose(caller: &str, collection: &str, query: bool) -> &'static str {
+    match (caller, collection, query) {
+        ("agent", "agent-tools", false) => "tool_catalog_index",
+        ("agent", "agent-tools", true) => "tool_query_fallback",
+        ("agent", "agent-memory", false) => "memory_fact_upsert",
+        ("agent", "agent-memory", true) => "memory_recall_query",
+        ("chats", _, false) => "chat_turn_index",
+        ("agent" | "chats", "chats-turns", true) => "chat_recall_query",
+        (_, _, true) => "vector_query_embedding",
+        _ => "vector_upsert_embedding",
+    }
+}
+
+fn ai_params(cfg: &EmbedConfig, input: Value, purpose: &str) -> Value {
     json!({
         "provider": cfg.provider,
         "model": cfg.model,
         "base_url": cfg.base_url,
         "api_key_env": cfg.api_key_env,
         "input": input,
+        "purpose": purpose,
         "timeout_ms": cfg.timeout_ms,
     })
 }
@@ -76,9 +90,18 @@ fn parse_vector(v: &Value, what: &str) -> Result<Vec<f32>, String> {
     serde_json::from_value(v.clone()).map_err(|e| format!("ai embedding malformed {what}: {e}"))
 }
 
-async fn embed_single(rpc: &Rpc, cfg: &EmbedConfig, text: &str) -> Result<Vec<f32>, String> {
+async fn embed_single(
+    rpc: &Rpc,
+    cfg: &EmbedConfig,
+    text: &str,
+    purpose: &str,
+) -> Result<Vec<f32>, String> {
     let v = rpc
-        .call("embedding", ai_params(cfg, json!(text)), cfg.timeout_ms)
+        .call(
+            "embedding",
+            ai_params(cfg, json!(text), purpose),
+            cfg.timeout_ms,
+        )
         .await?;
     let arr = v
         .get("embedding")
@@ -90,9 +113,14 @@ async fn embed_array(
     rpc: &Rpc,
     cfg: &EmbedConfig,
     texts: &[String],
+    purpose: &str,
 ) -> Result<Vec<Vec<f32>>, String> {
     let v = rpc
-        .call("embedding", ai_params(cfg, json!(texts)), cfg.timeout_ms)
+        .call(
+            "embedding",
+            ai_params(cfg, json!(texts), purpose),
+            cfg.timeout_ms,
+        )
         .await?;
     let arr = v
         .get("embeddings")
@@ -127,12 +155,13 @@ pub async fn embed_many(
     rpc: &Rpc,
     cfg: &EmbedConfig,
     texts: &[String],
+    purpose: &str,
 ) -> Result<Vec<Vec<f32>>, String> {
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
     for chunk in texts.chunks(cfg.batch.max(1)) {
         let mut got: Option<Vec<Vec<f32>>> = None;
         if chunk.len() > 1 && !rpc.array_unsupported.load(Ordering::Relaxed) {
-            match embed_array(rpc, cfg, chunk).await {
+            match embed_array(rpc, cfg, chunk, purpose).await {
                 Ok(v) => got = Some(v),
                 Err(e) if looks_like_array_unsupported(&e) => {
                     eprintln!("[vector-db] ai rejected array embedding ({e}); embedding one by one from now on");
@@ -146,7 +175,7 @@ pub async fn embed_many(
             None => {
                 let mut v = Vec::with_capacity(chunk.len());
                 for t in chunk {
-                    v.push(embed_single(rpc, cfg, t).await?);
+                    v.push(embed_single(rpc, cfg, t, purpose).await?);
                 }
                 v
             }
@@ -173,10 +202,11 @@ async fn embed_texts(
     default_dim: usize,
     rpc: Option<&Rpc>,
     embed_cfg: Option<&EmbedConfig>,
+    purpose: &str,
 ) -> Result<Embedded, String> {
     if let (Some(r), Some(cfg)) = (rpc, embed_cfg) {
         if cfg.enabled {
-            match embed_many(r, cfg, texts).await {
+            match embed_many(r, cfg, texts, purpose).await {
                 Ok(vectors) => {
                     if let Some(d) = dim_hint {
                         if let Some(bad) = vectors.iter().find(|v| v.len() != d) {
@@ -454,7 +484,20 @@ impl Handler {
         let req = parse_request(action, params_json)?;
 
         if let VectorRequest::Embed { texts } = req {
-            let emb = embed_texts(&texts, None, self.default_dim, rpc.as_ref(), embed_cfg).await?;
+            let purpose = if caller_plugin_id == "agent" {
+                "goal_query"
+            } else {
+                "manual_embedding"
+            };
+            let emb = embed_texts(
+                &texts,
+                None,
+                self.default_dim,
+                rpc.as_ref(),
+                embed_cfg,
+                purpose,
+            )
+            .await?;
             let dim = emb.vectors.first().map(|v| v.len()).unwrap_or(0);
             let model = match (emb.fake, embed_cfg) {
                 (false, Some(c)) => c.model.clone(),
@@ -497,6 +540,7 @@ impl Handler {
                         self.default_dim,
                         rpc.as_ref(),
                         embed_cfg,
+                        embedding_purpose(caller, &collection, false),
                     )
                     .await?;
                     refuse_fake_for_real_collection(&collection, &info, emb.fake)?;
@@ -550,8 +594,15 @@ impl Handler {
                 let mut embedded = if texts.is_empty() {
                     Vec::new().into_iter()
                 } else {
-                    let emb =
-                        embed_texts(&texts, dim, self.default_dim, rpc.as_ref(), embed_cfg).await?;
+                    let emb = embed_texts(
+                        &texts,
+                        dim,
+                        self.default_dim,
+                        rpc.as_ref(),
+                        embed_cfg,
+                        embedding_purpose(caller, &collection, false),
+                    )
+                    .await?;
                     refuse_fake_for_real_collection(&collection, &info, emb.fake)?;
                     if !emb.fake {
                         model = embed_cfg.map(|c| c.model.clone());
@@ -622,9 +673,15 @@ impl Handler {
                     validate_and_normalize_vector(v, Some(dim))?
                 } else {
                     let t = text.unwrap_or_default();
-                    let emb =
-                        embed_texts(&[t], Some(dim), self.default_dim, rpc.as_ref(), embed_cfg)
-                            .await?;
+                    let emb = embed_texts(
+                        &[t],
+                        Some(dim),
+                        self.default_dim,
+                        rpc.as_ref(),
+                        embed_cfg,
+                        embedding_purpose(caller, &collection, true),
+                    )
+                    .await?;
                     refuse_fake_for_real_collection(&collection, &info, emb.fake)?;
                     emb.vectors.into_iter().next().unwrap_or_default()
                 };
@@ -868,7 +925,7 @@ async fn reembed_inner(
             }
             let ids: Vec<String> = rows.iter().map(|r| r.get("id")).collect();
             let texts: Vec<String> = rows.iter().map(|r| r.get("text")).collect();
-            let vectors = embed_many(rpc, cfg, &texts).await?;
+            let vectors = embed_many(rpc, cfg, &texts, "collection_reembed").await?;
             if let Some(d) = vectors.first().map(|v| v.len()) {
                 if vectors.iter().any(|v| v.len() != d) {
                     return Err("model returned mixed dimensions".to_string());

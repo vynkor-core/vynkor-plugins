@@ -240,13 +240,12 @@ pub async fn remember(
          state). Return ONLY the JSON array.\n\
          Task: {goal}\nOutcome: {final_answer}"
     );
-    let transcript = [store::Turn {
-        role: "user".to_string(),
-        content: extraction_prompt,
-    }];
+    let transcript = [store::Turn::text("user", extraction_prompt)];
     let tag = llm::CallTag {
         purpose: "memory_extract",
         goal_id,
+        session_id: session_id.unwrap_or_default(),
+        ..Default::default()
     };
     let outcome = match llm::chat_with_fallback(rpc, plan, &transcript, &[], &tag).await {
         Ok(o) => o.content,

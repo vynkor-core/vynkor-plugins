@@ -31,6 +31,28 @@ pub const STATUS_CANCELLED: &str = "cancelled";
 pub struct Turn {
     pub role: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<NativeToolCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+impl Turn {
+    pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NativeToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments_json: String,
 }
 
 /// The LLM routing plan snapshot taken at goal start — replayed unchanged by
@@ -118,6 +140,16 @@ pub struct GoalDoc {
     /// degraded to the text protocol mid-flight; later steps skip it.
     #[serde(default)]
     pub native_tools_disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_tools: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_catalog: Option<String>,
+    #[serde(default)]
+    pub replay_before_step: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    pub pending_calls: std::collections::VecDeque<NativeToolCall>,
+    #[serde(default)]
+    pub checkpoint: Checkpoint,
     pub llm: LlmPlan,
     pub max_steps: u32,
     pub created_at_ms: i64,
@@ -143,7 +175,47 @@ pub struct GoalDoc {
     pub recalled_sessions: Vec<String>,
 }
 
+/// Only explicitly replayable checkpoints may re-enter the engine after it
+/// has stopped. An in-flight RPC could have taken effect before a crash.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checkpoint {
+    #[default]
+    Unknown,
+    Replayable,
+    DispatchInFlight,
+}
+
 impl GoalDoc {
+    pub fn approval_step(&self) -> Option<u32> {
+        if self.status != STATUS_NEEDS_CONFIRMATION {
+            return None;
+        }
+        self.steps
+            .iter()
+            .rev()
+            .find(|step| step.kind == "halt_confirm")
+            .map(|step| step.n)
+    }
+
+    pub fn check_approval_step(&self, supplied: Option<u32>) -> Result<(), String> {
+        let required = !self.pending_calls.is_empty()
+            && self
+                .steps
+                .iter()
+                .filter(|step| step.kind == "halt_confirm")
+                .take(2)
+                .count()
+                > 1;
+        if (required || supplied.is_some()) && supplied != self.approval_step() {
+            return Err(
+                "approval no longer matches the pending action; send its current approval_step"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -559,6 +631,11 @@ pub(crate) mod tests {
             pending_tool: String::new(),
             pending_params: Value::Null,
             native_tools_disabled: false,
+            native_tools: None,
+            fallback_catalog: None,
+            replay_before_step: None,
+            pending_calls: Default::default(),
+            checkpoint: Checkpoint::Unknown,
             llm: LlmPlan {
                 provider: "openai".into(),
                 base_url: String::new(),
@@ -584,14 +661,8 @@ pub(crate) mod tests {
     fn to_summary_excludes_transcript_and_full_steps() {
         let mut doc = sample(STATUS_COMPLETED);
         doc.transcript = vec![
-            Turn {
-                role: "user".into(),
-                content: "a very long goal description".into(),
-            },
-            Turn {
-                role: "assistant".into(),
-                content: "a very long reply".into(),
-            },
+            Turn::text("user", "a very long goal description"),
+            Turn::text("assistant", "a very long reply"),
         ];
         doc.steps = vec![
             StepRec {
@@ -847,10 +918,7 @@ pub(crate) mod tests {
         let mut doc = doc_with_id("7");
         doc.title = "t7".into();
         doc.final_answer = "done".into();
-        doc.transcript = vec![Turn {
-            role: "user".into(),
-            content: "long text".into(),
-        }];
+        doc.transcript = vec![Turn::text("user", "long text")];
         doc.steps = vec![
             StepRec {
                 n: 1,
@@ -884,5 +952,27 @@ pub(crate) mod tests {
         let db = Db::new(spawn_query_rpc(Vec::new(), true), 1000);
         let err = db.list_summaries(10).await.unwrap_err();
         assert!(err.contains("simulated db_query failure"), "{err}");
+    }
+    #[test]
+    fn stale_second_native_approval_cannot_authorize_a_different_call() {
+        let mut doc = sample(STATUS_NEEDS_CONFIRMATION);
+        doc.pending_calls.push_back(NativeToolCall {
+            id: "call_2".into(),
+            name: "mock".into(),
+            arguments_json: "{}".into(),
+        });
+        doc.steps = [1, 3]
+            .into_iter()
+            .map(|n| StepRec {
+                n,
+                kind: "halt_confirm".into(),
+                detail: Value::Null,
+            })
+            .collect();
+        assert!(doc.check_approval_step(Some(1)).is_err());
+        assert!(doc.check_approval_step(None).is_err());
+        assert!(doc.check_approval_step(Some(3)).is_ok());
+        doc.steps.pop();
+        assert!(doc.check_approval_step(None).is_ok());
     }
 }

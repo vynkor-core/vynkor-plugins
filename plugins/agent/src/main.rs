@@ -815,7 +815,9 @@ mod tests {
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client, config).await;
+            if let Err(error) = serve(plugin_client, config).await {
+                panic!("agent test server: {error}");
+            }
         });
 
         let (tx, rx) = mpsc::channel::<Cmd>(32);
@@ -1861,6 +1863,73 @@ mod tests {
         assert_eq!(dispatched.len(), 1);
         assert_eq!(dispatched[0].0, "notify_send");
         assert_eq!(dispatched[0].1["title"], "hi");
+    }
+
+    #[tokio::test]
+    async fn native_group_remains_paired_across_operator_approval() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply_value(serde_json::json!({
+            "content": "",
+            "tool_calls": [
+                {"id": "first", "name": "notify_send", "arguments_json": "{\"title\":\"first\"}"},
+                {"id": "second", "name": "fs_read", "arguments_json": "{\"path\":\"/tmp/mock\",\"purpose\":\"fixture\"}"}
+            ]
+        })).await;
+        shim.push_ai_reply("Done.").await;
+        let parked = shim
+            .call("goal_start", serde_json::json!({"goal": "notify and read"}))
+            .await
+            .unwrap();
+        assert_eq!(parked["status"], "needs_confirmation");
+        assert_eq!(shim.dispatched().await.len(), 1);
+        let resume = serde_json::json!({"id": parked["id"], "approve": true});
+        let done = shim.call("goal_resume", resume.clone()).await.unwrap();
+        assert_eq!(done["status"], "completed");
+        assert!(shim.call("goal_resume", resume).await.is_err());
+        assert_eq!(shim.dispatched().await.len(), 2);
+        let requests = shim.ai_requests().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+        let before = requests[0]["messages"].as_array().unwrap();
+        let after = requests[1]["messages"].as_array().unwrap();
+        assert_eq!(before, &after[..before.len()]);
+        assert_eq!(
+            after[before.len()]["tool_calls"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(after[before.len() + 1]["tool_call_id"], "first");
+        assert_eq!(after[before.len() + 2]["tool_call_id"], "second");
+        assert_eq!(after[before.len() + 2]["role"], "tool");
+    }
+
+    #[tokio::test]
+    async fn native_to_text_fallback_does_not_dispatch_the_same_call_twice() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply_value(serde_json::json!({
+            "content": "",
+            "tool_calls": [{"id":"sent","name":"notify_send","arguments_json":"{\"title\":\"once\"}"}]
+        })).await;
+        shim.push_ai_failure("native provider unavailable").await;
+        shim.push_ai_reply(r#"{"tool":"notify_send","params":{"title":"once"}}"#)
+            .await;
+        shim.push_ai_reply("Done.").await;
+        let result = shim
+            .call("goal_start", serde_json::json!({"goal":"notify once"}))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "completed");
+        assert_eq!(shim.dispatched().await.len(), 1);
+        let requests = shim.ai_requests().await;
+        assert_eq!(requests[1]["request_group"], requests[2]["request_group"]);
+        assert_eq!(requests[2]["fallback_reason"], "native_failed");
+        assert!(requests[2]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|msg| msg["role"] != "tool"));
+        assert!(requests[3]["messages"]
+            .to_string()
+            .contains("already attempted before recovery or fallback"));
     }
 
     #[tokio::test]
