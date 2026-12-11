@@ -54,6 +54,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
 ]
@@ -73,9 +74,11 @@ version = "0.1.8"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "chrono",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "uuid",
  "vynkor-plugin-manifest",

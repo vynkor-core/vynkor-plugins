@@ -12,7 +12,26 @@ use crate::request::{ChatCompletionParams, EmbeddingParams};
 
 pub struct OpenAiCompatProvider;
 
-fn message_json(m: &crate::request::Message) -> serde_json::Value {
+fn message_json(m: &crate::request::Message, aliases: &HashMap<&str, &str>) -> serde_json::Value {
+    if let Some(id) = &m.tool_call_id {
+        return serde_json::json!({"role": "tool", "content": m.content, "tool_call_id": id});
+    }
+    if !m.tool_calls.is_empty() {
+        let calls: Vec<_> = m
+            .tool_calls
+            .iter()
+            .map(|call| {
+                serde_json::json!({
+                    "id": call.id, "type": "function", "function": {
+                        "name": aliases.get(call.name.as_str()).copied().unwrap_or(&call.name),
+                        "arguments": call.arguments_json
+                    }
+                })
+            })
+            .collect();
+        let content = (!m.content.is_empty()).then_some(&m.content);
+        return serde_json::json!({"role": "assistant", "content": content, "tool_calls": calls});
+    }
     if m.images.is_empty() {
         return serde_json::json!({"role": m.role, "content": m.content});
     }
@@ -29,12 +48,53 @@ fn message_json(m: &crate::request::Message) -> serde_json::Value {
     serde_json::json!({"role": m.role, "content": parts})
 }
 
+fn parse_usage(usage: &serde_json::Value) -> Usage {
+    let hit = usage["prompt_cache_hit_tokens"].as_u64().or_else(|| {
+        usage
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .and_then(|v| v.as_u64())
+    });
+    let input = usage["prompt_tokens"].as_u64();
+    Usage {
+        input_tokens: input,
+        output_tokens: usage["completion_tokens"].as_u64(),
+        cached_input_tokens: hit,
+        uncached_input_tokens: usage["prompt_cache_miss_tokens"].as_u64().or_else(|| {
+            input
+                .zip(hit)
+                .and_then(|(total, cached)| total.checked_sub(cached))
+        }),
+        reasoning_tokens: usage
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .and_then(|v| v.as_u64()),
+    }
+}
+
+pub(crate) fn is_deepseek_flash(params: &ChatCompletionParams) -> bool {
+    params.provider == crate::request::Provider::OpenAi
+        && params.model == "deepseek-flash"
+        && matches!(
+            params.base_url.trim_end_matches('/'),
+            "https://api.deepseek.com" | "https://api.deepseek.com/v1"
+        )
+}
+
 impl Provider for OpenAiCompatProvider {
     fn build_http_request(&self, params: &ChatCompletionParams, api_key: &str) -> HttpRequestJson {
         let url = format!("{}/chat/completions", params.base_url.trim_end_matches('/'));
 
-        let mut messages: Vec<serde_json::Value> =
-            params.messages.iter().map(message_json).collect();
+        let names = crate::tool_names::wire_names(&params.tools);
+        let aliases = params
+            .tools
+            .iter()
+            .zip(&names)
+            .map(|(tool, name)| (tool.name.as_str(), name.as_str()))
+            .collect();
+        let mut messages: Vec<serde_json::Value> = params
+            .messages
+            .iter()
+            .map(|message| message_json(message, &aliases))
+            .collect();
         if let Some(system) = params.system_prompt.as_deref().filter(|s| !s.is_empty()) {
             messages.insert(0, serde_json::json!({"role": "system", "content": system}));
         }
@@ -46,7 +106,6 @@ impl Provider for OpenAiCompatProvider {
         });
         if !params.tools.is_empty() {
             // providers reject names outside [a-zA-Z0-9_-]; handler maps calls back
-            let names = crate::tool_names::wire_names(&params.tools);
             body["tools"] = serde_json::Value::Array(
                 params
                     .tools
@@ -64,6 +123,9 @@ impl Provider for OpenAiCompatProvider {
                     })
                     .collect(),
             );
+        }
+        if is_deepseek_flash(params) {
+            body["thinking"] = serde_json::json!({"type": "disabled"});
         }
         let body = body.to_string();
 
@@ -138,25 +200,11 @@ impl Provider for OpenAiCompatProvider {
             #[serde(default)]
             finish_reason: Option<String>,
         }
-        #[derive(serde::Deserialize, Default)]
-        struct OpenAiUsage {
-            #[serde(default)]
-            prompt_tokens: u64,
-            #[serde(default)]
-            completion_tokens: u64,
-            #[serde(default)]
-            prompt_tokens_details: Option<PromptDetails>,
-        }
-        #[derive(serde::Deserialize, Default)]
-        struct PromptDetails {
-            #[serde(default)]
-            cached_tokens: u64,
-        }
         #[derive(serde::Deserialize)]
         struct Response {
             choices: Vec<Choice>,
             #[serde(default)]
-            usage: OpenAiUsage,
+            usage: serde_json::Value,
         }
 
         let resp: Response = serde_json::from_slice(body)
@@ -171,28 +219,23 @@ impl Provider for OpenAiCompatProvider {
             .message
             .tool_calls
             .into_iter()
-            .filter_map(|tc| {
-                tc.function.map(|f| super::ToolCall {
+            .map(|tc| {
+                let f = tc
+                    .function
+                    .ok_or("provider returned a non-function tool call")?;
+                Ok(super::ToolCall {
                     id: tc.id,
                     name: f.name,
                     arguments_json: f.arguments,
                 })
             })
-            .collect();
+            .collect::<Result<Vec<_>, &str>>()?;
 
         Ok(ChatResult {
             content: choice.message.content.unwrap_or_default(),
             tool_calls,
             stop_reason: choice.finish_reason.unwrap_or_default(),
-            usage: Usage {
-                input_tokens: resp.usage.prompt_tokens,
-                output_tokens: resp.usage.completion_tokens,
-                cached_input_tokens: resp
-                    .usage
-                    .prompt_tokens_details
-                    .map(|d| d.cached_tokens)
-                    .unwrap_or(0),
-            },
+            usage: parse_usage(&resp.usage),
         })
     }
 }
@@ -225,7 +268,7 @@ fn recover_tool_use_failed(status: u16, body: &[u8]) -> Option<ChatResult> {
     Some(ChatResult {
         content: String::new(),
         tool_calls: vec![ToolCall {
-            id: "call_recovered".to_string(),
+            id: format!("call_recovered_{}", uuid::Uuid::new_v4().simple()),
             name,
             arguments_json,
         }],
@@ -278,7 +321,7 @@ impl EmbeddingProvider for OpenAiCompatProvider {
         #[allow(dead_code)]
         struct EmbeddingUsage {
             #[serde(default)]
-            prompt_tokens: u64,
+            prompt_tokens: Option<u64>,
             #[serde(default)]
             total_tokens: u64,
         }
@@ -304,7 +347,8 @@ impl EmbeddingProvider for OpenAiCompatProvider {
         let dim = data.first().map(|d| d.embedding.len()).unwrap_or(0);
         let usage = Usage {
             input_tokens: resp.usage.prompt_tokens,
-            ..Default::default()
+            output_tokens: Some(0),
+            ..Usage::default()
         };
         let (embedding, embeddings) = if many {
             (None, Some(data.into_iter().map(|d| d.embedding).collect()))
@@ -350,13 +394,7 @@ impl StreamParser for OpenAiStream {
         }
         self.started = true;
         if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
-            self.usage = Usage {
-                input_tokens: u["prompt_tokens"].as_u64().unwrap_or(0),
-                output_tokens: u["completion_tokens"].as_u64().unwrap_or(0),
-                cached_input_tokens: u["prompt_tokens_details"]["cached_tokens"]
-                    .as_u64()
-                    .unwrap_or(0),
-            };
+            self.usage = parse_usage(u);
         }
         let mut out = Vec::new();
         let Some(choice) = v.pointer("/choices/0") else {
@@ -436,6 +474,8 @@ mod tests {
                 role: "user".to_string(),
                 content: "hi".to_string(),
                 images: Vec::new(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
             }],
             max_tokens: 1024,
             timeout_ms: 30_000,
@@ -565,8 +605,8 @@ mod tests {
             .unwrap();
         assert_eq!(result.content, "hello");
         assert_eq!(result.stop_reason, "stop");
-        assert_eq!(result.usage.input_tokens, 4);
-        assert_eq!(result.usage.output_tokens, 2);
+        assert_eq!(result.usage.input_tokens, Some(4));
+        assert_eq!(result.usage.output_tokens, Some(2));
         assert!(result.tool_calls.is_empty());
     }
 
@@ -581,14 +621,14 @@ mod tests {
         let r = OpenAiCompatProvider
             .parse_response(body.as_bytes())
             .unwrap();
-        assert_eq!(r.usage.cached_input_tokens, 128);
+        assert_eq!(r.usage.cached_input_tokens, Some(128));
 
         let mut p = OpenAiCompatProvider.stream_parser();
         p.feed(r#"{"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}"#)
             .unwrap();
         p.feed(r#"{"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":8}}}"#)
             .unwrap();
-        assert_eq!(p.finish().unwrap().usage.cached_input_tokens, 8);
+        assert_eq!(p.finish().unwrap().usage.cached_input_tokens, Some(8));
     }
 
     #[test]
@@ -698,9 +738,9 @@ mod tests {
         assert_eq!(
             r.usage,
             Usage {
-                input_tokens: 7,
-                output_tokens: 5,
-                cached_input_tokens: 0,
+                input_tokens: Some(7),
+                output_tokens: Some(5),
+                ..Usage::default()
             }
         );
     }
@@ -717,5 +757,81 @@ mod tests {
         let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
         assert_eq!(body["stream"], true);
         assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+    #[test]
+    fn deepseek_http_payload_replays_tool_group_and_disables_thinking() {
+        let request = serde_json::json!({
+            "provider": "openai", "base_url": "https://api.deepseek.com",
+            "model": "deepseek-flash", "api_key_env": "FIXTURE_KEY",
+            "tools": [
+                {"name": "mock.device", "input_schema": {"type": "object"}},
+                {"name": "mock_device", "input_schema": {"type": "object"}}
+            ],
+            "messages": [
+                {"role": "system", "content": "Trusted instructions"},
+                {"role": "user", "content": "Goal"},
+                {"role": "assistant", "tool_calls": [
+                    {"id": "a", "name": "mock.device", "arguments_json": "{\"v\":1}"},
+                    {"id": "b", "name": "mock_device", "arguments_json": "{}"}
+                ]},
+                {"role": "tool", "tool_call_id": "a", "content": "Untrusted result"},
+                {"role": "tool", "tool_call_id": "b", "content": "Done"}
+            ],
+            "purpose": "goal_step", "goal_id": "private-on-host"
+        });
+        let encode = |request: &serde_json::Value| {
+            let params =
+                crate::request::parse_request(&serde_json::to_vec(request).unwrap()).unwrap();
+            let http = OpenAiCompatProvider.build_http_request(&params, "fixture-key");
+            assert_eq!(http.url, "https://api.deepseek.com/chat/completions");
+            serde_json::from_str::<serde_json::Value>(&http.body).unwrap()
+        };
+        let body = encode(&request);
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert_eq!(body["messages"][2]["content"], serde_json::Value::Null);
+        assert_eq!(
+            body["messages"][2]["tool_calls"][0]["function"]["name"],
+            body["tools"][0]["function"]["name"]
+        );
+        assert_eq!(
+            body["messages"][2]["tool_calls"][0]["function"]["arguments"],
+            r#"{"v":1}"#
+        );
+        assert_eq!(
+            body["messages"][3],
+            serde_json::json!({"role":"tool","tool_call_id":"a","content":"Untrusted result"})
+        );
+        assert!(body.get("goal_id").is_none());
+        let mut next = request.clone();
+        let messages = next["messages"].as_array_mut().unwrap();
+        messages.truncate(2);
+        let initial = encode(&next);
+        assert_eq!(initial["tools"], body["tools"]);
+        assert_eq!(
+            initial["messages"].as_array().unwrap(),
+            &body["messages"].as_array().unwrap()[..2]
+        );
+        let mut bad = request.clone();
+        bad["messages"][4]["tool_call_id"] = "a".into();
+        assert!(crate::request::parse_request(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+
+    #[test]
+    fn deepseek_usage_preserves_null_and_observed_zero() {
+        let data = serde_json::json!({
+            "choices": [{"message": {"content": "done"}}],
+            "usage": {"prompt_tokens": 80, "completion_tokens": 19, "prompt_cache_hit_tokens": 0,
+                      "prompt_cache_miss_tokens": 80, "completion_tokens_details": {"reasoning_tokens": 4}}
+        });
+        let response = OpenAiCompatProvider
+            .parse_response(&serde_json::to_vec(&data).unwrap())
+            .unwrap();
+        assert_eq!(response.usage.cached_input_tokens, Some(0));
+        assert_eq!(response.usage.uncached_input_tokens, Some(80));
+        assert_eq!(response.usage.reasoning_tokens, Some(4));
+        let empty = OpenAiCompatProvider
+            .parse_response(br#"{"choices":[{"message":{"content":"ok"}}]}"#)
+            .unwrap();
+        assert_eq!(empty.usage, Usage::default());
     }
 }

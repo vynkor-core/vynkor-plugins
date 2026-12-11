@@ -50,6 +50,7 @@ pub enum AgentRequest {
     GoalResume {
         id: String,
         approve: bool,
+        approval_step: Option<u32>,
     },
     ToolsList,
     /// `memory_forget {"query": "…"}` — delete the top similar fact.
@@ -289,7 +290,22 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<AgentRequest, S
                 .get("approve")
                 .and_then(serde_json::Value::as_bool)
                 .ok_or_else(|| "missing required field: approve (boolean)".to_string())?;
-            Ok(AgentRequest::GoalResume { id, approve })
+            let approval_step = body
+                .get("approval_step")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|n| *n > 0)
+                        .ok_or("approval_step must be a positive integer")
+                })
+                .transpose()?;
+            Ok(AgentRequest::GoalResume {
+                id,
+                approve,
+                approval_step,
+            })
         }
         "tools_list" => Ok(AgentRequest::ToolsList),
         "memory_forget" => {
@@ -459,8 +475,12 @@ mod tests {
             other => panic!("wrong variant: {other:?}"),
         }
         match parse("goal_resume", json!({"id": "3", "approve": true})).unwrap() {
-            AgentRequest::GoalResume { id, approve } => {
-                assert_eq!((id.as_str(), approve), ("3", true));
+            AgentRequest::GoalResume {
+                id,
+                approve,
+                approval_step,
+            } => {
+                assert_eq!((id.as_str(), approve, approval_step), ("3", true, None));
             }
             other => panic!("wrong variant: {other:?}"),
         }

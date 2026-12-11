@@ -36,24 +36,26 @@ pub fn wire_names(tools: &[ToolSpec]) -> Vec<String> {
         .filter(|t| sanitize(&t.name) == t.name)
         .map(|t| t.name.clone())
         .collect();
-    tools
-        .iter()
-        .map(|t| {
-            let base = sanitize(&t.name);
-            if base == t.name {
-                return base;
-            }
-            let mut alias = base.clone();
-            let mut n = 2;
-            while !taken.insert(alias.clone()) {
-                let suffix = format!("_{n}");
-                let keep = MAX_LEN.saturating_sub(suffix.len()).min(base.len());
-                alias = format!("{}{suffix}", &base[..keep]);
-                n += 1;
-            }
-            alias
-        })
-        .collect()
+    let mut ordered: Vec<_> = tools.iter().enumerate().collect();
+    ordered.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+    let mut aliases = vec![String::new(); tools.len()];
+    for (index, tool) in ordered {
+        let base = sanitize(&tool.name);
+        if base == tool.name {
+            aliases[index] = base;
+            continue;
+        }
+        let mut alias = base.clone();
+        let mut n = 2;
+        while !taken.insert(alias.clone()) {
+            let suffix = format!("_{n}");
+            let keep = MAX_LEN.saturating_sub(suffix.len()).min(base.len());
+            alias = format!("{}{suffix}", &base[..keep]);
+            n += 1;
+        }
+        aliases[index] = alias;
+    }
+    aliases
 }
 
 /// Map tool calls named by wire alias back to the caller's tool names.

@@ -165,8 +165,15 @@ pub fn redact(tool: &str, args: &Value, result: &str) -> (String, String) {
 /// raw transcript its next LLM step needs, and `pending_params` stays as is
 /// so the owner sees exactly what an approval would run. Idempotent.
 pub fn redact_goal(doc: &mut crate::store::GoalDoc) {
+    doc.pending_calls.clear();
     for turn in &mut doc.transcript {
-        if turn.role == "user" {
+        for call in &mut turn.tool_calls {
+            call.arguments_json = serde_json::from_str(&call.arguments_json)
+                .ok()
+                .map(|args| redacted_args_value(&call.name, &args).to_string())
+                .unwrap_or_else(|| "{}".into());
+        }
+        if turn.role == "user" || turn.role == "tool" {
             if let Some(redacted) = redact_observation(&turn.content) {
                 turn.content = redacted;
             }
@@ -518,10 +525,7 @@ mod tests {
     fn redact_goal_strips_results_and_params_but_not_pending() {
         use crate::store::{StepRec, Turn};
         let mut doc = crate::store::tests::sample(crate::store::STATUS_COMPLETED);
-        let t = |role: &str, c: &str| Turn {
-            role: role.into(),
-            content: c.into(),
-        };
+        let t = |role: &str, c: &str| Turn::text(role, c);
         doc.transcript = vec![
             t("user", "read my token"),
             t("assistant", r#"{"tool": "secret_get", "params": {"name": "gh", "value": "S3CR3T"}}"#),

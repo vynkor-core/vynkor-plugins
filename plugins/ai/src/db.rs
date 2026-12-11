@@ -206,12 +206,13 @@ impl AiDb {
         if step != vynkor_plugin_schema::Step::Current {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        crate::telemetry::migrate(&conn)?;
         Ok(AiDb {
             conn: Mutex::new(conn),
         })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 

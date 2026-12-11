@@ -115,6 +115,8 @@ pub struct Message {
     /// Images attached to this message, in order. Empty for plain-text
     /// messages; providers without vision support reject them server-side.
     pub images: Vec<ImageBlock>,
+    pub tool_calls: Vec<crate::provider::ToolCall>,
+    pub tool_call_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,7 +281,11 @@ pub fn parse_request(params_json: &[u8]) -> Result<ChatCompletionParams, String>
     #[derive(serde::Deserialize)]
     struct RawMessage {
         role: String,
+        #[serde(default)]
         content: serde_json::Value,
+        #[serde(default)]
+        tool_calls: Vec<crate::provider::ToolCall>,
+        tool_call_id: Option<String>,
     }
 
     #[derive(serde::Deserialize)]
@@ -350,13 +356,43 @@ pub fn parse_request(params_json: &[u8]) -> Result<ChatCompletionParams, String>
         return Err("messages must not be empty".to_string());
     }
     let mut messages = Vec::with_capacity(raw_messages.len());
+    let mut pending = std::collections::HashSet::new();
+    let mut used_ids = std::collections::HashSet::new();
     for m in raw_messages {
-        let (content, images) = parse_content_value(m.content)?;
+        if m.role == "tool" {
+            if !m.tool_call_id.as_ref().is_some_and(|id| pending.remove(id))
+                || !m.tool_calls.is_empty()
+            {
+                return Err("tool message must answer one outstanding tool call".into());
+            }
+        } else if !pending.is_empty() || m.tool_call_id.is_some() {
+            return Err("tool calls must be followed by all their results".into());
+        }
+        for call in &m.tool_calls {
+            if m.role != "assistant"
+                || call.id.is_empty()
+                || call.name.is_empty()
+                || !used_ids.insert(call.id.clone())
+            {
+                return Err("invalid or duplicate assistant tool call".into());
+            }
+            pending.insert(call.id.clone());
+        }
+        let (content, images) = if m.content.is_null() && !m.tool_calls.is_empty() {
+            (String::new(), Vec::new())
+        } else {
+            parse_content_value(m.content)?
+        };
         messages.push(Message {
             role: m.role,
             content,
             images,
+            tool_calls: m.tool_calls,
+            tool_call_id: m.tool_call_id,
         });
+    }
+    if !pending.is_empty() {
+        return Err("tool calls must be followed by all their results".into());
     }
 
     let tools: Vec<ToolSpec> = raw
@@ -528,6 +564,11 @@ const MAX_USAGE_TAG_CHARS: usize = 64;
 pub struct UsageTags {
     pub purpose: String,
     pub goal_id: String,
+    pub session_id: String,
+    pub request_group: String,
+    pub attempt_number: Option<u32>,
+    pub fallback_reason: String,
+    pub prompt_version: String,
 }
 
 pub fn parse_usage_tags(params_json: &[u8]) -> UsageTags {
@@ -541,6 +582,13 @@ pub fn parse_usage_tags(params_json: &[u8]) -> UsageTags {
     UsageTags {
         purpose: tag("purpose"),
         goal_id: tag("goal_id"),
+        session_id: tag("session_id"),
+        request_group: tag("request_group"),
+        attempt_number: v["attempt_number"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok()),
+        fallback_reason: tag("fallback_reason"),
+        prompt_version: tag("prompt_version"),
     }
 }
 
