@@ -73,6 +73,13 @@
         "signature": "4d1c764a0b5b28a9ca5eb5254463b056218b9c8ea94de8e579db4ffc93ee272fd00aa40292cf7de52aeb82d2be6c75325e584bac655ce9c77f7ac356a556fe0c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.6": {
+        "archive_url": "dist/agent/versions/0.1.6/agent-0.1.6.zip",
+        "sha256": "11ebe25267533caeace10025d39110f9c037b48abf4efe2a843e69116e5cc366",
+        "signature": "fddc024e7b461bade1e3d274a1c390c59e0faa5718de6c2e20aecab1e195fcec97db99994091002d45eae040f1da061bca875b641fbe964ee7963d0a7cf7d506",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
