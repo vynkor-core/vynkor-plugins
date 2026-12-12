@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-10"
+    "lastUpdated": "2026-12-12"
   },
   "revoked": [],
   "a11y": {
@@ -64,6 +64,13 @@
         "archive_url": "dist/agent/versions/0.1.4/agent-0.1.4.zip",
         "sha256": "f9f751487fc2a6836a9e22a1348168aeaec8ad403f4600ca205539eeacefeafb",
         "signature": "5ff167dc89722a342d102bfc0197feef46910e3ab95e8e9696b06089e94282279fdd204ca998ba22229f0c23790882030f6d65fd7a845b0a795148b973d2fa00",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.5": {
+        "archive_url": "dist/agent/versions/0.1.5/agent-0.1.5.zip",
+        "sha256": "cd473e31ec59ec1c4a964675da837ce31c61caebf00e03bf7a842835b6b27337",
+        "signature": "4d1c764a0b5b28a9ca5eb5254463b056218b9c8ea94de8e579db4ffc93ee272fd00aa40292cf7de52aeb82d2be6c75325e584bac655ce9c77f7ac356a556fe0c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -137,6 +144,16 @@
         "archive_url": "dist/ai/versions/0.1.8/ai-0.1.8.zip",
         "sha256": "726b72ee068329b0fd0955dd2caf98b44ce5e039ba173526aa0514a67e39365d",
         "signature": "8b489a6db3a349b8a50e56c61080116caa10e30e9d55f0f1e34e0641ee5df16c93844c164ba0e53a2bb63a73a2f45fc0f52160d1a9bc00c7cfcdf3bba7c1b703",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.9": {
+        "archive_url": "dist/ai/versions/0.1.9/ai-0.1.9.zip",
+        "sha256": "697f587ffc9c898c6ebbb74f7ff1d76e9abaa5aa7b3a9c9d0afd8c5c57d1a43a",
+        "signature": "65f7541bf00cdead5fa33e07ccdfe2189e23c98072188c53c134f2b41856696ce0112de12ad5f375c93efffb64c4801f089ef783d37c8e88d21ee01388d9be04",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1671,6 +1688,13 @@
         "archive_url": "dist/vector-db/versions/0.1.3/vector-db-0.1.3.zip",
         "sha256": "837b663c213056746324103e3f84463054e665c8253a6eb05bea8bca103497b8",
         "signature": "7eb14238e65d9cb0084087b5b63af6319b928dd89383b1a5055a652b2c0a69295735a1311962dad32a5c41949599c7ac00423d3b0e1b8a6776483f3d6e8b8c04",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/vector-db/versions/0.1.4/vector-db-0.1.4.zip",
+        "sha256": "a9475c18983055508b46cdab3adf6d11e94fa285b6c85608660d9b84c6036d2f",
+        "signature": "d38f643af2dba7eee60a9ece9008cabf047726c81f4b5a88e916bbe9f6acbcaca4eab38aec4428eeae4314e8ef9f4d607b09d95c2123e2bd3a28754f8752f00f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
