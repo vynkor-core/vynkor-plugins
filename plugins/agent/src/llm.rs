@@ -133,8 +133,58 @@ pub fn native_schema(tool: &crate::tools::ToolSpec) -> Value {
     } else {
         json!({"type": "object", "properties": {}})
     };
+    slim_schema(&mut schema);
     schema.sort_all_objects();
     schema
+}
+
+/// JSON-Schema keywords that only constrain values. The serving plugin
+/// validates its own input, so sending them to the model costs prompt
+/// tokens on every request for nothing (`schedule_set` alone carried ~1 KB
+/// of `maxLength`/`pattern`). `enum`, `minimum`/`maximum`, `required`,
+/// `default` and descriptions stay: they tell the model what to send.
+const VALIDATION_ONLY: &[&str] = &[
+    "maxLength",
+    "minLength",
+    "pattern",
+    "maxItems",
+    "minItems",
+    "uniqueItems",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "$schema",
+];
+
+/// Strips [`VALIDATION_ONLY`] keywords and `additionalProperties: false`
+/// from a schema, recursing only through schema positions — never into the
+/// keys of `properties`, so a parameter named `pattern` survives.
+fn slim_schema(schema: &mut Value) {
+    let Some(obj) = schema.as_object_mut() else {
+        return;
+    };
+    for k in VALIDATION_ONLY {
+        obj.remove(*k);
+    }
+    if obj.get("additionalProperties") == Some(&Value::Bool(false)) {
+        obj.remove("additionalProperties");
+    }
+    if let Some(Value::Object(props)) = obj.get_mut("properties") {
+        for v in props.values_mut() {
+            slim_schema(v);
+        }
+    }
+    for key in ["items", "additionalProperties", "not"] {
+        if let Some(v) = obj.get_mut(key) {
+            slim_schema(v);
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(Value::Array(list)) = obj.get_mut(key) {
+            for v in list {
+                slim_schema(v);
+            }
+        }
+    }
 }
 
 /// An explicit (non-profile) plan needs a model and a key, except a local
@@ -1772,6 +1822,53 @@ mod tests {
         // A Null/minimal schema must not invalidate the whole request.
         assert_eq!(tools[1]["input_schema"]["type"], "object");
         let _ = spec;
+    }
+
+    #[test]
+    fn native_schema_drops_validation_only_keywords() {
+        let spec = crate::tools::ToolSpec {
+            name: "schedule_set".into(),
+            description: "d".into(),
+            parameters: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "id": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$",
+                           "description": "schedule id"},
+                    // a property literally named like a keyword must survive
+                    "pattern": {"type": "string", "minLength": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                    "tags": {"type": "array", "maxItems": 8, "minItems": 1,
+                             "items": {"type": "string", "maxLength": 32}},
+                    "cron": {"type": "object", "additionalProperties": false,
+                             "properties": {"expr": {"type": "string", "maxLength": 128}},
+                             "required": ["expr"]},
+                    "mode": {"type": "string", "enum": ["a", "b"]}
+                }
+            }),
+            requires_confirmation: false,
+            risk: String::new(),
+            timeout_ms: 30_000,
+            cooldown_ms: 0,
+            max_per_goal: 16,
+            source: crate::tools::Source::Kernel,
+        };
+        let s = native_schema(&spec);
+        assert_eq!(
+            s,
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "schedule id"},
+                    "pattern": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "cron": {"type": "object", "properties": {"expr": {"type": "string"}},
+                             "required": ["expr"]},
+                    "mode": {"type": "string", "enum": ["a", "b"]}
+                }
+            })
+        );
     }
 
     #[test]
