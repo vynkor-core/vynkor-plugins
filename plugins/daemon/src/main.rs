@@ -1048,7 +1048,8 @@ mod tests {
         let denied = shim.params_of("goal_resume").await;
         assert_eq!(
             denied,
-            vec![serde_json::json!({"id": "7", "approve": false})]
+            // the parked step is forwarded; this fixture's doc has none
+            vec![serde_json::json!({"id": "7", "approve": false, "approval_step": null})]
         );
     }
 

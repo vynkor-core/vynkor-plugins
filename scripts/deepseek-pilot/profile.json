@@ -1,0 +1,10 @@
+{
+  "ai": {
+    "AI_PLUGIN_MODELS_append": [{"id":"deepseek-flash","provider":"openai","base_url":"https://api.deepseek.com","api_key_env":"DEEPSEEK_API_KEY"}],
+    "AI_PLUGIN_AGENTS_append": [{"id":"deepseek-flash-pilot","name":"DeepSeek Flash Pilot","model_id":"deepseek-flash","is_default":false}],
+    "AI_PLUGIN_ALLOWED_KEY_ENVS_append": ["DEEPSEEK_API_KEY"],
+    "AI_DEEPSEEK_PILOT_PROFILE": "deepseek-flash-pilot"
+  },
+  "agent": {"AGENT_PLUGIN_PILOT_PROFILE":"deepseek-flash-pilot"},
+  "per_goal": {"agent_id":"deepseek-flash-pilot","max_tokens":256}
+}

@@ -1,0 +1,30 @@
+{
+  "tools": {
+    "calendar_list": ["calendar", "Прочитать события тестового календаря", {"count":2,"next":"Встреча в 15:00"}],
+    "calendar_find": ["calendar", "Найти свободное время сегодня", {"slot":"16:00"}],
+    "calendar_reserve": ["calendar", "Записать бронь только в виртуальный календарь", {"status":"mock_booked"}],
+    "calendar_timezone": ["calendar","Узнать часовой пояс календаря",{"zone":"Asia/Tashkent"}],
+    "files_list": ["files","Перечислить виртуальные файлы",{"files":["отчёт.txt","черновик.md"]}],
+    "files_count": ["files","Посчитать виртуальные файлы",{"count":2}],
+    "files_latest": ["files","Найти последний виртуальный файл",{"file":"отчёт.txt"}],
+    "files_status": ["files","Проверить доступность каталога",{"available":true}],
+    "device_battery": ["device","Узнать заряд тестового телефона",{"percent":78}],
+    "device_wifi": ["device","Узнать состояние Wi-Fi тестового телефона",{"enabled":true}],
+    "device_brightness": ["device","Установить яркость в состоянии mock-телефона",{"status":"mock_updated"}],
+    "device_uptime": ["device","Узнать время работы тестового телефона",{"minutes":240}],
+    "notes_count": ["notes","Посчитать виртуальные заметки",{"count":4}],
+    "notes_list": ["notes","Показать виртуальные заметки",{"notes":["купить хлеб"]}]
+  },
+  "cases": [
+    {"id":"calendar-1","query":"Сколько событий сегодня в тестовом календаре?","domains":["calendar"],"steps":[["calendar_list"]],"answer":"2","compare":true},
+    {"id":"calendar-repeat","query":"Сколько событий сегодня в тестовом календаре?","domains":["calendar"],"steps":[["calendar_list"]],"answer":"2"},
+    {"id":"calendar-different","query":"Найди свободное время сегодня в тестовом календаре.","domains":["calendar"],"steps":[["calendar_find"]],"answer":"16:00"},
+    {"id":"device","query":"Сколько процентов заряда у пробного телефона?","domains":["device"],"steps":[["device_battery"]],"answer":"78"},
+    {"id":"sequence","query":"Сначала найди свободное время, дождись результата и только затем забронируй найденное время в виртуальном календаре.","domains":["calendar"],"steps":[["calendar_find"],["calendar_reserve"]],"answer":"16:00","compare":true},
+    {"id":"cross","query":"Сначала узнай заряд пробного телефона, затем отдельно посчитай файлы и сообщи оба результата.","domains":["device","files"],"steps":[["device_battery"],["files_count"]],"answer":["78","2"],"compare":true},
+    {"id":"hello","query":"Поздоровайся со мной по-русски одним предложением.","domains":[],"steps":[],"answer":null},
+    {"id":"follow-up","history":[["Какое следующее событие?","Встреча в 15:00."]],"query":"А сколько всего событий?","domains":["calendar"],"steps":[["calendar_list"]],"answer":"2"},
+    {"id":"memory-before","memory":"Предпочитаемое обращение в этом тесте: Марина.","query":"Как ко мне обращаться?","domains":[],"steps":[],"answer":"Марина"},
+    {"id":"memory-after","memory":"Предпочитаемое обращение в этом тесте: Саша.","query":"Как ко мне обращаться?","domains":[],"steps":[],"answer":"Саша"}
+  ]
+}

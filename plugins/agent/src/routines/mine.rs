@@ -358,34 +358,32 @@ pub async fn run(rpc: &Rpc, db: &Db, catalog: &Catalog) -> Result<Value, String>
         let Some(spec) = catalog.get(&c.tool) else {
             continue;
         };
-        let transcript = [Turn {
-            role: "user".into(),
-            content: mining_prompt(c, spec),
-        }];
+        let transcript = [Turn::text("user", mining_prompt(c, spec))];
         let tag = CallTag {
             purpose: "routine_mine",
             goal_id: "",
+            ..Default::default()
         };
         // no fallback on purpose: the fallback profile may be a cloud one
         match llm::chat(rpc, &plan, &transcript, &[], &tag).await {
             Ok(o) => match parse_enrichment(&o.content) {
                 Some(e) => {
                     eprintln!(
-                        "[agent] routines: model on {} {:?}: learn={} ({}) paraphrases={:?} replies={:?}",
-                        c.tool, c.texts, e.learn, e.reason, e.paraphrases, e.replies
+                        "[agent] routines: model on {}: learn={}, paraphrases={}, replies={}",
+                        c.tool,
+                        e.learn,
+                        e.paraphrases.len(),
+                        e.replies.len()
                     );
                     enriched.push((c, e, spec_hash(spec)))
                 }
                 None => {
-                    eprintln!(
-                        "[agent] routines: unusable mining reply for {}: {}",
-                        c.tool, o.content
-                    );
+                    eprintln!("[agent] routines: unusable mining reply for {}", c.tool);
                     skipped += 1;
                 }
             },
-            Err(e) => {
-                eprintln!("[agent] routines: mining call failed for {}: {e}", c.tool);
+            Err(_) => {
+                eprintln!("[agent] routines: mining call failed for {}", c.tool);
                 skipped += 1;
             }
         }
@@ -399,10 +397,7 @@ pub async fn run(rpc: &Rpc, db: &Db, catalog: &Catalog) -> Result<Value, String>
                 MergeOutcome::Created => created += 1,
                 MergeOutcome::Updated => updated += 1,
                 MergeOutcome::Dropped => {
-                    eprintln!(
-                        "[agent] routines: dropped {} {:?}: learn={}",
-                        c.tool, c.texts, e.learn
-                    );
+                    eprintln!("[agent] routines: dropped {}: learn={}", c.tool, e.learn);
                     dropped += 1
                 }
             }

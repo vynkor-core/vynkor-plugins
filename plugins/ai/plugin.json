@@ -65,8 +65,22 @@
                   "enum": [
                     "user",
                     "assistant",
-                    "system"
+                    "system",
+                    "tool"
                   ]
+                },
+                "tool_call_id": {"type": "string"},
+                "tool_calls": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "name", "arguments_json"],
+                    "properties": {
+                      "id": {"type": "string"},
+                      "name": {"type": "string"},
+                      "arguments_json": {"type": "string"}
+                    }
+                  }
                 },
                 "content": {
                   "description": "Plain text, or an array of typed blocks: {\"type\":\"text\",\"text\":...} and {\"type\":\"image\",\"mime_type\":\"image/png|image/jpeg|image/gif|image/webp\",\"data_base64\":\"...\"} (max 8 images/message, 5 MiB decoded each).",
@@ -454,6 +468,19 @@
           }
         }
       }
+    },
+    {
+      "name": "usage_goal_cost",
+      "description": "Report known provider costs and accounting coverage for a goal.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "required": ["goal_id"],
+        "properties": {
+          "goal_id": {"type": "string"}
+        }
+      },
+      "output": {"type": "object"}
     },
     {
       "name": "usage_stats",

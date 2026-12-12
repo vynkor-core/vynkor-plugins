@@ -244,6 +244,11 @@
           "id": {
             "type": "string"
           },
+          "approval_step": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Confirmation step from the goal response. Required for subsequent native approvals."
+          },
           "approve": {
             "type": "boolean",
             "description": "true dispatches the pending tool and continues the loop; false declines the goal."
@@ -928,6 +933,20 @@
         "minimum": 0,
         "default": 5000,
         "description": "The same goal from the same caller, session and source within this window joins the goal already started. 0 = off."
+      },
+      "AGENT_PLUGIN_CACHE_FIRST": {
+        "type": "string",
+        "enum": ["on", "off"],
+        "description": "on: stable system prompt with goal-specific data moved after it, so providers can cache the prefix. Default off."
+      },
+      "AGENT_PLUGIN_NATIVE_OVERVIEW": {
+        "type": "string",
+        "enum": ["on", "off"],
+        "description": "With AGENT_PLUGIN_CACHE_FIRST and native tools: list tool groups for discovery in the prompt. Default on."
+      },
+      "AGENT_PLUGIN_PILOT_PROFILE": {
+        "type": "string",
+        "description": "ai agent id of a measurement pilot; goals on it skip canned and small-talk shortcuts. Unset = no pilot."
       },
       "AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS": {
         "type": "integer",

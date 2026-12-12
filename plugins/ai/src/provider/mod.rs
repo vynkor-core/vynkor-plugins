@@ -31,7 +31,7 @@ pub struct HttpRequestJson {
 /// One tool invocation requested by the model. `arguments_json` is the raw
 /// arguments object serialized to a string (openai's native shape) so the
 /// caller can parse it against its own schema.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -53,11 +53,14 @@ pub struct ChatResult {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Usage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    /// Of `input_tokens`, how many the provider served from its prompt
-    /// cache; 0 when it does not report it.
-    pub cached_input_tokens: u64,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncached_input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
 }
 
 /// One increment of a streamed completion, forwarded to the caller as it
