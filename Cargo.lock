@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "agent-plugin"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "regex",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "ai-plugin"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
