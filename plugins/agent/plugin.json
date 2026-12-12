@@ -1,9 +1,15 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
+  ],
+  "uses": [
+    "ai",
+    "chats",
+    "database",
+    "vector-db"
   ],
   "kernel_compatibility_range": {
     "min": "0.1.0",
