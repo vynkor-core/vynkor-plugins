@@ -32,12 +32,64 @@ fn message_json(m: &crate::request::Message) -> serde_json::Value {
     serde_json::json!({"role": m.role, "content": blocks})
 }
 
+fn parse_usage(usage: &serde_json::Value) -> Usage {
+    let hit = usage["cache_read_input_tokens"].as_u64();
+    let miss = usage["input_tokens"].as_u64();
+    let created = usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+    Usage {
+        input_tokens: miss.map(|n| n.saturating_add(created).saturating_add(hit.unwrap_or(0))),
+        output_tokens: usage["output_tokens"].as_u64(),
+        cached_input_tokens: hit,
+        uncached_input_tokens: hit.and(miss).map(|n| n.saturating_add(created)),
+        reasoning_tokens: None,
+    }
+}
+
 impl Provider for AnthropicProvider {
     fn build_http_request(&self, params: &ChatCompletionParams, api_key: &str) -> HttpRequestJson {
         let url = format!("{}/v1/messages", params.base_url.trim_end_matches('/'));
 
-        let mut messages: Vec<serde_json::Value> =
-            params.messages.iter().map(message_json).collect();
+        let names = crate::tool_names::wire_names(&params.tools);
+        let aliases: std::collections::HashMap<_, _> = params
+            .tools
+            .iter()
+            .zip(&names)
+            .map(|(tool, name)| (tool.name.as_str(), name.as_str()))
+            .collect();
+        let mut messages: Vec<serde_json::Value> = Vec::new();
+        let mut system_parts = Vec::new();
+        if let Some(system) = params.system_prompt.as_deref().filter(|s| !s.is_empty()) {
+            system_parts.push(system);
+        }
+        let mut tool_results = Vec::new();
+        for message in &params.messages {
+            if let Some(id) = &message.tool_call_id {
+                tool_results.push(serde_json::json!({"type": "tool_result", "tool_use_id": id, "content": message.content}));
+                continue;
+            }
+            if !tool_results.is_empty() {
+                messages.push(serde_json::json!({"role": "user", "content": std::mem::take(&mut tool_results)}));
+            }
+            if message.role == "system" && messages.is_empty() {
+                system_parts.push(&message.content);
+            } else if !message.tool_calls.is_empty() {
+                let mut blocks = Vec::new();
+                if !message.content.is_empty() {
+                    blocks.push(serde_json::json!({"type": "text", "text": message.content}));
+                }
+                blocks.extend(message.tool_calls.iter().map(|call| serde_json::json!({
+                    "type": "tool_use", "id": call.id, "name": aliases.get(call.name.as_str()).copied().unwrap_or(&call.name),
+                    "input": serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                        .ok().filter(|input| input.is_object()).unwrap_or_else(|| serde_json::json!({}))
+                })));
+                messages.push(serde_json::json!({"role": "assistant", "content": blocks}));
+            } else {
+                messages.push(message_json(message));
+            }
+        }
+        if !tool_results.is_empty() {
+            messages.push(serde_json::json!({"role": "user", "content": tool_results}));
+        }
         let cache_enabled = std::env::var("AI_PROMPT_CACHE")
             .map(|v| {
                 !v.trim().eq_ignore_ascii_case("off")
@@ -65,9 +117,10 @@ impl Provider for AnthropicProvider {
             let mut tools: Vec<serde_json::Value> = params
                 .tools
                 .iter()
-                .map(|t| {
+                .zip(&names)
+                .map(|(t, name)| {
                     serde_json::json!({
-                        "name": t.name,
+                        "name": name,
                         "description": t.description,
                         "input_schema": t.input_schema,
                     })
@@ -80,7 +133,8 @@ impl Provider for AnthropicProvider {
             }
             body["tools"] = serde_json::Value::Array(tools);
         }
-        if let Some(system) = params.system_prompt.as_deref().filter(|s| !s.is_empty()) {
+        if !system_parts.is_empty() {
+            let system = system_parts.join("\n\n");
             if cache_enabled {
                 body["system"] = serde_json::json!([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]);
             } else {
@@ -114,20 +168,12 @@ impl Provider for AnthropicProvider {
 
     fn parse_response(&self, body: &[u8]) -> Result<ChatResult, String> {
         #[derive(serde::Deserialize)]
-        struct AnthropicUsage {
-            #[serde(default)]
-            input_tokens: u64,
-            #[serde(default)]
-            output_tokens: u64,
-            #[serde(default)]
-            cache_read_input_tokens: u64,
-        }
-        #[derive(serde::Deserialize)]
         struct Response {
             content: Vec<serde_json::Value>,
             #[serde(default)]
             stop_reason: Option<String>,
-            usage: AnthropicUsage,
+            #[serde(default)]
+            usage: serde_json::Value,
         }
 
         let resp: Response = serde_json::from_slice(body)
@@ -169,11 +215,7 @@ impl Provider for AnthropicProvider {
             content: texts.join("\n"),
             tool_calls,
             stop_reason: resp.stop_reason.unwrap_or_default(),
-            usage: Usage {
-                input_tokens: resp.usage.input_tokens,
-                output_tokens: resp.usage.output_tokens,
-                cached_input_tokens: resp.usage.cache_read_input_tokens,
-            },
+            usage: parse_usage(&resp.usage),
         })
     }
 }
@@ -197,21 +239,18 @@ struct AnthropicStream {
     blocks: Vec<Block>,
     started: bool,
     stop_reason: String,
-    input_tokens: u64,
-    output_tokens: u64,
+    usage: Usage,
 }
 
 impl StreamParser for AnthropicStream {
     fn feed(&mut self, data: &str) -> Result<Vec<StreamDelta>, String> {
         let v: serde_json::Value = serde_json::from_str(data)
             .map_err(|e| format!("malformed anthropic stream event: {e}"))?;
-        let u64_at = |v: &serde_json::Value, ptr: &str| v.pointer(ptr).and_then(|x| x.as_u64());
         let mut out = Vec::new();
         match v.get("type").and_then(|t| t.as_str()).unwrap_or_default() {
             "message_start" => {
                 self.started = true;
-                self.input_tokens = u64_at(&v, "/message/usage/input_tokens").unwrap_or(0);
-                self.output_tokens = u64_at(&v, "/message/usage/output_tokens").unwrap_or(0);
+                self.usage = parse_usage(&v["message"]["usage"]);
             }
             "content_block_start" => {
                 let block = &v["content_block"];
@@ -260,9 +299,13 @@ impl StreamParser for AnthropicStream {
                 if let Some(r) = v.pointer("/delta/stop_reason").and_then(|t| t.as_str()) {
                     self.stop_reason = r.to_string();
                 }
-                if let Some(n) = u64_at(&v, "/usage/output_tokens") {
-                    self.output_tokens = n; // cumulative, not an increment
+                let final_usage = parse_usage(&v["usage"]);
+                if final_usage.input_tokens.is_some() {
+                    self.usage.input_tokens = final_usage.input_tokens;
+                    self.usage.cached_input_tokens = final_usage.cached_input_tokens;
+                    self.usage.uncached_input_tokens = final_usage.uncached_input_tokens;
                 }
+                self.usage.output_tokens = final_usage.output_tokens.or(self.usage.output_tokens);
             }
             "error" => {
                 let msg = v
@@ -307,11 +350,7 @@ impl StreamParser for AnthropicStream {
             content: texts.join("\n"),
             tool_calls,
             stop_reason: self.stop_reason,
-            usage: Usage {
-                input_tokens: self.input_tokens,
-                output_tokens: self.output_tokens,
-                ..Default::default()
-            },
+            usage: self.usage,
         })
     }
 }
@@ -334,6 +373,8 @@ mod tests {
                 role: "user".to_string(),
                 content: "hi".to_string(),
                 images: Vec::new(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
             }],
             max_tokens: 1024,
             timeout_ms: 30_000,
@@ -404,8 +445,8 @@ mod tests {
         let result = AnthropicProvider.parse_response(body.as_bytes()).unwrap();
         assert_eq!(result.content, "hello there");
         assert_eq!(result.stop_reason, "end_turn");
-        assert_eq!(result.usage.input_tokens, 5);
-        assert_eq!(result.usage.output_tokens, 3);
+        assert_eq!(result.usage.input_tokens, Some(5));
+        assert_eq!(result.usage.output_tokens, Some(3));
         assert!(result.tool_calls.is_empty());
     }
 
@@ -502,9 +543,9 @@ mod tests {
         assert_eq!(
             r.usage,
             Usage {
-                input_tokens: 12,
-                output_tokens: 9,
-                cached_input_tokens: 0,
+                input_tokens: Some(12),
+                output_tokens: Some(9),
+                ..Usage::default()
             }
         );
     }

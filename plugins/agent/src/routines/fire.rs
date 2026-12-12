@@ -69,10 +69,7 @@ pub async fn try_fire(
         return Ok(false);
     }
 
-    doc.transcript = vec![Turn {
-        role: "user".into(),
-        content: doc.goal.clone(),
-    }];
+    doc.transcript = vec![Turn::text("user", doc.goal.clone())];
     doc.tool_counts
         .entry(routine.tool.clone())
         .and_modify(|c| *c += 1)
@@ -132,10 +129,7 @@ pub async fn try_fire(
         reply = FALLBACK_REPLY.to_string();
     }
 
-    doc.transcript.push(Turn {
-        role: "assistant".into(),
-        content: reply.clone(),
-    });
+    doc.transcript.push(Turn::text("assistant", reply.clone()));
     doc.status = STATUS_COMPLETED.to_string();
     doc.final_answer = reply;
     engine::next_step(doc, "final", json!({"fast_path": "routine"}));

@@ -8,4 +8,5 @@ pub mod provider;
 pub mod quota;
 pub mod request;
 pub mod sse;
+mod telemetry;
 pub mod tool_names;

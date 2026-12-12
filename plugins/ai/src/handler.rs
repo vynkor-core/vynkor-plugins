@@ -30,6 +30,7 @@ struct NetworkHttpResponse {
     status: u16,
     body: String,
     body_encoding: String,
+    http_attempts: Option<u32>,
 }
 
 /// Handle one `chat_completion` action end to end. `client` is the same
@@ -52,6 +53,19 @@ async fn prepare_chat(
 ) -> Result<PreparedChat, String> {
     let mut params = request::parse_request(params_json)?;
     resolve_params(&mut params, db)?;
+    if params.agent_id.as_deref().is_some_and(|id| {
+        id == "deepseek-flash-pilot"
+            || std::env::var("AI_DEEPSEEK_PILOT_PROFILE").as_deref() == Ok(id)
+    }) && (!crate::provider::openai_compat::is_deepseek_flash(&params)
+        || params.max_retries != 0
+        || params.max_tokens > 256
+        || params.system_prompt.as_ref().is_some_and(|s| !s.is_empty()))
+    {
+        return Err(
+            "pilot requires official Flash, an empty profile prompt, zero retries and max_tokens <= 256"
+                .into(),
+        );
+    }
 
     let allowed_key_envs = request::parse_allowed_key_envs(
         &std::env::var(request::ALLOWED_KEY_ENVS_ENV).unwrap_or_default(),
@@ -107,9 +121,9 @@ impl CallMeta {
         UsageRow {
             agent_id: agent_id.clone().unwrap_or_default(),
             model_id: model_id.to_string(),
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            cached_input_tokens: usage.cached_input_tokens,
+            input_tokens: usage.input_tokens.unwrap_or(0),
+            output_tokens: usage.output_tokens.unwrap_or(0),
+            cached_input_tokens: usage.cached_input_tokens.unwrap_or(0),
             caller: self.caller.clone(),
             purpose: self.tags.purpose.clone(),
             goal_id: self.tags.goal_id.clone(),
@@ -143,6 +157,7 @@ pub async fn handle_chat_completion(
         api_key,
     } = prepare_chat(caller, params_json, db).await?;
 
+    let mut attempt = crate::telemetry::Attempt::chat(db, &meta.caller, &meta.tags, &params);
     let http_req = provider.build_http_request(&params, &api_key);
     let http_req_json = serde_json::to_vec(&http_req)
         .map_err(|e| format!("failed to encode outbound http request: {e}"))?;
@@ -159,10 +174,13 @@ pub async fn handle_chat_completion(
     let net_resp: NetworkHttpResponse = serde_json::from_slice(&action_resp.data_json)
         .map_err(|e| format!("malformed network response: {e}"))?;
 
+    attempt.http_attempts = net_resp.http_attempts;
     if !(200..300).contains(&net_resp.status) {
+        attempt.failed();
         if let Some(mut result) = provider.recover_error(net_resp.status, net_resp.body.as_bytes())
         {
             crate::tool_names::restore(&mut result.tool_calls, &params.tools);
+            attempt.observe(&result);
             record_chat_usage(db, meta, &params, &result);
             return serde_json::to_vec(&result)
                 .map_err(|e| format!("failed to encode response: {e}"));
@@ -185,6 +203,7 @@ pub async fn handle_chat_completion(
 
     let mut result = provider.parse_response(&body_bytes)?;
     crate::tool_names::restore(&mut result.tool_calls, &params.tools);
+    attempt.observe(&result);
     record_chat_usage(db, meta, &params, &result);
 
     serde_json::to_vec(&result).map_err(|e| format!("failed to encode response: {e}"))
@@ -231,6 +250,7 @@ pub async fn handle_chat_completion_stream(
         provider,
         api_key,
     } = prepare_chat(caller, params_json, db).await?;
+    let mut attempt = crate::telemetry::Attempt::chat(db, &meta.caller, &meta.tags, &params);
     let http_req = provider.build_stream_request(&params, &api_key);
     let http_req_json = serde_json::to_vec(&http_req)
         .map_err(|e| format!("failed to encode outbound http request: {e}"))?;
@@ -276,6 +296,7 @@ pub async fn handle_chat_completion_stream(
         .map_err(|e| format!("failed to encode stream head: {e}"))?;
     emit(ok_response(action_id, head)).await?;
 
+    attempt.http_attempts = Some(1);
     let mut sse = SseDecoder::new();
     let mut parser = provider.stream_parser();
     let mut seq = 0u32;
@@ -283,6 +304,7 @@ pub async fn handle_chat_completion_stream(
         tokio::select! {
             _ = &mut cancel => {
                 caller.close_stream(&up.action_id).await;
+                attempt.cancelled();
                 return Ok(StreamEnd::Cancelled);
             }
             ev = up.events.recv() => match ev {
@@ -297,6 +319,7 @@ pub async fn handle_chat_completion_stream(
                     match step {
                         Ok(deltas) => {
                             for StreamDelta::Text(text) in deltas {
+                                attempt.first_text();
                                 let chunk = serde_json::to_vec(
                                     &serde_json::json!({"type": "delta", "text": text}),
                                 )
@@ -322,6 +345,7 @@ pub async fn handle_chat_completion_stream(
 
     let mut result = parser.finish()?;
     crate::tool_names::restore(&mut result.tool_calls, &params.tools);
+    attempt.observe(&result);
     record_chat_usage(db, meta, &params, &result);
     let done = serde_json::to_vec(&serde_json::json!({"type": "done", "result": result}))
         .map_err(|e| format!("failed to encode result: {e}"))?;
@@ -389,6 +413,13 @@ pub async fn handle_embedding(
 
     let provider: &dyn EmbeddingProvider = &OpenAiCompatProvider;
 
+    let mut attempt = crate::telemetry::Attempt::embedding(
+        db,
+        &meta.caller,
+        &meta.tags,
+        &params.model,
+        params.agent_id.as_deref(),
+    );
     let http_req = provider.build_embedding_request(&params, &api_key);
     let http_req_json = serde_json::to_vec(&http_req)
         .map_err(|e| format!("failed to encode outbound http request: {e}"))?;
@@ -405,7 +436,9 @@ pub async fn handle_embedding(
     let net_resp: NetworkHttpResponse = serde_json::from_slice(&action_resp.data_json)
         .map_err(|e| format!("malformed network response: {e}"))?;
 
+    attempt.http_attempts = net_resp.http_attempts;
     if !(200..300).contains(&net_resp.status) {
+        attempt.failed();
         return Err(format!(
             "provider returned HTTP {}: {}",
             net_resp.status, net_resp.body
@@ -428,6 +461,7 @@ pub async fn handle_embedding(
     };
     let result = provider.parse_embedding_response(&body_bytes, expected, many)?;
 
+    attempt.complete(result.usage);
     let model_id = params.model.clone();
     if let Err(e) = db.record_usage(&meta.usage_row(&params.agent_id, &model_id, &result.usage)) {
         eprintln!("[ai] failed to record usage: {e}");
@@ -604,6 +638,15 @@ pub fn handle_list_agents(db: &AiDb) -> Result<Vec<u8>, String> {
 }
 
 /// `usage_stats` — token usage analytics aggregated over all recorded calls.
+pub fn handle_goal_cost(db: &AiDb, params: &[u8]) -> Result<Vec<u8>, String> {
+    let tags = request::parse_usage_tags(params);
+    if tags.goal_id.is_empty() {
+        return Err("goal_id is required".into());
+    }
+    serde_json::to_vec(&crate::telemetry::goal_cost(db, &tags.goal_id).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
+}
+
 pub fn handle_usage_stats(db: &AiDb) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&db.usage_stats().map_err(|e| format!("db error: {e}"))?)
         .map_err(|e| format!("failed to encode response: {e}"))
@@ -680,6 +723,8 @@ mod tests {
                 role: "user".into(),
                 content: "hi".into(),
                 images: Vec::new(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
             }],
             max_tokens: 128,
             timeout_ms: 1000,

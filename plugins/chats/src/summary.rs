@@ -225,6 +225,8 @@ impl Worker {
             let mut params = json!({
                 "messages": [{"role": "user", "content": format!("{PROMPT}\n\n{}", cand.transcript)}],
                 "max_tokens": self.cfg.summary_max_tokens,
+                "purpose": "chat_summary",
+                "session_id": cand.id,
             });
             if let Some(a) = &self.cfg.ai_agent_id {
                 params["agent_id"] = json!(a);

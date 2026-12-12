@@ -378,9 +378,12 @@ impl Bot {
                         .and_then(|g| g["goal"]["pending_tool"].as_str().map(str::to_string))
                         .unwrap_or_else(|| "an action".into()),
                 };
+                let target = goal["approval_step"]
+                    .as_u64()
+                    .map_or_else(|| id.to_string(), |step| format!("{id}:{step}"));
                 let keyboard = json!({"inline_keyboard": [[
-                    {"text": "✅ Allow", "callback_data": format!("y:{id}")},
-                    {"text": "❌ Deny", "callback_data": format!("n:{id}")},
+                    {"text": "✅ Allow", "callback_data": format!("y:{target}")},
+                    {"text": "❌ Deny", "callback_data": format!("n:{target}")},
                 ]]});
                 let text = format!("The agent wants to run {tool}. Allow it?");
                 if let Err(e) = self.api().send_text(chat_id, &text, Some(keyboard)).await {
@@ -419,9 +422,20 @@ impl Bot {
             return;
         }
         let data = cq["data"].as_str().unwrap_or_default();
-        let (approve, goal_id) = match data.split_once(':') {
-            Some(("y", id)) if valid_goal_id(id) => (true, id),
-            Some(("n", id)) if valid_goal_id(id) => (false, id),
+        let parsed = data.split_once(':').and_then(|(decision, target)| {
+            let approve = match decision {
+                "y" => true,
+                "n" => false,
+                _ => return None,
+            };
+            let (id, step) = match target.split_once(':') {
+                Some((id, raw)) => (id, Some(raw.parse::<u32>().ok().filter(|n| *n > 0)?)),
+                None => (target, None),
+            };
+            valid_goal_id(id).then_some((approve, id, step))
+        });
+        let (approve, goal_id, approval_step) = match parsed {
+            Some(value) => value,
             _ => {
                 self.api().answer_callback(cq_id, "Unknown button.").await;
                 return;
@@ -436,7 +450,7 @@ impl Bot {
             .kernel
             .call(
                 "goal_resume",
-                json!({"id": goal_id, "approve": approve}),
+                json!({"id": goal_id, "approve": approve, "approval_step": approval_step}),
                 self.cfg.goal_timeout_ms,
             )
             .await

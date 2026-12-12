@@ -446,3 +446,34 @@ Agent profiles carry a system prompt that the plugin injects (OpenAI:
 `AI_PLUGIN_AGENTS` (agent profiles), `AI_PLUGIN_DISCOVERY`
 (`[{"provider":"ollama","base_url":"http://localhost:11434"}]` — ollama:
 `GET /api/tags`; openai: `GET /models`). See `config.example.yaml`.
+
+### Optional DeepSeek Flash profile
+
+Append these entries to the existing JSON arrays in AI_PLUGIN_MODELS and
+AI_PLUGIN_AGENTS respectively. Keep the existing entries and defaults.
+
+    {"id":"deepseek-flash","provider":"openai","base_url":"https://api.deepseek.com","api_key_env":"DEEPSEEK_API_KEY"}
+    {"id":"deepseek-flash-pilot","name":"DeepSeek Flash Pilot","model_id":"deepseek-flash"}
+
+Add DEEPSEEK_API_KEY to the existing AI_PLUGIN_ALLOWED_KEY_ENVS list. Store
+the value under that name in the secrets vault or the ai process environment.
+For the official endpoint and model, the adapter sends
+thinking: {"type":"disabled"} explicitly.
+
+Pass agent_id: "deepseek-flash-pilot" to goal_start for a pilot goal, or use
+AGENT_PLUGIN_AI_AGENT_ID after validation. AGENT_PLUGIN_CACHE_FIRST=on enables
+the new message layout. AGENT_PLUGIN_NATIVE_OVERVIEW=off independently hides
+the full text overview from native requests. The text fallback loads the
+saved catalog. These settings apply to new goals.
+
+Pass approval_step from the goal response when approving an action. A legacy
+request without it still works for the first confirmation. For subsequent
+native confirmations the step must match. Restarting a goal at an explicitly
+replayable checkpoint uses goal_resume with approve: true. A goal interrupted
+during dispatch requires checking the operation's outcome before proceeding.
+
+The llm_attempts table preserves nullable usage alongside the legacy usage
+table. Call usage_goal_cost with goal_id to get known USD cost and coverage.
+Flash pricing is an estimate at request start. Supply Beijing holiday dates
+as a comma-separated YYYY-MM-DD list in AI_DEEPSEEK_OFFPEAK_DATES_UTC8.
+Reconcile estimates with provider billing.
