@@ -28,7 +28,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "$REPO_ROOT/.env" ]] && set -a && source "$REPO_ROOT/.env" && set +a
-: "${PUBLIC_BASE_URL:=https://pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev}"
+: "${PUBLIC_BASE_URL:=https://dl.vynkor.win}"
 KEY_GPG="${VYNKOR_SIGNING_KEY_GPG:-$HOME/.sign/vynkor_sign.gpg}"
 
 run="" dir="" dry="" pr=1
