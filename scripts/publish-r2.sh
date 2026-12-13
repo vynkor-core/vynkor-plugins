@@ -79,11 +79,11 @@ if [[ -n "${PUBLIC_BASE_URL:-}" ]]; then
     python3 - "$REPO_ROOT" "$PUBLIC_BASE_URL" <<'PYEOF'
 import hashlib, json, sys, urllib.request
 root, base = sys.argv[1], sys.argv[2].rstrip("/")
-# cloudflare 403s the default Python-urllib user agent on r2.dev
+# cloudflare 403s the default Python-urllib user agent
 UA = {"User-Agent": "vynkor-publish/1.0"}
 
 def fetch(url):
-    # r2.dev occasionally truncates mid-body; retry until complete
+    # R2 occasionally truncates mid-body; retry until complete
     for attempt in range(5):
         try:
             return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()

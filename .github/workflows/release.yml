@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PUBLIC_BASE_URL: https://pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev
+  PUBLIC_BASE_URL: https://dl.vynkor.win
 
 jobs:
   release:
