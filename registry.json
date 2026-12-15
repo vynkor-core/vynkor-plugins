@@ -40,9 +40,9 @@
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/agent",
     "versions": {
       "0.1.8": {
-        "archive_url": "dist/agent/versions/0.1.8/agent-0.1.8.zip",
+        "archive_url": "dist/agent/versions/0.1.8/agent-0.1.8.zip?v=c870a091082a71b5",
         "sha256": "c870a091082a71b5e5a1105f0214d14dda8405de6dc039680bc16bebbff61e93",
-        "signature": "48081b92f582bf8ba8941176dbc59ee7b4b7e0e3068999b12cb30689097e8225491b9c2aabacb933b1d1a97c2d421690fac4ec06f660de796c93063a1159eb0c",
+        "signature": "7d98005c5fa8fbe3d24aad8f6af8dd75fdb84dc94e21df5772617cebdf28f2a34ee189be6aff39b52a9afe50ecb4ec56929826c15ee232c3b7c298440fe1c804",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
