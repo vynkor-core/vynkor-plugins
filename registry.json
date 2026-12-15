@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-12"
+    "lastUpdated": "2026-12-15"
   },
   "revoked": [],
   "a11y": {
@@ -39,52 +39,10 @@
     "status": "stable",
     "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/agent",
     "versions": {
-      "0.1.0": {
-        "archive_url": "dist/agent/versions/0.1.0/agent-0.1.0.zip",
-        "sha256": "e1bc2e51e7707a69924c693cac048c4a8bc76e514b36b7e93a8663c47aa218ac",
-        "signature": "940c8f0ef2897bfa4ecac51eda80deaf0c7950437f9c6ce65776d881c15492836fd6d70c32bd4a34d7f7e4c362d933c609c03f4c12322c4285c8edd0a6339c0f",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.1": {
-        "archive_url": "dist/agent/versions/0.1.1/agent-0.1.1.zip",
-        "sha256": "ca5e11d3185795aee313003a74de42aece14cf0b0ddb43cc9460b8cd82698241",
-        "signature": "7e5c5fec2f1d75a4d8fdfaeddce2730b308086ee1468b83ec946c81d5c6eb95a511023272e3e48661c9f0fb757c00f8d1eb928f7a58656af5072f7315cab190c",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.3": {
-        "archive_url": "dist/agent/versions/0.1.3/agent-0.1.3.zip",
-        "sha256": "2f89a0481b149783da4dd01f5d54af7ada293ca22f424e09ac3549af35c47ffa",
-        "signature": "342bb1fa912121cddcaaded2e81c740d159d0d9ea1b9a5afa1931a9fcb21d54ab481c1249c73198553d2e647c718fcb530ef80c5f484f55e078a22193eb3b70d",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.4": {
-        "archive_url": "dist/agent/versions/0.1.4/agent-0.1.4.zip",
-        "sha256": "f9f751487fc2a6836a9e22a1348168aeaec8ad403f4600ca205539eeacefeafb",
-        "signature": "5ff167dc89722a342d102bfc0197feef46910e3ab95e8e9696b06089e94282279fdd204ca998ba22229f0c23790882030f6d65fd7a845b0a795148b973d2fa00",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.5": {
-        "archive_url": "dist/agent/versions/0.1.5/agent-0.1.5.zip",
-        "sha256": "cd473e31ec59ec1c4a964675da837ce31c61caebf00e03bf7a842835b6b27337",
-        "signature": "4d1c764a0b5b28a9ca5eb5254463b056218b9c8ea94de8e579db4ffc93ee272fd00aa40292cf7de52aeb82d2be6c75325e584bac655ce9c77f7ac356a556fe0c",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.6": {
-        "archive_url": "dist/agent/versions/0.1.6/agent-0.1.6.zip",
-        "sha256": "11ebe25267533caeace10025d39110f9c037b48abf4efe2a843e69116e5cc366",
-        "signature": "fddc024e7b461bade1e3d274a1c390c59e0faa5718de6c2e20aecab1e195fcec97db99994091002d45eae040f1da061bca875b641fbe964ee7963d0a7cf7d506",
-        "min_kernel_version": "0.1.0",
-        "max_kernel_version": "*"
-      },
-      "0.1.7": {
-        "archive_url": "dist/agent/versions/0.1.7/agent-0.1.7.zip",
-        "sha256": "399fc39515a78685bd919865e124517627641fd3e0bb433ebb21e7e6096a6545",
-        "signature": "5d28e112f40e5ede0ec27c128ae7e8b8ff70f069222306c8d1333a94ee1ddc19af39b3d7b36102cb001387e5b3f36ecfa7fa2a637c31ef56ab3235e5a1990001",
+      "0.1.8": {
+        "archive_url": "dist/agent/versions/0.1.8/agent-0.1.8.zip?v=c870a091082a71b5",
+        "sha256": "c870a091082a71b5e5a1105f0214d14dda8405de6dc039680bc16bebbff61e93",
+        "signature": "7d98005c5fa8fbe3d24aad8f6af8dd75fdb84dc94e21df5772617cebdf28f2a34ee189be6aff39b52a9afe50ecb4ec56929826c15ee232c3b7c298440fe1c804",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
