@@ -11,7 +11,11 @@ the prompt rule that called overview tools invalid, the routine reply guard
 mixing words of two phrases, and the metrics store (chunked reads; the trim
 had been failing silently since ~14k samples and the store reached 46k).
 
-## Open
+## Rechecked against the workspace
+
+The database now uses SDK 0.0.7 and propagates `serve_concurrent` failures.
+The SDK returns an error on disconnect. Supervisor restart behavior still
+needs a live check. The original report below concerns 0.0.3.
 
 ### 1. Plugins that lose the kernel connection exit 0 and stay dead (bug)
 
@@ -63,7 +67,7 @@ Open:
 - The model's first guess is often `launch` with no `app_id` (or
   `launch_command {"command": ...}`); it recovers via launch_list, but
   that is 2-3 wasted steps. A learned routine per app would skip them.
-- Memory stores duplicates ("владелец пользуется Телеграмом" ×4).
+- Exact memory duplicates addressed in source. Semantic paraphrases remain separate.
 
 ### 2. The second step costs as much as the first
 

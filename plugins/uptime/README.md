@@ -11,6 +11,7 @@ Health-monitor for URLs — periodic `http_request` via `network`, history in `d
 | `uptime_list` | — | `{targets: [...]}` |
 | `uptime_check` | `{url, timeout_ms?}` | `{url, ok, status, latency_ms, error}` — on-demand check, also stored as `check:<id>` |
 | `uptime_history` | `{url?, limit?, offset?}` | `{checks: [...], total}` — newest first |
+| `uptime_summary` | `{url?, window_ms}` | `{total, successful, uptime_percent, p50_ms, p95_ms}` over retained checks, both endpoints inclusive. Each check has equal weight. Nearest-rank latency uses successful checks only. Empty populations return null for the respective statistics. |
 | `uptime_status` | — | `{version, uptime_ms, engine_ready}` |
 
 Target: `{id, url, created_at_ms}` stored as `target:<id>`. Check: `{id, url, timestamp_ms, ok, status, latency_ms, error}` as `check:<id>`. Ring cap `UPTIME_PLUGIN_MAX_CHECKS` (default 5000) oldest trimmed.

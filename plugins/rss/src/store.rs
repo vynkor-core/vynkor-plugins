@@ -151,24 +151,29 @@ impl Db {
             .filter_map(Value::as_str)
             .map(|s| s.to_string())
             .collect();
-        if keys.is_empty() {
-            return Ok(Vec::new());
-        }
-        let v = self
-            .call("db_batch_get", serde_json::json!({"keys": keys}))
-            .await?;
-        let values = v
-            .get("values")
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("db_batch_get bad: {v}"))?;
+        self.articles_by_key(&keys).await
+    }
+
+    pub async fn articles_by_key(&self, keys: &[String]) -> Result<Vec<Article>, String> {
         let mut out = Vec::new();
-        for (k, val) in values {
-            if val.is_null() {
-                continue;
-            }
-            match serde_json::from_value::<Article>(val.clone()) {
-                Ok(a) => out.push(a),
-                Err(e) => eprintln!("[rss] skip corrupt {k}: {e}"),
+        // Bound each database reply even when the feed archive grows.
+        for keys in keys.chunks(250) {
+            let v = self
+                .call("db_batch_get", serde_json::json!({"keys": keys}))
+                .await?;
+            let values = v
+                .get("values")
+                .and_then(Value::as_object)
+                .ok_or_else(|| format!("db_batch_get bad: {v}"))?;
+
+            for (k, val) in values {
+                if val.is_null() {
+                    continue;
+                }
+                match serde_json::from_value::<Article>(val.clone()) {
+                    Ok(a) => out.push(a),
+                    Err(e) => eprintln!("[rss] skip corrupt {k}: {e}"),
+                }
             }
         }
         Ok(out)

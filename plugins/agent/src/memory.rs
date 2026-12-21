@@ -98,6 +98,14 @@ pub fn is_transient(fact: &str) -> bool {
     TRANSIENT_STEMS.iter().any(|s| f.contains(s))
 }
 
+// Include the session so deleting one conversation cannot erase another's facts.
+// Keep case and punctuation significant for paths and identifiers.
+fn fact_id(session: Option<&str>, fact: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let key = serde_json::to_vec(&(session, fact.trim())).expect("strings serialize");
+    format!("f{:x}", Sha256::digest(key))
+}
+
 /// Extract the JSON array of fact strings from a raw model reply — lenient:
 /// fenced blocks and surrounding prose tolerated, non-string entries dropped,
 /// per-fact size caps applied.
@@ -112,6 +120,7 @@ pub fn parse_facts(content: &str) -> Vec<String> {
         Some(e) if e > start => e + 1,
         _ => return Vec::new(),
     };
+    let mut seen = std::collections::HashSet::new();
     serde_json::from_slice::<Vec<Value>>(text[start..end].as_bytes())
         .unwrap_or_default()
         .into_iter()
@@ -119,6 +128,7 @@ pub fn parse_facts(content: &str) -> Vec<String> {
         .map(|f| f.trim().to_string())
         .filter(|f| !f.is_empty() && !is_transient(f))
         .map(|f| f.chars().take(MAX_FACT_CHARS).collect::<String>())
+        .filter(|f| seen.insert(f.clone()))
         .take(MAX_FACTS_PER_GOAL)
         .collect()
 }
@@ -127,6 +137,7 @@ pub fn parse_facts(content: &str) -> Vec<String> {
 /// clears the score floor (keeps noise out of the prompt).
 pub fn format_facts(hits: &[Value]) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for hit in hits {
         let Some(score) = hit.get("score").and_then(Value::as_f64) else {
             continue;
@@ -141,6 +152,10 @@ pub fn format_facts(hits: &[Value]) -> Option<String> {
         else {
             continue;
         };
+        let text = text.trim();
+        if text.is_empty() || !seen.insert(text) {
+            continue;
+        }
         lines.push(format!("- ({score:.2}) {text}"));
         if lines.len() >= RECALL_TOP_K as usize {
             break;
@@ -269,8 +284,12 @@ pub async fn remember(
             return;
         }
     };
-    for (i, fact) in facts.iter().enumerate() {
-        let id = format!("f{now}-{i}");
+    let before = index.len();
+    for fact in &facts {
+        let id = fact_id(session_id, fact);
+        if index.iter().any(|entry| entry["id"] == id) {
+            continue;
+        }
         let upsert = rpc
             .call(
                 "vec_upsert",
@@ -288,12 +307,15 @@ pub async fn remember(
             Err(e) => eprintln!("[agent] memory store failed for {id}: {e}"),
         }
     }
+    if index.len() == before {
+        return;
+    }
     if let Err(e) = write_index(rpc, db_timeout_ms, &index).await {
         eprintln!("[agent] memory index write failed: {e}");
     }
     println!(
         "[agent] remembered {} fact(s) from goal {goal_id}",
-        facts.len()
+        index.len() - before
     );
 }
 
@@ -325,6 +347,7 @@ pub async fn forget(rpc: &Rpc, query: &str) -> Result<Option<String>, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "malformed vec_query result".to_string())?
         .to_string();
+    let _guard = INDEX_LOCK.lock().await;
     let del = rpc
         .call(
             "vec_delete",
@@ -336,7 +359,6 @@ pub async fn forget(rpc: &Rpc, query: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let db_timeout_ms = 5_000;
-    let _guard = INDEX_LOCK.lock().await;
     let mut index = read_index(rpc, db_timeout_ms).await?;
     index.retain(|e| e.get("id").and_then(Value::as_str) != Some(&id));
     write_index(rpc, db_timeout_ms, &index).await?;
@@ -587,6 +609,29 @@ mod tests {
         assert!(
             parse_facts("[\"a\", 42, null]").len() == 1,
             "non-strings dropped"
+        );
+    }
+
+    #[test]
+    fn facts_are_unique_within_a_session_and_in_recall() {
+        let fact = "Язык — русский";
+        assert_eq!(
+            parse_facts(r#"["Язык — русский", " Язык — русский ", "Linux"]"#),
+            [fact, "Linux"]
+        );
+        assert_eq!(
+            fact_id(Some("a"), fact),
+            fact_id(Some("a"), &format!(" {fact} "))
+        );
+        assert_ne!(fact_id(Some("a"), fact), fact_id(Some("b"), fact));
+        assert_ne!(fact_id(None, fact), fact_id(Some(""), fact));
+        let hit = json!({"score": 0.99, "metadata": {"fact": fact}});
+        assert_eq!(
+            format_facts(&[hit.clone(), hit])
+                .unwrap()
+                .matches(fact)
+                .count(),
+            1
         );
     }
 

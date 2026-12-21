@@ -57,8 +57,17 @@ impl Defaults {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    #[default]
+    Metric,
+    Imperial,
+}
+
 #[derive(Debug, Clone)]
 pub struct WeatherNowParams {
+    pub units: Units,
     pub lat: f64,
     pub lon: f64,
     pub timezone: String,
@@ -67,6 +76,7 @@ pub struct WeatherNowParams {
 
 #[derive(Debug, Clone)]
 pub struct WeatherForecastParams {
+    pub units: Units,
     pub lat: f64,
     pub lon: f64,
     pub days: u32,
@@ -112,6 +122,8 @@ fn validate_lat_lon(lat: f64, lon: f64) -> Result<(), String> {
 pub fn parse_now(params_json: &[u8], defaults: &Defaults) -> Result<WeatherNowParams, String> {
     #[derive(serde::Deserialize)]
     struct Raw {
+        #[serde(default)]
+        units: Units,
         lat: Option<serde_json::Value>,
         lon: Option<serde_json::Value>,
         timezone: Option<String>,
@@ -131,6 +143,7 @@ pub fn parse_now(params_json: &[u8], defaults: &Defaults) -> Result<WeatherNowPa
         return Err("timeout_ms must be > 0".into());
     }
     Ok(WeatherNowParams {
+        units: raw.units,
         lat,
         lon,
         timezone,
@@ -144,6 +157,8 @@ pub fn parse_forecast(
 ) -> Result<WeatherForecastParams, String> {
     #[derive(serde::Deserialize)]
     struct Raw {
+        #[serde(default)]
+        units: Units,
         lat: Option<serde_json::Value>,
         lon: Option<serde_json::Value>,
         days: Option<u32>,
@@ -168,6 +183,7 @@ pub fn parse_forecast(
         return Err("timeout_ms must be > 0".into());
     }
     Ok(WeatherForecastParams {
+        units: raw.units,
         lat,
         lon,
         days,

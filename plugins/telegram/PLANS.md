@@ -132,6 +132,8 @@
   QA: happy (8 rps allowed) + failure (FloodWait 60s → sleep counted, not panic) → task-4.log
   Commit: Y | feat(telegram): mtproto session pool and antiban
 
+> Source review — handlers and the live event listener exist in src/lib.rs, src/events/mod.rs and src/main.rs. The original fake-kernel acceptance checks below remain unverified.
+
 - [ ] 5. P0 action handlers (list_dialogs, get_history, get_message, search, send_message)
   What to do: Implement `handle_action` branches with validation (non-empty peer/query/text, text≤4096, limit clamp 1..100, id!=0). Each handler resolves `account` param → `SessionPool::get(account)`, calls `antiban.check()` then Grammers (`client.get_dialogs()`, `client.get_messages(peer, limit)`, `client.search(peer, query)`, `client.send_message(peer, text)`). `tg_send_message` also queues `EventToPublish{plugin.telegram.message_sent}`. All via `Rpc` proxy if they need `database` later (stub now). Error mapping: `FloodWait` → `Err("rate limited, retry after Xs")` (ACTION_ERROR), not crash.
   Must NOT do: No `panic!` on invalid peer; no silent truncation of text >4096 (error instead); no direct `VynkorClient` use inside handler.

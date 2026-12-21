@@ -60,11 +60,11 @@
     },
     {
       "name": "rss_mark_read",
-      "description": "Mark an article read (or unread with read=false) by article id.",
+      "description": "Mark read or unread by id, ids, or feed_id with exclusive before_ms.",
       "risk": "medium",
       "permission": "PERMISSION_STORAGE",
-      "input": { "type": "object", "properties": { "id": { "type": "string", "minLength": 1 }, "read": { "type": "boolean", "default": true } }, "required": ["id"], "additionalProperties": false },
-      "output": { "type": "object", "properties": { "updated": { "type": "boolean" }, "article": { "$ref": "#/$defs/article" } }, "required": ["updated"], "additionalProperties": false }
+      "input": {"type": "object", "properties": {"id": {"type": "string", "minLength": 1}, "read": {"type": "boolean", "default": true}, "ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 500}, "feed_id": {"type": "string", "minLength": 1}, "before_ms": {"type": "integer"}}, "additionalProperties": false, "oneOf": [{"required": ["id"], "not": {"anyOf": [{"required": ["ids"]}, {"required": ["feed_id"]}, {"required": ["before_ms"]}]}}, {"required": ["ids"], "not": {"anyOf": [{"required": ["id"]}, {"required": ["feed_id"]}, {"required": ["before_ms"]}]}}, {"required": ["feed_id", "before_ms"], "not": {"anyOf": [{"required": ["id"]}, {"required": ["ids"]}]}}]},
+      "output": {"type": "object", "properties": {"updated": {"type": "boolean"}, "article": {"$ref": "#/$defs/article"}, "changed": {"type": "integer", "minimum": 0}}, "required": ["updated"], "additionalProperties": false}
     },
     {
       "name": "rss_status",

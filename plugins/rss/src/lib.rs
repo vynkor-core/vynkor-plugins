@@ -201,6 +201,40 @@ pub async fn handle_action(
             db.put_article(&article).await?;
             ok(json!({"updated": true, "article": article}), None)
         }
+        request::RssRequest::Batch { selection, read } => {
+            let articles = match selection {
+                request::Selection::Ids(ids) => {
+                    let keys: Vec<_> = ids
+                        .iter()
+                        .map(|id| format!("{}{id}", store::ARTICLE_PREFIX))
+                        .collect();
+                    let articles = db.articles_by_key(&keys).await?;
+                    let found: std::collections::BTreeSet<_> =
+                        articles.iter().map(|a| a.id.clone()).collect();
+                    if let Some(id) = ids.difference(&found).next() {
+                        return Err(format!("article not found: {id}"));
+                    }
+                    articles
+                }
+                request::Selection::Feed(feed, before) => db
+                    .list_articles()
+                    .await?
+                    .into_iter()
+                    .filter(|a| {
+                        a.feed_id == feed && a.published_ms.unwrap_or(a.created_at_ms) < before
+                    })
+                    .collect(),
+            };
+            let mut changed = 0usize;
+            for mut article in articles {
+                if article.read != read {
+                    article.read = read;
+                    db.put_article(&article).await?;
+                    changed += 1;
+                }
+            }
+            ok(json!({"updated":changed>0,"changed":changed}), None)
+        }
         request::RssRequest::Status => {
             let uptime_ms = start.elapsed().as_millis() as u64;
             ok(
@@ -291,4 +325,71 @@ async fn fetch_feed(
 fn ok(data: Value, event: Option<(String, Value)>) -> Result<ActionResult, String> {
     let data = serde_json::to_vec(&data).map_err(|e| format!("encode: {e}"))?;
     Ok(ActionResult { data, event })
+}
+
+#[tokio::test]
+async fn batch_read_updates_only_selected_articles() {
+    let (tx, mut rx) = mpsc::channel::<RpcCall>(8);
+    let rpc = Rpc::new(tx);
+    let worker = tokio::spawn(async move {
+        let mut rows = json!({});
+        for (id, feed, published) in [("1", "a", None), ("2", "a", Some(10)), ("3", "b", Some(5))] {
+            rows[format!("article:{id}")] = json!({"id":id,"feed_id":feed,"title":"","link":"","created_at_ms":5,"published_ms":published,"read":false});
+        }
+        while let Some(call) = rx.recv().await {
+            let p: Value = serde_json::from_slice(&call.params_json).unwrap();
+            let res = match call.action.as_str() {
+                "db_keys" => json!({"keys":["article:1","article:2","article:3"]}),
+                "db_batch_get" => {
+                    let mut values = json!({});
+                    for key in p["keys"].as_array().unwrap() {
+                        let k = key.as_str().unwrap();
+                        values[k] = rows[k].clone();
+                    }
+                    json!({"values":values})
+                }
+                "db_set" => {
+                    rows[p["key"].as_str().unwrap()] = p["value"].clone();
+                    json!({"ok":true})
+                }
+                _ => panic!("unexpected action"),
+            };
+            call.reply.send(Ok(res)).unwrap();
+        }
+        rows
+    });
+    for (params, expected) in [
+        (r#"{"feed_id":"a","before_ms":10}"#, 1),
+        (r#"{"feed_id":"a","before_ms":10}"#, 0),
+        (r#"{"ids":["1","1"],"read":false}"#, 1),
+    ] {
+        let r = handle_action(
+            rpc.clone(),
+            &Config::default(),
+            "rss_mark_read",
+            params.as_bytes(),
+            std::time::Instant::now(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&r.data).unwrap()["changed"],
+            expected
+        );
+    }
+    assert!(handle_action(
+        rpc,
+        &Config::default(),
+        "rss_mark_read",
+        br#"{"ids":["2","missing"]}"#,
+        std::time::Instant::now()
+    )
+    .await
+    .is_err());
+    let rows = worker.await.unwrap();
+    assert!(rows
+        .as_object()
+        .unwrap()
+        .values()
+        .all(|a| a["read"] == false));
 }

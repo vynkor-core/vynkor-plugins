@@ -91,6 +91,24 @@
       }
     },
     {
+      "name": "uptime_summary",
+      "description": "Percentage of successful checks and nearest-rank p50/p95 latency of successes over the last window_ms, optionally filtered by URL.",
+      "risk": "low",
+      "input": { "type": "object", "properties": { "url": { "type": "string" }, "window_ms": { "type": "integer", "minimum": 1 } }, "required": ["window_ms"], "additionalProperties": false },
+      "output": {
+        "type": "object",
+        "properties": {
+          "total": { "type": "integer" },
+          "successful": { "type": "integer" },
+          "uptime_percent": { "type": ["number", "null"] },
+          "p50_ms": { "type": ["integer", "null"] },
+          "p95_ms": { "type": ["integer", "null"] }
+        },
+        "required": ["total", "successful", "uptime_percent", "p50_ms", "p95_ms"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "uptime_status",
       "description": "Plugin status: number of monitored URLs, scheduler state and last check time. Read-only.",
       "risk": "low",

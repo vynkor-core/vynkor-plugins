@@ -11,12 +11,13 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "uptime";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "uptime_add",
     "uptime_remove",
     "uptime_list",
     "uptime_check",
     "uptime_history",
+    "uptime_summary",
     "uptime_status",
 ];
 

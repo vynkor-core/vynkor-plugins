@@ -1,4 +1,5 @@
 pub mod alerts;
+mod buckets;
 pub mod request;
 pub mod sampler;
 pub mod store;
@@ -117,6 +118,7 @@ pub async fn handle_action(
     let db = Db::new(rpc.clone(), config.db_timeout_ms);
     match req {
         request::MetricsRequest::Query {
+            bucket_ms,
             from_ms,
             to_ms,
             limit,
@@ -134,6 +136,9 @@ pub async fn handle_action(
                     .cmp(&a.timestamp_ms)
                     .then_with(|| a.id.cmp(&b.id))
             });
+            if let Some(width) = bucket_ms {
+                return ok(buckets::page(&samples, width, offset, limit), None);
+            }
             let total = samples.len();
             let page: Vec<&sampler::Sample> = samples.iter().skip(offset).take(limit).collect();
             ok(json!({"samples": page, "total": total}), None)

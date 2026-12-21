@@ -14,9 +14,11 @@
   `recovered {url, down_for_ms, failures}`, so an outage alerts once and
   closes itself (EXI-11).
 
+## Implemented (unreleased)
+
+- Windowed `uptime_summary` with success percentage and p50/p95 latency.
+
 ## Next
 
 - **Per-target options** — `expect_status`, `keyword` (body must contain),
   `max_latency_ms` (slow counts as failed), own interval.
-- **`uptime_summary {url?, window_ms}`** — uptime %, p50/p95 latency for
-  briefings and the web dashboard.

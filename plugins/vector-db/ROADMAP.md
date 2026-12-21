@@ -20,6 +20,6 @@
 
 - `sqlite-vec` vec0 virtual table or `usearch` HNSW for 100k+ vectors
 - Hybrid search: vector + metadata filter pushdown
-- Batch upsert `vec_upsert_batch`
+- Реализовано — `vec_upsert_batch`, включая проверку размерностей и атомарность записи.
 
 Non-goals: no server-side reranking (caller does it), no auto-embedding of `database`/`notes` (caller pushes explicitly).

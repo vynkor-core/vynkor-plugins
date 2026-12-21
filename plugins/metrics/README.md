@@ -6,7 +6,7 @@ Periodic host sampling for graphs and `vynkor-web` — CPU/RAM/disk/battery into
 
 | Action | Params | Result |
 |---|---|---|
-| `metrics_query` | `{from_ms?, to_ms?, limit?, offset?}` | `{samples: [...], total}` — newest first |
+| `metrics_query` | `{from_ms?, to_ms?, bucket_ms?, limit?, offset?}` | `{samples: [...], total}` — newest first |
 | `metrics_latest` | — | `{found, sample?}` |
 | `metrics_stats` | — | `{count, oldest_ms, newest_ms}` |
 | `metrics_status` | — | `{version, uptime_ms, engine_ready}` |
@@ -53,3 +53,9 @@ A charging battery never counts as low, so plugging in clears a low-battery aler
 ## Testing
 
 `cargo test` — sampler unit test + fake kernel e2e (query empty, stats empty, status ok); alert rule parsing and hysteresis.
+
+With positive `bucket_ms`, query returns `{buckets, total}` newest first.
+Filtering precedes grouping. Pagination and total count nonempty intervals.
+Each bucket has an epoch-aligned start `timestamp_ms`, sample `count`, and
+`metrics` mapping numeric signals to `{min, avg, max, count}`. Missing values
+and boolean charging state are excluded.
