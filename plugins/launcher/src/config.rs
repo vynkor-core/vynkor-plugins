@@ -180,6 +180,21 @@ fn parse_dirs(raw: &Option<String>) -> Vec<PathBuf> {
 }
 
 fn default_desktop_dirs() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let mut dirs = [
+            "/System/Applications",
+            "/System/Applications/Utilities",
+            "/Applications",
+            "/Applications/Utilities",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join("Applications"));
+        }
+        return dirs;
+    }
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
         dirs.push(PathBuf::from(home).join(".local/share/applications"));

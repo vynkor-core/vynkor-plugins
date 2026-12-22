@@ -4,6 +4,16 @@ use crate::runner::binary_in_path;
 use crate::steam::{self, SteamEntry};
 use std::path::PathBuf;
 
+pub(crate) fn scan_desktop_apps(dirs: &[PathBuf], include_hidden: bool) -> Vec<AppEntry> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::scan_apps(dirs, include_hidden);
+    #[cfg(not(target_os = "macos"))]
+    desktop::scan_desktop_dirs(dirs, include_hidden)
+        .into_iter()
+        .map(AppEntry::from_desktop)
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct AppEntry {
     pub id: String,
@@ -53,10 +63,7 @@ pub fn list_apps(
 ) -> Vec<AppEntry> {
     let mut apps = Vec::new();
     if provider == "auto" || provider == "desktop" {
-        let desktop = desktop::scan_desktop_dirs(&cfg.desktop_dirs, include_hidden);
-        for e in desktop {
-            apps.push(AppEntry::from_desktop(e));
-        }
+        apps.extend(scan_desktop_apps(&cfg.desktop_dirs, include_hidden));
     }
     if provider == "auto" || provider == "steam" {
         let steam = steam::scan_steam_roots(&cfg.steam_roots);
@@ -147,7 +154,11 @@ pub fn list_providers(cfg: &Config) -> Vec<ProviderInfo> {
             id: "desktop".to_string(),
             name: "desktop".to_string(),
             available: true,
-            description: "XDG desktop files (.desktop) via gtk-launch/gio/xdg-open or direct Exec".to_string(),
+            description: if cfg!(target_os = "macos") {
+                "macOS application bundles via Launch Services".to_string()
+            } else {
+                "XDG desktop files (.desktop) via gtk-launch/gio/xdg-open or direct Exec".to_string()
+            },
             roots: cfg.desktop_dirs.iter().map(|p| p.display().to_string()).collect(),
         },
         ProviderInfo {
@@ -324,6 +335,18 @@ pub fn resolve_launch_command(
             Ok((bin, argv))
         }
         "desktop" => {
+            #[cfg(target_os = "macos")]
+            if app.path.extension().is_some_and(|ext| ext == "app") {
+                let path = app.path.to_str().ok_or_else(|| {
+                    "ERR_LAUNCH_NOT_SUPPORTED: app bundle path is not valid UTF-8".to_string()
+                })?;
+                let mut args = vec!["-a".to_string(), path.to_string()];
+                if !extra_args.is_empty() {
+                    args.push("--args".to_string());
+                    args.extend_from_slice(extra_args);
+                }
+                return Ok(("/usr/bin/open".to_string(), args));
+            }
             let (bin, argv) = {
                 let method = cfg.desktop_launcher.clone();
                 match method {
@@ -453,6 +476,7 @@ mod tests {
         (cfg, desktop, steam)
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn list_desktop_entries() {
         let td = tempfile::tempdir().unwrap();
@@ -474,6 +498,7 @@ mod tests {
         assert_eq!(all.len(), 2);
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn list_with_query_filter() {
         let td = tempfile::tempdir().unwrap();
@@ -500,6 +525,7 @@ mod tests {
         assert_eq!(argv[1], "--new-window");
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn waydroid_launchers_are_never_offered() {
         let td = tempfile::tempdir().unwrap();
@@ -522,6 +548,7 @@ mod tests {
         assert!(find_app(&cfg, "Telegram", "desktop").is_some());
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn find_app_exact_and_name() {
         let td = tempfile::tempdir().unwrap();

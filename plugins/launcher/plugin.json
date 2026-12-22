@@ -27,7 +27,7 @@
           "app_id": {
             "type": "string",
             "minLength": 1,
-            "description": "App or game id to launch (desktop file id without .desktop, or Steam appid). For desktop, matches file stem; for Steam, numeric appid. Also accepts display name when unique. Resolve the exact id via launch_list first; display-name matching is unique-only and waydroid android-app entries are excluded."
+            "description": "Use the app ID from launch_list. Desktop IDs are macOS bundle IDs or Linux .desktop file stems. Steam uses a numeric app ID. A unique display name is also accepted."
           },
           "provider": {
             "type": "string",
@@ -103,7 +103,7 @@
           "app_id": {
             "type": "string",
             "minLength": 1,
-            "description": "App or game id to launch (desktop file id without .desktop, or Steam appid). For desktop, matches file stem; for Steam, numeric appid. Also accepts display name when unique. Resolve the exact id via launch_list first; display-name matching is unique-only and waydroid android-app entries are excluded."
+            "description": "Use the app ID from launch_list. Desktop IDs are macOS bundle IDs or Linux .desktop file stems. Steam uses a numeric app ID. A unique display name is also accepted."
           },
           "provider": {
             "type": "string",
@@ -356,7 +356,7 @@
     "properties": {
       "LAUNCHER_DESKTOP_DIRS": {
         "type": "string",
-        "description": "Comma-separated desktop file dirs (default: XDG_DATA_DIRS/applications + ~/.local/share/applications)."
+        "description": "Comma-separated application directories. Defaults to system and user Applications folders on macOS and XDG application directories on Linux."
       },
       "LAUNCHER_STEAM_ROOTS": {
         "type": "string",

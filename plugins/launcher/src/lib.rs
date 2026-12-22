@@ -1,6 +1,8 @@
 pub mod config;
 pub mod desktop;
 pub mod error;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod manifest;
 pub mod providers;
 pub mod request;
@@ -72,11 +74,7 @@ impl<L: Launcher> LauncherPlugin<L> {
                     .unwrap_or(true)
             };
             if need_scan {
-                let full = crate::desktop::scan_desktop_dirs(&self.config.desktop_dirs, true);
-                let entries = full
-                    .into_iter()
-                    .map(AppEntry::from_desktop)
-                    .collect::<Vec<_>>();
+                let entries = providers::scan_desktop_apps(&self.config.desktop_dirs, true);
                 cache.desktop = Some(CachedEntries {
                     at: now,
                     entries: entries.clone(),
@@ -448,6 +446,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn launch_dry_run_desktop() {
         let td = tempfile::tempdir().unwrap();
@@ -496,6 +495,7 @@ mod tests {
         assert_eq!(v["argv"][0], "steam://rungameid/123");
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn launch_actual_spawns() {
         let td = tempfile::tempdir().unwrap();
@@ -529,6 +529,7 @@ mod tests {
         assert!(matches!(e, LauncherError::NotFound(_)));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn launch_blocked_by_allowlist() {
         let td = tempfile::tempdir().unwrap();
@@ -584,6 +585,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn launch_list_filters() {
         let td = tempfile::tempdir().unwrap();

@@ -126,7 +126,9 @@ async fn handle_action(
         }
         "clipboard_providers" => {
             let session = providers::detect_session_from_env()?;
-            Ok(handler::handle_providers(session))
+            Ok(handler::handle_providers(
+                config.provider_pref.session(session),
+            ))
         }
         "clipboard_history" => {
             #[derive(serde::Deserialize)]

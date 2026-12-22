@@ -151,18 +151,27 @@ echo "==> building release binary for $plugin_dir_name ($slug $version)"
 # the bundled opus and link it statically instead of the system .so that
 # pkg-config finds. Found by scripts/store-smoke.sh (FND-11).
 build_flags=(--release --manifest-path "$plugin_dir/Cargo.toml")
+
+# Use the executable reported by Cargo on macOS so a previous build or a
+# custom target directory cannot change which binary goes into the preview.
 if [[ -n "$native_arch" ]]; then
     build_flags+=(--locked)
-fi
-LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 cargo build "${build_flags[@]}"
-
-# Workspace members emit into the workspace root target/; excluded plugins
-# (see root Cargo.toml) still emit into their own target/.
-ws_root="$repo_root"
-if [[ -f "$ws_root/target/release/$binary" && "$plugin_dir" != "$ws_root"*"/target"* ]]; then
-    bin_path="$ws_root/target/release/$binary"
+    bin_path=$(
+        LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 cargo build "${build_flags[@]}" --message-format=json-render-diagnostics |
+        jq -ers --arg bin "$binary" '
+            map(select(.reason == "compiler-artifact" and .target.name == $bin and
+                       (.target.kind | index("bin")) and .executable != null)) |
+            map(.executable) | unique | if length == 1 then .[0] else empty end'
+    )
 else
-    bin_path="$plugin_dir/target/release/$binary"
+    LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 cargo build "${build_flags[@]}"
+    # Workspace members emit in the root target directory. Excluded plugins
+    # emit under their own directory.
+    if [[ -f "$repo_root/target/release/$binary" && "$plugin_dir" != "$repo_root"*"/target"* ]]; then
+        bin_path="$repo_root/target/release/$binary"
+    else
+        bin_path="$plugin_dir/target/release/$binary"
+    fi
 fi
 if [[ ! -f "$bin_path" ]]; then
     echo "error: built binary not found at $bin_path" >&2

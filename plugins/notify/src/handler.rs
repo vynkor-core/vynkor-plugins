@@ -54,7 +54,36 @@ pub async fn handle_notify_send(
         .map_err(|e| format!("failed to encode response: {e}"));
     }
 
-    let delivered = providers::deliver(kind, &params).await?;
+    let delivered = match providers::deliver(kind, &params).await {
+        Ok(delivered) => delivered,
+        Err(error) if cfg!(target_os = "macos") && kind == ProviderKind::MacOs => {
+            let mut inbox =
+                Inbox::open().map_err(|inbox_error| format!("{error}; {inbox_error}"))?;
+            let id = inbox
+                .push(inbox::InboxEntry {
+                    id: String::new(),
+                    created_at_ms: 0,
+                    title: params.title,
+                    message: params.message,
+                    provider: kind.as_str().to_string(),
+                    delivered: false,
+                    silent: false,
+                    spoken: false,
+                    read: false,
+                })
+                .map_err(|inbox_error| format!("{error}; {inbox_error}"))?;
+            return serde_json::to_vec(&serde_json::json!({
+                "id": id,
+                "stored": true,
+                "silent": false,
+                "delivered": false,
+                "provider": kind.as_str(),
+                "delivery_error": error,
+            }))
+            .map_err(|e| format!("failed to encode response: {e}"));
+        }
+        Err(error) => return Err(error),
+    };
 
     let mut spoken = false;
     let mut speak_error = String::new();

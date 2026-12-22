@@ -89,13 +89,17 @@
           },
           "stored": {
             "type": "boolean",
-            "description": "True when the notification was stored without delivery (silent path)."
+            "description": "True when the inbox retained the notification without desktop delivery."
           },
           "silent": {
             "type": "boolean"
           },
           "delivered": {
             "type": "boolean"
+          },
+          "delivery_error": {
+            "type": "string",
+            "description": "Desktop delivery failure when macOS retained the notification in the inbox."
           },
           "provider": {
             "type": "string",
