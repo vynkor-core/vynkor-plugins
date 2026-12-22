@@ -186,6 +186,13 @@ pub async fn handle_action(
             let page: Vec<&Check> = checks.iter().skip(offset).take(limit).collect();
             ok(json!({"checks": page, "total": total}), None)
         }
+        request::UptimeRequest::Summary { url, window_ms } => {
+            let checks = db.list_checks().await?;
+            ok(
+                summary(&checks, url.as_deref(), store::now_ms(), window_ms),
+                None,
+            )
+        }
         request::UptimeRequest::Status => {
             let uptime_ms = start.elapsed().as_millis() as u64;
             ok(
@@ -502,4 +509,56 @@ mod tests {
         );
         assert_eq!(st, TargetState::default());
     }
+}
+
+fn summary(checks: &[Check], url: Option<&str>, now: i64, window: i64) -> Value {
+    let start = now.saturating_sub(window);
+    let mut total = 0usize;
+    let mut latency = Vec::new();
+    for c in checks {
+        if (start..=now).contains(&c.timestamp_ms) && url.is_none_or(|u| u == c.url) {
+            total += 1;
+            if c.ok {
+                latency.push(c.latency_ms);
+            }
+        }
+    }
+    latency.sort_unstable();
+    let percentile = |p: usize| {
+        latency
+            .get((p * latency.len()).div_ceil(100).checked_sub(1)?)
+            .copied()
+    };
+    let uptime = (total > 0).then(|| 100.0 * latency.len() as f64 / total as f64);
+    json!({"total":total,"successful":latency.len(),"uptime_percent":uptime,"p50_ms":percentile(50),"p95_ms":percentile(95)})
+}
+
+#[test]
+fn uptime_window_and_latency() {
+    let check = |url: &str, timestamp_ms, ok, latency_ms| Check {
+        id: String::new(),
+        url: url.into(),
+        timestamp_ms,
+        ok,
+        status: 0,
+        latency_ms,
+        error: None,
+    };
+    let rows = [
+        check("a", 10, true, 30),
+        check("a", 20, true, 10),
+        check("a", 18, false, 0),
+        check("a", 19, false, 0),
+        check("b", 15, true, 100),
+        check("a", 9, true, 200),
+        check("a", 21, true, 5),
+    ];
+    assert_eq!(
+        summary(&rows, Some("a"), 20, 10),
+        json!({"total":4,"successful":2,"uptime_percent":50.0,"p50_ms":10,"p95_ms":30})
+    );
+    assert_eq!(summary(&rows, None, 20, 10)["total"], 5);
+    assert!(summary(&[], None, 20, 10)["uptime_percent"].is_null());
+    assert!(summary(&rows, Some("a"), 19, 1)["p95_ms"].is_null());
+    assert!(request::parse_request("uptime_summary", br#"{"window_ms":0}"#).is_err());
 }

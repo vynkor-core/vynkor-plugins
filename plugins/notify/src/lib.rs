@@ -5,6 +5,7 @@
 //! cannot inject commands. See README.md for the provider matrix,
 //! configuration, and security notes.
 
+pub mod dnd;
 pub mod handler;
 pub mod inbox;
 pub mod manifest;

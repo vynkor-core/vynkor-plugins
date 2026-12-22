@@ -10,14 +10,15 @@
 - 0.1.1 — home location + timezone/timeout defaults from env (the manifest
   advertised them before the code read them).
 
+## Implemented (unreleased)
+
+- Current and first-day summaries, metric and imperial units, and encoded timezone parameters.
+
 ## Next
 
 - **Place names** — `place: "Tashkent"` resolved through Open-Meteo's
   geocoding API (also keyless), so neither the user nor the agent needs
   coordinates.
 - **Hourly forecast** — `weather_hourly {hours}` for "will it rain at 6?".
-- **Human summary** — `summary` string ("light rain, 12…18 °C") from
-  `weather_code`, so a TTS briefing doesn't need an LLM step.
 - **Alerts** — optional poll publishing `plugin.weather.alert` (rain within
   N hours, frost) for `automations`.
-- **Units** — `units: metric|imperial`.

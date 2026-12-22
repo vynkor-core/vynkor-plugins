@@ -13,6 +13,9 @@ Each plugin gets its own `plugins/<name>/ROADMAP.md` once work starts (see
 `plugins/ai/ROADMAP.md`, `plugins/network/ROADMAP.md` for the pattern) — this
 file is the cross-plugin picture only.
 
+The [macOS plugin porting plan](docs/MACOS_PLUGIN_PORTING.md) tracks the
+native work and release checks for each plugin.
+
 ## Shipped
 
 | Plugin | Path | Depends on | Notes |

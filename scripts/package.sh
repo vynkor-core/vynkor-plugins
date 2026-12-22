@@ -94,8 +94,20 @@ description="${positional[2]}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 plugin_dir="$repo_root/plugins/$plugin_dir_name"
 manifest="$plugin_dir/plugin.json"
-dist_dir="$repo_root/dist"
-registry="$repo_root/registry.json"
+output_root="${VYNKOR_PACKAGE_OUTPUT_DIR:-$repo_root}"
+mkdir -p "$output_root"
+output_root="$(cd "$output_root" && pwd)"
+dist_dir="$output_root/dist"
+registry="$output_root/registry.json"
+native_arch="${VYNKOR_MACOS_PACKAGE_ARCH:-}"
+if [[ -n "$native_arch" ]]; then
+    [[ "$output_root" != "$repo_root" && "$(uname -s)" == Darwin ]] || {
+        echo "macOS packages require a Mac and an isolated output directory" >&2; exit 1;
+    }
+    [[ "$native_arch" == "$(uname -m)" ]] || {
+        echo "macOS package architecture does not match the build machine" >&2; exit 1;
+    }
+fi
 
 if [[ ! -f "$manifest" ]]; then
     echo "error: $manifest not found" >&2
@@ -138,20 +150,39 @@ echo "==> building release binary for $plugin_dir_name ($slug $version)"
 # Store binaries must not need libopus0 on the host (speech, tts): build
 # the bundled opus and link it statically instead of the system .so that
 # pkg-config finds. Found by scripts/store-smoke.sh (FND-11).
-LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 \
-    cargo build --release --manifest-path "$plugin_dir/Cargo.toml"
+build_flags=(--release --manifest-path "$plugin_dir/Cargo.toml")
 
-# Workspace members emit into the workspace root target/; excluded plugins
-# (see root Cargo.toml) still emit into their own target/.
-ws_root="$repo_root"
-if [[ -f "$ws_root/target/release/$binary" && "$plugin_dir" != "$ws_root"*"/target"* ]]; then
-    bin_path="$ws_root/target/release/$binary"
+# Use the executable reported by Cargo on macOS so a previous build or a
+# custom target directory cannot change which binary goes into the preview.
+if [[ -n "$native_arch" ]]; then
+    build_flags+=(--locked)
+    bin_path=$(
+        LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 cargo build "${build_flags[@]}" --message-format=json-render-diagnostics |
+        jq -ers --arg bin "$binary" '
+            map(select(.reason == "compiler-artifact" and .target.name == $bin and
+                       (.target.kind | index("bin")) and .executable != null)) |
+            map(.executable) | unique | if length == 1 then .[0] else empty end'
+    )
 else
-    bin_path="$plugin_dir/target/release/$binary"
+    LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 cargo build "${build_flags[@]}"
+    # Workspace members emit in the root target directory. Excluded plugins
+    # emit under their own directory.
+    if [[ -f "$repo_root/target/release/$binary" && "$plugin_dir" != "$repo_root"*"/target"* ]]; then
+        bin_path="$repo_root/target/release/$binary"
+    else
+        bin_path="$plugin_dir/target/release/$binary"
+    fi
 fi
 if [[ ! -f "$bin_path" ]]; then
     echo "error: built binary not found at $bin_path" >&2
     exit 1
+fi
+
+if [[ -n "$native_arch" ]]; then
+    lipo -verify_arch "$native_arch" "$bin_path"
+    file -b "$bin_path" | grep -q 'Mach-O.*executable' || {
+        echo "refusing to package a non-executable Mach-O file" >&2; exit 1;
+    }
 fi
 
 version_dir="$dist_dir/$slug/versions/$version"
@@ -253,9 +284,7 @@ for target in cargo.get("target", {}).values():
                 found.append(spec["path"])
 print("\n".join(sorted(set(found))))
 PY
-mapfile -t path_deps <"$path_deps_file"
-rm -f "$path_deps_file"
-for rel in "${path_deps[@]:-}"; do
+while IFS= read -r rel; do
   [ -n "$rel" ] || continue
   dep_src="$plugin_dir/$rel"
   if [ ! -d "$dep_src" ]; then
@@ -279,14 +308,24 @@ if needle not in text:
 open(path, "w").write(text.replace(needle, f'"{new}"'))
 PY
   echo "    vendored path dependency $rel -> vendor/$dep_name"
-done
+done <"$path_deps_file"
+rm -f "$path_deps_file"
 
 (cd "$src_stage" && zip -rq "$src_archive_path" "$slug-src")
 
 echo "==> writing plugin.json browse copy"
 cp "$manifest" "$version_dir/plugin.json"
 
-sha256=$(sha256sum "$archive_path" | awk '{print $1}')
+sha256=$(python3 - "$archive_path" <<'PYHASH'
+import hashlib
+import sys
+with open(sys.argv[1], "rb") as stream:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    print(digest.hexdigest())
+PYHASH
+)
 printf '%s  %s\n' "$sha256" "$archive_name" > "$version_dir/checksum.sha256"
 
 # relative archive_url — vynm/kernel resolve it against the registry's own

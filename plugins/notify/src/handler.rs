@@ -24,7 +24,15 @@ pub async fn handle_notify_send(
     let params = NotifyParams::parse(params_json)?;
     let kind = ProviderKind::parse(&params.provider)?;
 
-    if params.silent {
+    let quiet = if params.silent || params.urgency.as_deref() == Some("critical") {
+        params.silent
+    } else {
+        crate::dnd::active().unwrap_or_else(|error| {
+            eprintln!("[notify] {error}");
+            false
+        })
+    };
+    if quiet {
         let mut inbox = Inbox::open()?;
         let id = inbox.push(inbox::InboxEntry {
             id: String::new(),
@@ -46,7 +54,36 @@ pub async fn handle_notify_send(
         .map_err(|e| format!("failed to encode response: {e}"));
     }
 
-    let delivered = providers::deliver(kind, &params).await?;
+    let delivered = match providers::deliver(kind, &params).await {
+        Ok(delivered) => delivered,
+        Err(error) if cfg!(target_os = "macos") && kind == ProviderKind::MacOs => {
+            let mut inbox =
+                Inbox::open().map_err(|inbox_error| format!("{error}; {inbox_error}"))?;
+            let id = inbox
+                .push(inbox::InboxEntry {
+                    id: String::new(),
+                    created_at_ms: 0,
+                    title: params.title,
+                    message: params.message,
+                    provider: kind.as_str().to_string(),
+                    delivered: false,
+                    silent: false,
+                    spoken: false,
+                    read: false,
+                })
+                .map_err(|inbox_error| format!("{error}; {inbox_error}"))?;
+            return serde_json::to_vec(&serde_json::json!({
+                "id": id,
+                "stored": true,
+                "silent": false,
+                "delivered": false,
+                "provider": kind.as_str(),
+                "delivery_error": error,
+            }))
+            .map_err(|e| format!("failed to encode response: {e}"));
+        }
+        Err(error) => return Err(error),
+    };
 
     let mut spoken = false;
     let mut speak_error = String::new();
@@ -151,7 +188,7 @@ mod tests {
         let data = handle_notify_providers().unwrap();
         let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
         let arr = v.as_array().expect("expected a JSON array");
-        assert_eq!(arr.len(), 3);
+        assert_eq!(arr.len(), if cfg!(target_os = "macos") { 4 } else { 3 });
         for entry in arr {
             for key in ["id", "name", "available", "description"] {
                 assert!(
@@ -161,7 +198,9 @@ mod tests {
             }
         }
         let ids: Vec<&str> = arr.iter().map(|e| e["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, vec!["notify-send", "wall", "espeak"]);
+        assert_eq!(&ids[..3], ["notify-send", "wall", "espeak"]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(ids[3], "macos");
     }
 
     #[test]

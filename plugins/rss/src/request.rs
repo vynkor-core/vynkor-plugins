@@ -26,6 +26,10 @@ pub enum RssRequest {
         id: String,
         read: bool,
     },
+    Batch {
+        selection: Selection,
+        read: bool,
+    },
     Status,
 }
 #[derive(Deserialize)]
@@ -54,8 +58,12 @@ struct ArticlesParams {
     offset: Option<usize>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MarkReadParams {
-    id: String,
+    id: Option<String>,
+    ids: Option<Vec<String>>,
+    feed_id: Option<String>,
+    before_ms: Option<i64>,
     read: Option<bool>,
 }
 
@@ -149,13 +157,26 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<RssRequest, Str
         "rss_mark_read" => {
             let p: MarkReadParams = serde_json::from_slice(params_json)
                 .map_err(|e| format!("invalid params for rss_mark_read: {e}"))?;
-            if p.id.trim().is_empty() {
-                return Err("params.id must not be empty".into());
-            }
-            Ok(RssRequest::MarkRead {
-                id: p.id.trim().to_string(),
-                read: p.read.unwrap_or(true),
-            })
+            let read = p.read.unwrap_or(true);
+            let selection = match (p.id, p.ids, p.feed_id, p.before_ms) {
+                (Some(id), None, None, None) if !id.trim().is_empty() => {
+                    return Ok(RssRequest::MarkRead {
+                        id: id.trim().into(),
+                        read,
+                    })
+                }
+                (None, Some(ids), None, None)
+                    if (1..=500).contains(&ids.len())
+                        && ids.iter().all(|id| !id.trim().is_empty()) =>
+                {
+                    Selection::Ids(ids.into_iter().map(|id| id.trim().to_owned()).collect())
+                }
+                (None, None, Some(feed), Some(before)) if !feed.trim().is_empty() => {
+                    Selection::Feed(feed.trim().into(), before)
+                }
+                _ => return Err("provide id, ids (1..500), or feed_id with before_ms".into()),
+            };
+            Ok(RssRequest::Batch { selection, read })
         }
         "rss_status" => Ok(RssRequest::Status),
         other => Err(format!("unknown action: {other}")),
@@ -180,4 +201,27 @@ mod tests {
             _ => panic!(),
         }
     }
+}
+
+#[derive(Debug)]
+pub enum Selection {
+    Ids(std::collections::BTreeSet<String>),
+    Feed(String, i64),
+}
+
+#[test]
+fn batch_selectors_are_exclusive() {
+    for bad in [
+        r#"{"ids":[]}"#,
+        r#"{"ids":[" "]}"#,
+        r#"{"feed_id":"a"}"#,
+        r#"{"id":"a","ids":["b"]}"#,
+    ] {
+        assert!(parse_request("rss_mark_read", bad.as_bytes()).is_err());
+    }
+    let req = parse_request("rss_mark_read", br#"{"ids":["a"," a "],"read":false}"#).unwrap();
+    assert!(
+        matches!(req,RssRequest::Batch{selection:Selection::Ids(ids),read:false} if ids.len()==1)
+    );
+    assert!(parse_request("rss_mark_read", br#"{"feed_id":"a","before_ms":5}"#).is_ok());
 }

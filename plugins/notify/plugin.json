@@ -21,7 +21,7 @@
   "actions": [
     {
       "name": "notify_send",
-      "description": "Send an alert to the user right now: desktop popup (notify-send, default), a wall broadcast to every logged-in terminal, or a spoken announcement (espeak); message required. silent:true stores it in the inbox without showing it (retrieve later with notify_list); speak:true additionally synthesizes and plays audio via the tts plugin, best-effort.",
+      "description": "Send an alert to the user right now: desktop popup (notify-send on Linux, macos on macOS), a wall broadcast to every logged-in terminal, or a spoken announcement (espeak); message required. silent:true stores it in the inbox without showing it (retrieve later with notify_list); speak:true additionally synthesizes and plays audio via the tts plugin, best-effort.",
       "risk": "low",
       "permission": "notify",
       "input": {
@@ -32,10 +32,10 @@
             "enum": [
               "notify-send",
               "wall",
-              "espeak"
+              "espeak",
+              "macos"
             ],
-            "default": "notify-send",
-            "description": "Delivery provider. notify-send: libnotify desktop notification; wall: broadcast to all logged-in terminals; espeak: spoken alert via espeak-ng (falls back to espeak). Ignored when silent is true."
+            "description": "Delivery provider. notify-send: libnotify desktop notification; wall: broadcast to all logged-in terminals; espeak: spoken alert via espeak-ng (falls back to espeak). macos: native notification in the current macOS session. Defaults to the current desktop backend. Ignored when silent is true."
           },
           "title": {
             "type": "string",
@@ -89,13 +89,17 @@
           },
           "stored": {
             "type": "boolean",
-            "description": "True when the notification was stored without delivery (silent path)."
+            "description": "True when the inbox retained the notification without desktop delivery."
           },
           "silent": {
             "type": "boolean"
           },
           "delivered": {
             "type": "boolean"
+          },
+          "delivery_error": {
+            "type": "string",
+            "description": "Desktop delivery failure when macOS retained the notification in the inbox."
           },
           "provider": {
             "type": "string",
@@ -271,6 +275,14 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "notify_dnd",
+      "description": "Read focus mode with {}, enable it with a future until_ms or duration_ms, or disable it with off:true. During focus normal host notifications go to the inbox without speaking. Critical notifications still deliver.",
+      "risk": "medium",
+      "permission": "PERMISSION_NOTIFY",
+      "input": { "type": "object", "properties": { "until_ms": { "type": "integer", "minimum": 1 }, "duration_ms": { "type": "integer", "minimum": 1, "maximum": 86400000 }, "off": { "type": "boolean" } }, "additionalProperties": false },
+      "output": { "type": "object", "properties": { "active": { "type": "boolean" }, "until_ms": { "type": ["integer", "null"] } }, "required": ["active", "until_ms"], "additionalProperties": false }
     },
     {
       "name": "notify_delete",

@@ -1,19 +1,18 @@
 # PLAY-03: Focus Mode — "do not disturb for an hour"
 
-`media_pause` + a timed "focus over" notification. Callers that should stay
-quiet during focus send with `silent: true`, which stores the notification
-in `notify`'s inbox without delivering it (`notify_list` reads it later).
-
-> `notify` has no global do-not-disturb switch yet — silence is per call.
-> A `notify_dnd {until_ms}` action is on `plugins/notify/ROADMAP.md`.
+Use `notify_dnd` to put ordinary host notifications in the inbox
+during focus. Critical notifications still deliver.
 
 ## Manual
 
 ```json
-// 1. pause every playing MPRIS player
+// 1. enable focus for one hour
+{"action": "notify_dnd", "params": {"duration_ms": 3600000}}
+
+// 2. pause every playing MPRIS player
 {"action": "media_pause", "params": {}}
 
-// 2. end of focus in 60 min
+// 3. end of focus in 60 min
 {
   "action": "schedule_set",
   "params": {
@@ -33,6 +32,14 @@ dispatches exactly one action.
 
 ```json
 {"action": "hotkey_bind", "params": {"id": "focus", "trigger": "Super+Shift+F", "description": "focus 60m"}}
+
+// press → enable focus
+{"action": "rule_set", "params": {
+  "name": "focus: silence notifications",
+  "trigger": {"event_type": "plugin.hotkey.hotkey_pressed"},
+  "conditions": [{"path": "/binding", "equals": "focus"}],
+  "action": {"target_action": "notify_dnd", "params_json": {"duration_ms": 3600000}}
+}}
 
 // press → pause media
 {"action": "rule_set", "params": {
@@ -78,6 +85,7 @@ vyn ask "do not disturb for an hour, pause the music"
 ## Cancel early
 
 ```json
+{"action": "notify_dnd", "params": {"off": true}}
 {"action": "schedule_delete", "params": {"id": "focus-end"}}
 {"action": "media_play", "params": {}}
 ```

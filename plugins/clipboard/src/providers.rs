@@ -1,5 +1,5 @@
-//! Clipboard backends: `wl-paste`/`wl-copy` (Wayland) and
-//! `xclip`/`xsel` (X11). Every access spawns the binary directly with argv —
+//! Clipboard backends: NSPasteboard (macOS), `wl-paste`/`wl-copy`
+//! (Wayland) and `xclip`/`xsel` (X11). Every access spawns the binary directly with argv —
 //! never a shell — so clipboard content cannot inject commands. The session
 //! type is detected once from the environment; operator policy lives in the
 //! `CLIPBOARD_PLUGIN_PROVIDER` env var (`auto`/`wayland`/`x11`).
@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 /// Operator env var: provider preference, `auto` (default), `wayland` or `x11`.
@@ -29,6 +29,7 @@ pub const DEFAULT_MAX_BYTES: usize = 1_048_576;
 pub enum Session {
     Wayland,
     X11,
+    Macos,
 }
 
 impl Session {
@@ -36,6 +37,7 @@ impl Session {
         match self {
             Self::Wayland => "wayland",
             Self::X11 => "x11",
+            Self::Macos => "macos",
         }
     }
 }
@@ -69,6 +71,9 @@ pub fn detect_session(
 }
 
 pub fn detect_session_from_env() -> Result<Session, String> {
+    if cfg!(target_os = "macos") {
+        return Ok(Session::Macos);
+    }
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
     detect_session(
         env("WAYLAND_DISPLAY").as_deref(),
@@ -83,6 +88,16 @@ pub enum ProviderPref {
     Auto,
     Wayland,
     X11,
+}
+
+impl ProviderPref {
+    pub fn session(self, detected: Session) -> Session {
+        match (self, detected) {
+            (_, Session::Macos) | (Self::Auto, _) => detected,
+            (Self::X11, _) => Session::X11,
+            (Self::Wayland, _) => Session::Wayland,
+        }
+    }
 }
 
 pub fn parse_provider_pref(s: Option<&str>) -> Result<ProviderPref, String> {
@@ -106,6 +121,11 @@ pub struct Invocation {
 
 pub fn read_chain(session: Session) -> Vec<Invocation> {
     match session {
+        Session::Macos => vec![Invocation {
+            bin: "macos-pasteboard",
+            args: vec!["--read-clipboard-text"],
+            stdin: false,
+        }],
         Session::Wayland => vec![Invocation {
             bin: "wl-paste",
             args: vec!["--no-newline"],
@@ -128,6 +148,11 @@ pub fn read_chain(session: Session) -> Vec<Invocation> {
 
 pub fn write_chain(session: Session) -> Vec<Invocation> {
     match session {
+        Session::Macos => vec![Invocation {
+            bin: "macos-pasteboard",
+            args: vec!["--write-clipboard-text"],
+            stdin: true,
+        }],
         Session::Wayland => vec![Invocation {
             bin: "wl-copy",
             args: vec![],
@@ -161,6 +186,7 @@ pub trait Runner: Send + Sync {
         args: &[&str],
         stdin: Option<&str>,
         timeout_ms: u64,
+        max_bytes: usize,
     ) -> Result<Vec<u8>, String>;
 }
 
@@ -180,8 +206,17 @@ impl Runner for RealRunner {
         args: &[&str],
         stdin: Option<&str>,
         timeout_ms: u64,
+        max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
-        let mut cmd = Command::new(bin);
+        let mut cmd = if bin == "macos-pasteboard" {
+            let path = std::env::var_os("VYNKOR_MAC_DESKTOP_HELPER")
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or("ERR_CLIPBOARD_NO_SESSION: macOS clipboard requires the Vynkor Desktop launcher")?;
+            Command::new(path)
+        } else {
+            Command::new(bin)
+        };
         cmd.args(args)
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -218,13 +253,25 @@ impl Runner for RealRunner {
 
                 let drain_stdout = async {
                     if let Some(p) = stdout_pipe.as_mut() {
-                        let _ = tokio::io::AsyncReadExt::read_to_end(p, &mut out_buf).await;
+                        p.take((max_bytes as u64).saturating_add(1))
+                            .read_to_end(&mut out_buf)
+                            .await
+                            .map_err(|e| format!("ERR_CLIPBOARD_READ_FAILED: '{bin}' stdout: {e}"))?;
+                        if out_buf.len() > max_bytes {
+                            return Err(format!(
+                                "ERR_CLIPBOARD_TOO_LARGE: clipboard exceeds {MAX_BYTES_ENV}={max_bytes}"
+                            ));
+                        }
                     }
+                    Ok(())
                 };
                 let drain_stderr = async {
                     if let Some(p) = stderr_pipe.as_mut() {
-                        let _ = tokio::io::AsyncReadExt::read_to_end(p, &mut err_buf).await;
+                        if (&mut *p).take(4096).read_to_end(&mut err_buf).await.is_ok() {
+                            let _ = tokio::io::copy(p, &mut tokio::io::sink()).await;
+                        }
                     }
+                    Ok::<(), String>(())
                 };
 
                 if stdin.is_some() {
@@ -239,15 +286,17 @@ impl Runner for RealRunner {
                             tokio::join!(drain_stdout, drain_stderr)
                         })
                         .await;
+                    } else {
+                        // Nothing to drain; release the borrows of the buffers.
+                        drop((drain_stdout, drain_stderr));
                     }
                     Ok((out_buf, err_buf, status))
                 } else {
-                    let (_, _, res) = tokio::join!(drain_stdout, drain_stderr, async {
+                    let (_, _, status) = tokio::try_join!(drain_stdout, drain_stderr, async {
                         child.wait().await.map_err(|e| {
                             format!("ERR_CLIPBOARD_READ_FAILED: wait '{bin}' failed: {e}")
                         })
-                    });
-                    let status = res?;
+                    })?;
                     Ok((out_buf, err_buf, status))
                 }
             })
@@ -305,6 +354,7 @@ impl Runner for FakeRunner {
         args: &[&str],
         stdin: Option<&str>,
         _timeout_ms: u64,
+        _max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
         self.calls.lock().unwrap().push((
             bin.to_string(),
@@ -397,10 +447,38 @@ mod tests {
         assert!(w[0].args.contains(&"-selection"));
     }
 
+    #[test]
+    fn macos_uses_native_pasteboard_even_with_linux_override() {
+        let session = ProviderPref::Wayland.session(Session::Macos);
+        assert_eq!(read_chain(session)[0].args, ["--read-clipboard-text"]);
+        assert_eq!(write_chain(session)[0].args, ["--write-clipboard-text"]);
+    }
+
+    #[tokio::test]
+    async fn oversized_child_output_fails_before_the_child_finishes() {
+        let error = RealRunner
+            .run(
+                "sh",
+                &["-c", "printf oversize; exec sleep 5"],
+                None,
+                1_000,
+                4,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("ERR_CLIPBOARD_TOO_LARGE"), "{error}");
+    }
+
     #[tokio::test]
     async fn real_runner_missing_binary_maps_to_provider_missing() {
         let err = RealRunner
-            .run("definitely-not-a-real-binary-xyz", &[], None, 1_000)
+            .run(
+                "definitely-not-a-real-binary-xyz",
+                &[],
+                None,
+                1_000,
+                DEFAULT_MAX_BYTES,
+            )
             .await
             .unwrap_err();
         assert!(err.contains("ERR_CLIPBOARD_PROVIDER_MISSING"), "{err}");
@@ -411,7 +489,13 @@ mod tests {
     async fn real_runner_write_completes_when_child_daemonizes_holding_pipes() {
         let start = std::time::Instant::now();
         let out = RealRunner
-            .run("sh", &["-c", "sleep 3 & exit 0"], Some("x"), 5_000)
+            .run(
+                "sh",
+                &["-c", "sleep 3 & exit 0"],
+                Some("x"),
+                5_000,
+                DEFAULT_MAX_BYTES,
+            )
             .await
             .expect("writer must complete on child exit, not pipe EOF");
         let elapsed = start.elapsed();
@@ -427,7 +511,7 @@ mod tests {
     async fn real_runner_timeout_actually_bounds_a_stuck_child() {
         let start = std::time::Instant::now();
         let err = RealRunner
-            .run("sh", &["-c", "sleep 30"], None, 300)
+            .run("sh", &["-c", "sleep 30"], None, 300, DEFAULT_MAX_BYTES)
             .await
             .unwrap_err();
         let elapsed = start.elapsed();
@@ -442,7 +526,13 @@ mod tests {
     #[tokio::test]
     async fn real_runner_writer_stderr_preserved_on_failure() {
         let err = RealRunner
-            .run("sh", &["-c", "echo oops >&2; exit 7"], Some(""), 5_000)
+            .run(
+                "sh",
+                &["-c", "echo oops >&2; exit 7"],
+                Some(""),
+                5_000,
+                DEFAULT_MAX_BYTES,
+            )
             .await
             .unwrap_err();
         assert!(err.contains("exited with"), "{err}");
@@ -453,7 +543,13 @@ mod tests {
     #[tokio::test]
     async fn real_runner_read_returns_stdout() {
         let out = RealRunner
-            .run("sh", &["-c", "printf hello"], None, 5_000)
+            .run(
+                "sh",
+                &["-c", "printf hello"],
+                None,
+                5_000,
+                DEFAULT_MAX_BYTES,
+            )
             .await
             .unwrap();
         assert_eq!(out, b"hello".to_vec());

@@ -198,7 +198,7 @@ impl Handler {
         let meta = fs::symlink_metadata(&resolved.path).map_err(|e| not_found_or_io(&p.path, e))?;
         // Do not follow symlink dir escapes - we already resolved via sandbox, but deleting symlink itself is fine
         if p.to_trash {
-            trash_move(&resolved.path, &meta)?;
+            trash_move(&resolved.path)?;
             Ok(
                 json!({"deleted": true, "trashed": true, "path": resolved.path.display().to_string()}),
             )
@@ -433,7 +433,30 @@ fn write_io(path: &str, e: std::io::Error) -> String {
     format!("ERR_FILES_IO: write failed on {path}: {e}")
 }
 
-fn trash_move(original: &Path, _meta: &Metadata) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+fn trash_move(original: &Path) -> Result<(), String> {
+    let helper = std::env::var_os("VYNKOR_MAC_DESKTOP_HELPER")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("ERR_FILES_IO: macOS Trash requires the Vynkor Desktop launcher")?;
+    let output = std::process::Command::new(helper)
+        .arg("--trash-item")
+        .arg(original)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("ERR_FILES_IO: cannot start macOS Trash helper: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ERR_FILES_IO: macOS Trash failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_move(original: &Path) -> Result<(), String> {
     let trash_base = std::env::var("XDG_DATA_HOME")
         .ok()
         .map(|p| Path::new(&p).join("Trash"))
@@ -879,6 +902,7 @@ mod tests {
         assert_eq!(out["data"], "t");
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn delete_existing_file_to_trash_moves_it_out() {
         let dir = tempfile::tempdir().unwrap();

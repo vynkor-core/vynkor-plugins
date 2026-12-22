@@ -10,9 +10,11 @@
   threshold alerts (EXI-11): `METRICS_PLUGIN_ALERTS` rules publish
   `threshold` / `threshold_cleared` once per crossing, with hysteresis.
 
+## Implemented (unreleased)
+
+- Optional `metrics_query.bucket_ms` with per-signal min/avg/max and counts.
+
 ## Next
 
 - **More signals** — CPU % (from `/proc/stat` deltas, not just loadavg),
   network rx/tx bytes/s, temperatures (`/sys/class/thermal`), per-mount disk.
-- **Downsampling** — `metrics_query {bucket_ms}` returning min/avg/max per
-  bucket so a week of 30 s samples renders as ~300 points.

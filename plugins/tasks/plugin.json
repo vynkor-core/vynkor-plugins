@@ -3,7 +3,8 @@
   "version": "0.1.1",
   "permissions": [
     "PERMISSION_STORAGE",
-    "PERMISSION_EVENT_PUBLISH"
+    "PERMISSION_EVENT_PUBLISH",
+    "PERMISSION_NOTIFY"
   ],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -21,7 +22,7 @@
   "actions": [
     {
       "name": "task_create",
-      "description": "Create a new to-do task: title (required, 1-512 chars), optional notes (max 4096 chars), list name (max 64 chars), due_ms (unix ms deadline), and up to 32 tags. Returns the assigned id and full task, not done by default.",
+      "description": "Create a new to-do task: title (required, 1-512 chars), optional notes (max 4096 chars), list name (max 64 chars), due_ms (unix ms deadline), and up to 32 tags. Returns the assigned id and full task, not done by default. For a reminder set remind_before_ms (0 at the deadline) with a due_ms deadline.",
       "risk": "medium",
       "input": {
         "type": "object",
@@ -49,6 +50,15 @@
               "type": "string"
             },
             "maxItems": 32
+          },
+          "remind_before_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 2592000000,
+            "description": "Enable a reminder this many milliseconds before due_ms. Zero means at the deadline. Null disables it."
           }
         },
         "required": [
@@ -166,7 +176,7 @@
     },
     {
       "name": "task_update",
-      "description": "Edit an existing task by id: title, notes, list, due_ms, tags, and/or done each replace the prior value only when present (tags replaces the whole set, not a merge; toggling done also stamps/clears done_at_ms). Errors if the task doesn't exist. Use task_done for a plain complete/reopen toggle.",
+      "description": "Edit an existing task by id: title, notes, list, due_ms, tags, and/or done each replace the prior value only when present (tags replaces the whole set, not a merge; toggling done also stamps/clears done_at_ms). Errors if the task doesn't exist. Use task_done for a plain complete/reopen toggle. For a reminder set remind_before_ms (0 at the deadline) with a due_ms deadline.",
       "risk": "medium",
       "input": {
         "type": "object",
@@ -204,6 +214,15 @@
           },
           "done": {
             "type": "boolean"
+          },
+          "remind_before_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 2592000000,
+            "description": "Enable a reminder this many milliseconds before due_ms. Zero means at the deadline. Null disables it."
           }
         },
         "required": [
@@ -230,7 +249,7 @@
     },
     {
       "name": "task_done",
-      "description": "Mark a task complete or, with done=false, reopen it (done defaults to true); stamps/clears done_at_ms accordingly. Reversible — call again with done=false to undo.",
+      "description": "Mark a task complete or, with done=false, reopen it (done defaults to true); stamps/clears done_at_ms accordingly. Reversible \u2014 call again with done=false to undo.",
       "risk": "medium",
       "input": {
         "type": "object",
@@ -268,7 +287,7 @@
     },
     {
       "name": "task_delete",
-      "description": "Permanently delete a task by id — no trash, no undo. Returns deleted=false (not an error) if the task didn't exist, so it's safe to call idempotently.",
+      "description": "Permanently delete a task by id \u2014 no trash, no undo. Returns deleted=false (not an error) if the task didn't exist, so it's safe to call idempotently.",
       "risk": "high",
       "requires_confirmation": true,
       "input": {
@@ -379,6 +398,27 @@
             "integer",
             "null"
           ]
+        },
+        "remind_before_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2592000000,
+          "description": "Enable a reminder this many milliseconds before due_ms. Zero means at the deadline. Null disables it."
+        },
+        "reminder_attempted_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reminder_error": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -404,8 +444,17 @@
         "type": "integer",
         "minimum": 1,
         "default": 5000
+      },
+      "TASKS_PLUGIN_REMINDER_SCAN_SECS": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400,
+        "default": 15
       }
     },
     "additionalProperties": true
-  }
+  },
+  "uses": [
+    "notify"
+  ]
 }

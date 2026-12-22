@@ -25,7 +25,7 @@ const INBOX_FILE: &str = "inbox.json";
 /// Entries kept in the inbox; `push` prunes to the newest this many.
 pub const MAX_ENTRIES: usize = 500;
 
-fn unix_millis() -> u64 {
+pub(crate) fn unix_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -186,7 +186,7 @@ impl Inbox {
 
 /// Write `raw` to `path` atomically: temp file in the same dir → fsync →
 /// rename → fsync dir. Mode 0600 on creation.
-fn atomic_write(path: &Path, raw: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, raw: &[u8]) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or_else(|| format!("inbox path {} has no parent dir", path.display()))?;

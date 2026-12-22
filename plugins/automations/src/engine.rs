@@ -219,7 +219,9 @@ impl Engine {
         let event_type = event_type.unwrap_or_else(|| rule.trigger.event_type.clone());
         let trigger_matches = rule.matches_event(&event_type);
         let conditions_hold = rule.conditions_hold(&payload);
-        let cooldown_ok = rule.cooldown_ok(store::now_ms());
+        let now = store::now_ms();
+        let cooldown_ok = rule.cooldown_ok(now);
+        let time_window_ok = rule.time_window_ok(now);
         let subscribed = self.covered(&rule.trigger.event_type);
         let actions: Vec<Value> = rule
             .actions
@@ -236,9 +238,10 @@ impl Engine {
             "enabled": rule.enabled,
             "conditions_hold": conditions_hold,
             "cooldown_ok": cooldown_ok,
+            "time_window_ok": time_window_ok,
             "requires_confirmation": rule.requires_confirmation,
             "would_fire": rule.enabled && trigger_matches && subscribed && conditions_hold
-                && cooldown_ok && !rule.requires_confirmation,
+                && cooldown_ok && time_window_ok && !rule.requires_confirmation,
             "actions": actions,
         }))
     }
@@ -272,6 +275,7 @@ impl Engine {
                         && r.matches_event(event_type)
                         && r.conditions_hold(payload)
                         && r.cooldown_ok(now)
+                        && r.time_window_ok(now)
                 })
                 .map(|r| {
                     r.last_fired_ms = now;
@@ -698,6 +702,35 @@ mod tests {
             0
         );
         assert!(k.dispatched().is_empty());
+    }
+
+    #[tokio::test]
+    async fn dry_run_and_dispatch_both_respect_active_between() {
+        use chrono::Timelike;
+        let (kernel, engine) = engine(&["plugin.uptime.*"]);
+        let now = chrono::DateTime::from_timestamp_millis(store::now_ms()).unwrap();
+        let opposite_hour = (now.hour() + 12) % 24;
+        call(&engine, "rule_set", json!({
+            "trigger": {"event_type": "plugin.uptime.check_failed"},
+            "action": {"target_action": "notify_send", "params_json": {"message": "Check failed"}},
+            "active_between": {
+                "start": format!("{opposite_hour:02}:00"),
+                "end": format!("{opposite_hour:02}:30"),
+                "timezone": "UTC"
+            }
+        })).await.unwrap();
+        let preview = call(&engine, "rule_test", json!({"id": "1", "payload": {}}))
+            .await
+            .unwrap();
+        assert_eq!(preview["time_window_ok"], false);
+        assert_eq!(preview["would_fire"], false);
+        assert_eq!(
+            engine
+                .on_event("plugin.uptime.check_failed", &json!({}))
+                .await,
+            0
+        );
+        assert!(kernel.dispatched().is_empty());
     }
 
     #[tokio::test]

@@ -50,7 +50,7 @@ fn unix_millis() -> u64 {
         .unwrap_or(0)
 }
 
-/// The three supported delivery providers.
+/// Supported delivery providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
     /// libnotify desktop notification (`notify-send`). Primary provider.
@@ -59,6 +59,7 @@ pub enum ProviderKind {
     Wall,
     /// Spoken alert (`espeak-ng`, falling back to `espeak`).
     Espeak,
+    MacOs,
 }
 
 impl ProviderKind {
@@ -68,8 +69,9 @@ impl ProviderKind {
             "notify-send" => Ok(Self::NotifySend),
             "wall" => Ok(Self::Wall),
             "espeak" => Ok(Self::Espeak),
+            "macos" => Ok(Self::MacOs),
             other => Err(format!(
-                "unknown provider '{other}': valid providers are notify-send, wall, espeak"
+                "unknown provider '{other}': valid providers are notify-send, wall, espeak, macos"
             )),
         }
     }
@@ -80,6 +82,7 @@ impl ProviderKind {
             Self::NotifySend => "notify-send",
             Self::Wall => "wall",
             Self::Espeak => "espeak",
+            Self::MacOs => "macos",
         }
     }
 
@@ -89,6 +92,7 @@ impl ProviderKind {
             Self::NotifySend => "libnotify desktop notification via notify-send",
             Self::Wall => "broadcast a message to all logged-in terminals (wall)",
             Self::Espeak => "spoken alert via espeak-ng (falls back to espeak)",
+            Self::MacOs => "notification in the current macOS desktop session",
         }
     }
 }
@@ -98,6 +102,8 @@ fn all_providers() -> Vec<ProviderKind> {
         ProviderKind::NotifySend,
         ProviderKind::Wall,
         ProviderKind::Espeak,
+        #[cfg(target_os = "macos")]
+        ProviderKind::MacOs,
     ]
 }
 
@@ -137,6 +143,9 @@ fn kind_available(kind: ProviderKind) -> bool {
         ProviderKind::NotifySend => binary_in_path("notify-send"),
         ProviderKind::Wall => binary_in_path("wall"),
         ProviderKind::Espeak => binary_in_path("espeak-ng") || binary_in_path("espeak"),
+        ProviderKind::MacOs => {
+            cfg!(target_os = "macos") && is_executable(Path::new("/usr/bin/osascript"))
+        }
     }
 }
 
@@ -153,7 +162,7 @@ pub struct ProviderInfo {
     pub description: String,
 }
 
-/// All three providers with their availability (enabled by the operator's
+/// The desktop providers with their availability (enabled by the operator's
 /// `NOTIFY_PLUGIN_ENABLED_PROVIDERS` AND binary present on `PATH`).
 ///
 /// Env-parse errors fall back to "all enabled" here on purpose: the
@@ -252,6 +261,7 @@ async fn deliver_with(
         ProviderKind::NotifySend => deliver_notify_send(params).await,
         ProviderKind::Wall => deliver_wall(params).await,
         ProviderKind::Espeak => deliver_espeak(params).await,
+        ProviderKind::MacOs => deliver_macos(params).await,
     }
 }
 
@@ -317,6 +327,71 @@ async fn deliver_notify_send(params: &NotifyParams) -> Result<Delivered, String>
         command: "notify-send".to_string(),
         detail,
     })
+}
+
+async fn deliver_macos(params: &NotifyParams) -> Result<Delivered, String> {
+    if !kind_available(ProviderKind::MacOs) {
+        return Err("macos provider requires a macOS desktop session".into());
+    }
+    if let Some(path) = std::env::var_os("VYNKOR_MAC_NOTIFICATION_HELPER")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() && is_executable(path))
+    {
+        use std::process::Stdio;
+        use tokio::io::AsyncWriteExt;
+
+        let mut child = tokio::process::Command::new(&path)
+            .arg("--deliver-notification")
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("could not open Vynkor's notification helper: {error}"))?;
+        let mut stdin = child.stdin.take().ok_or("no notification input pipe")?;
+        let data = serde_json::json!({"title":params.title, "body":params.message}).to_string();
+        let status = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            stdin.write_all(data.as_bytes()).await?;
+            drop(stdin);
+            child.wait().await
+        })
+        .await
+        .map_err(|_| "Vynkor's notification helper timed out")?
+        .map_err(|error| format!("Vynkor's notification helper failed: {error}"))?;
+        if status.code() == Some(2) {
+            return Err("Enable notifications in the Vynkor menu and System Settings.".into());
+        }
+        if !status.success() {
+            return Err(format!("Vynkor's notification helper exited with {status}"));
+        }
+        return Ok(Delivered {
+            provider: "macos".into(),
+            command: "VynkorLauncher".into(),
+            detail: String::new(),
+        });
+    }
+    let bin = "/usr/bin/osascript";
+    let args = macos_args(params);
+    let detail = run_command(bin, &args).await?;
+    Ok(Delivered {
+        provider: "macos".into(),
+        command: bin.into(),
+        detail,
+    })
+}
+
+fn macos_args(params: &NotifyParams) -> Vec<String> {
+    // Request data is passed as argv, outside the fixed AppleScript source.
+    vec![
+        "-e".into(),
+        "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+            .into(),
+        "--".into(),
+        if params.title.is_empty() {
+            "Vynkor".into()
+        } else {
+            params.title.clone()
+        },
+        params.message.clone(),
+    ]
 }
 
 async fn deliver_wall(params: &NotifyParams) -> Result<Delivered, String> {
@@ -613,7 +688,7 @@ mod tests {
     #[test]
     fn list_providers_reports_all_three_with_bool_availability() {
         let infos = list_providers();
-        assert_eq!(infos.len(), 3);
+        assert_eq!(infos.len(), if cfg!(target_os = "macos") { 4 } else { 3 });
         assert_eq!(infos[0].id, "notify-send");
         assert_eq!(infos[1].id, "wall");
         assert_eq!(infos[2].id, "espeak");
@@ -627,7 +702,7 @@ mod tests {
     #[test]
     fn list_providers_marks_everything_unavailable_when_nothing_enabled() {
         let infos = list_providers_for(&[]);
-        assert_eq!(infos.len(), 3);
+        assert_eq!(infos.len(), if cfg!(target_os = "macos") { 4 } else { 3 });
         assert!(infos.iter().all(|i| !i.available));
     }
 
@@ -706,4 +781,15 @@ mod tests {
         assert_eq!(req["format"], "mp3");
         assert_eq!(req["voice"], "alloy");
     }
+}
+
+#[test]
+fn macos_notification_keeps_user_text_outside_the_script() {
+    let params =
+        NotifyParams::parse(br#"{"title":"-e","message":"text with \"quotes\""}"#).unwrap();
+    let args = macos_args(&params);
+    assert_eq!(args[2], "--");
+    assert_eq!(args[3], "-e");
+    assert_eq!(args[4], params.message);
+    assert!(!args[1].contains(&params.message));
 }

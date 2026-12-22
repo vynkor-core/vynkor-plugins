@@ -136,6 +136,17 @@
             "minimum": 0,
             "default": 0
           },
+          "active_between": {
+            "type": "object",
+            "description": "Daily local-time interval with inclusive start and exclusive end. May span midnight.",
+            "properties": {
+              "start": {"type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"},
+              "end": {"type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"},
+              "timezone": {"type": "string", "description": "IANA timezone, e.g. Asia/Tashkent"}
+            },
+            "required": ["start", "end", "timezone"],
+            "additionalProperties": false
+          },
           "any_conditions": {
             "type": "array",
             "maxItems": 8,
@@ -455,6 +466,7 @@
           "conditions_hold": {
             "type": "boolean"
           },
+          "time_window_ok": {"type": "boolean"},
           "cooldown_ok": {
             "type": "boolean"
           },

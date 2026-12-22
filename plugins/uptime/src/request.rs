@@ -17,6 +17,10 @@ pub enum UptimeRequest {
         limit: usize,
         offset: usize,
     },
+    Summary {
+        url: Option<String>,
+        window_ms: i64,
+    },
     Status,
 }
 #[derive(Deserialize)]
@@ -102,6 +106,22 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<UptimeRequest, 
                 url,
                 limit,
                 offset: p.offset.unwrap_or(0),
+            })
+        }
+        "uptime_summary" => {
+            #[derive(Deserialize)]
+            struct Params {
+                url: Option<String>,
+                window_ms: i64,
+            }
+            let p: Params = serde_json::from_slice(params_json)
+                .map_err(|e| format!("invalid uptime_summary params: {e}"))?;
+            if p.window_ms <= 0 {
+                return Err("window_ms must be positive".into());
+            }
+            Ok(UptimeRequest::Summary {
+                url: p.url.as_deref().map(validate_url).transpose()?,
+                window_ms: p.window_ms,
             })
         }
         "uptime_status" => Ok(UptimeRequest::Status),

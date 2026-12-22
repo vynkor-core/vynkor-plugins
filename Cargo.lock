@@ -52,6 +52,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "uuid",
@@ -185,6 +186,8 @@ name = "automations-plugin"
 version = "0.2.2"
 dependencies = [
  "async-trait",
+ "chrono",
+ "chrono-tz 0.10.4",
  "serde",
  "serde_json",
  "tokio",

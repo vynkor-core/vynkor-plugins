@@ -131,6 +131,9 @@ fn failed_detail(tool: &str, bin: &str, output: &std::process::Output) -> String
 #[async_trait]
 impl Launcher for RealLauncher {
     async fn spawn_detached(&self, bin: &str, args: &[String]) -> Result<(), String> {
+        if cfg!(target_os = "macos") && bin == "/usr/bin/open" {
+            return RealRunner.run(bin, args, 5_000).await.map(drop);
+        }
         let use_systemd = binary_in_path("systemd-run");
         let delegating = matches!(bin, "gtk-launch" | "gio" | "xdg-open");
         if use_systemd {

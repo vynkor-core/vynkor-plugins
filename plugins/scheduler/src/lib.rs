@@ -313,6 +313,18 @@ async fn mark_fired(rpc: &Rpc, config: &Config, fire: &DueFire, now_ms: i64) -> 
     }
 }
 
+fn bounded_error(error: &str) -> &str {
+    &error[..error.floor_char_boundary(256)]
+}
+
+#[test]
+fn error_limit_preserves_utf8() {
+    let prefix = "я".repeat(127);
+    assert_eq!(bounded_error(&format!("{prefix}🚀")), prefix);
+    assert_eq!(bounded_error(&"я".repeat(128)).len(), 256);
+    assert_eq!(bounded_error("сбой"), "сбой");
+}
+
 async fn record_last_error(
     rpc: &Rpc,
     config: &Config,
@@ -324,9 +336,7 @@ async fn record_last_error(
         .get(id)
         .await?
         .ok_or_else(|| format!("schedule vanished: {id}"))?;
-    let mut msg = error.to_string();
-    msg.truncate(256);
-    doc.last_error = Some(msg);
+    doc.last_error = Some(bounded_error(error).to_owned());
     doc.updated_at_ms = store::now_ms();
     db.put(&doc).await
 }

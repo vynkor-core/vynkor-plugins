@@ -94,7 +94,7 @@
   },
   "clipboard": {
     "name": "Clipboard",
-    "description": "Read and write the system clipboard (Wayland/X11) with history.",
+    "description": "Read and write the system clipboard (macOS/Wayland/X11) with history.",
     "category": "desktop",
     "tags": [
       "clipboard",

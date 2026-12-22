@@ -32,6 +32,7 @@ fn manifest() -> PluginManifest {
         permissions: vec!["PERMISSION_NOTIFY".into(), "PERMISSION_NETWORK".into()],
         actions: vec![
             "notify_send".to_string(),
+            "notify_dnd".to_string(),
             "notify_providers".to_string(),
             "notify_list".to_string(),
             "notify_mark_read".to_string(),
@@ -57,6 +58,7 @@ async fn handle_action_request(client: &mut VynkorClient, req: ActionRequest) ->
             &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
         )
         .map_err(|e| e.to_string()),
+        "notify_dnd" => notify_plugin::dnd::handle(&req.params_json),
         "notify_send" => handler::handle_notify_send(client, &req.params_json).await,
         "notify_providers" => handler::handle_notify_providers(),
         "notify_list" => handler::handle_notify_list(&req.params_json),

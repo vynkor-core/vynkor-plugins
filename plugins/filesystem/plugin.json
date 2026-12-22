@@ -208,7 +208,7 @@
     },
     {
       "name": "fs_delete",
-      "description": "Delete a file or directory (recursively) inside an allowed root; to_trash (default true) moves it to the freedesktop Trash instead of permanent removal — set to_trash=false to delete permanently and unrecoverably. Refuses to delete an allowed root itself.",
+      "description": "Delete a file or directory (recursively) inside an allowed root. With to_trash (default true), use the system Trash. On macOS this requires the Desktop launcher. Set to_trash=false for permanent deletion. Allowed roots themselves cannot be deleted.",
       "risk": "high",
       "requires_confirmation": true,
       "permission": "files_write",
@@ -222,7 +222,7 @@
           "to_trash": {
             "type": "boolean",
             "default": true,
-            "description": "Move to freedesktop Trash instead of permanent delete."
+            "description": "Move to the system Trash instead of permanent deletion."
           }
         },
         "required": [

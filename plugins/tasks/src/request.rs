@@ -17,6 +17,7 @@ pub enum TasksRequest {
         notes: String,
         list: String,
         due_ms: Option<i64>,
+        remind_before_ms: Option<i64>,
         tags: Vec<String>,
     },
     Get {
@@ -36,6 +37,7 @@ pub enum TasksRequest {
         notes: Option<String>,
         list: Option<String>,
         due_ms: Option<Option<i64>>,
+        remind_before_ms: Option<Option<i64>>,
         tags: Option<Vec<String>>,
         done: Option<bool>,
     },
@@ -57,6 +59,7 @@ struct CreateParams {
     list: Option<String>,
     #[serde(default)]
     due_ms: Option<i64>,
+    remind_before_ms: Option<i64>,
     #[serde(default)]
     tags: Vec<String>,
 }
@@ -91,8 +94,10 @@ struct UpdateParams {
     notes: Option<String>,
     #[serde(default)]
     list: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable_patch")]
     due_ms: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "nullable_patch")]
+    remind_before_ms: Option<Option<i64>>,
     #[serde(default)]
     tags: Option<Vec<String>>,
     #[serde(default)]
@@ -104,6 +109,19 @@ struct DoneParams {
     id: String,
     #[serde(default)]
     done: Option<bool>,
+}
+
+fn nullable_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(deserializer).map(Some)
+}
+
+fn validate_lead(lead: Option<i64>) -> Result<(), String> {
+    if lead.is_some_and(|lead| !(0..=30 * 86_400_000).contains(&lead)) {
+        return Err("params.remind_before_ms must be between 0 and 30 days in milliseconds".into());
+    }
+    Ok(())
 }
 
 fn check_size(field: &str, value: &str, max: usize) -> Result<(), String> {
@@ -166,11 +184,16 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                     return Err("params.due_ms must be >=0".into());
                 }
             }
+            validate_lead(p.remind_before_ms)?;
+            if p.remind_before_ms.is_some() && p.due_ms.is_none() {
+                return Err("remind_before_ms requires due_ms".into());
+            }
             Ok(TasksRequest::Create {
                 title,
                 notes: p.notes,
                 list,
                 due_ms: p.due_ms,
+                remind_before_ms: p.remind_before_ms,
                 tags: sanitize_tags(&p.tags)?,
             })
         }
@@ -243,11 +266,12 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                 && p.notes.is_none()
                 && p.list.is_none()
                 && p.due_ms.is_none()
+                && p.remind_before_ms.is_none()
                 && p.tags.is_none()
                 && p.done.is_none()
             {
                 return Err(
-                    "task_update requires at least one of title, notes, list, due_ms, tags, done"
+                    "task_update requires at least one of title, notes, list, due_ms, remind_before_ms, tags, done"
                         .into(),
                 );
             }
@@ -271,6 +295,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                     return Err("params.due_ms must be >=0".into());
                 }
             }
+            validate_lead(p.remind_before_ms.flatten())?;
             let tags = match p.tags {
                 Some(raw) => Some(sanitize_tags(&raw)?),
                 None => None,
@@ -283,6 +308,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                 notes: p.notes,
                 list,
                 due_ms: p.due_ms,
+                remind_before_ms: p.remind_before_ms,
                 tags,
                 done: p.done,
             })

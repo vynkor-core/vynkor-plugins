@@ -43,6 +43,11 @@ actions, state persisted in `database`). Shipped as v0.1.0 — see README.md.
   **shipped (v0.1.0, 2026-08-26)**.
 - **Streaming steps** — **shipped in 0.1.1** as `plugin.agent.step`.
 
+## Implemented (unreleased)
+
+- Exact repeated facts within a session share a stable ID. Recall suppresses
+  duplicate text across sessions and legacy entries. Existing rows are unchanged.
+
 ## Known issues
 
 - **`status` action name collision — resolved (STAT-01).** Nine plugins

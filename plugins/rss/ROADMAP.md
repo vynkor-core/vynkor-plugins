@@ -4,10 +4,12 @@
 > file holds the plugin-level backlog. **STAT-01** (rename a bare `status`
 > action to `<slug>_status`) applies wherever this plugin declares `status`.
 
+## Implemented (unreleased)
+
+- Batch read state by ID list or feed with an exclusive time cutoff.
+
 ## Next
 
-- **Batch read state** — `rss_mark_read {ids[]}` / `{feed_id, before_ms}`;
-  the digest playbook currently spends one agent step per article.
 - **Background refresh** — optional `RSS_PLUGIN_REFRESH_SECS` loop with
   `plugin.rss.new_articles {feed_id, count}` events (today: pull-only,
   scheduled through `scheduler` → `rss_fetch_all`).

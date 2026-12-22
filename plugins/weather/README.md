@@ -55,3 +55,8 @@ without the agent having to know where you are.
 ## Testing
 
 `cargo test` — unit tests for `lat/lon` validation, e2e against fake kernel (UnixStream::pair handshake, fake `network` returning fixture JSON, asserts normalized output and that `http_request` hit `api.open-meteo.com`). No live network.
+
+Both actions accept `units` (`metric` by default or `imperial` for °F, mph
+and inches). The English `summary` describes current conditions or the first
+forecast day and is null when required data or a known weather code is absent.
+`weather_now` returns `current_units` alongside the legacy `hourly_units` alias.

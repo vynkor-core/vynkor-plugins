@@ -17,6 +17,7 @@
       "input": {
         "type": "object",
         "properties": {
+          "bucket_ms": { "type": "integer", "minimum": 1, "description": "Group numeric signals into epoch-aligned min/avg/max buckets." },
           "from_ms": { "type": "integer", "description": "Inclusive lower bound (unix ms). Optional." },
           "to_ms": { "type": "integer", "description": "Inclusive upper bound (unix ms). Optional." },
           "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 },
@@ -27,10 +28,11 @@
       "output": {
         "type": "object",
         "properties": {
+          "buckets": { "type": "array", "items": { "type": "object", "required": ["timestamp_ms", "count", "metrics"] } },
           "samples": { "type": "array", "items": { "$ref": "#/$defs/sample" } },
           "total": { "type": "integer" }
         },
-        "required": ["samples", "total"],
+        "required": ["total"], "oneOf": [{"required":["samples"]},{"required":["buckets"]}],
         "additionalProperties": false
       }
     },

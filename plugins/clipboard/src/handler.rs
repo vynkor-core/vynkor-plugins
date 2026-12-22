@@ -38,13 +38,7 @@ pub async fn handle_read(
     cfg: &Config,
     session: Session,
 ) -> Result<Value, String> {
-    if cfg.provider_pref == crate::providers::ProviderPref::X11 {
-        return read_session(runner, cfg, Session::X11).await;
-    }
-    if cfg.provider_pref == crate::providers::ProviderPref::Wayland {
-        return read_session(runner, cfg, Session::Wayland).await;
-    }
-    read_session(runner, cfg, session).await
+    read_session(runner, cfg, cfg.provider_pref.session(session)).await
 }
 
 async fn read_session(
@@ -55,7 +49,10 @@ async fn read_session(
     let chain = read_chain(session);
     let mut tried: Vec<&'static str> = Vec::new();
     for inv in &chain {
-        match runner.run(inv.bin, &inv.args, None, cfg.timeout_ms).await {
+        match runner
+            .run(inv.bin, &inv.args, None, cfg.timeout_ms, cfg.max_bytes)
+            .await
+        {
             Ok(bytes) => {
                 if bytes.len() > cfg.max_bytes {
                     return Err(format!(
@@ -104,16 +101,12 @@ pub async fn handle_write(
         ));
     }
 
-    let chain = write_chain(match cfg.provider_pref {
-        crate::providers::ProviderPref::X11 => Session::X11,
-        crate::providers::ProviderPref::Wayland => Session::Wayland,
-        crate::providers::ProviderPref::Auto => session,
-    });
+    let chain = write_chain(cfg.provider_pref.session(session));
     let mut tried: Vec<&'static str> = Vec::new();
     for inv in &chain {
         let payload = if inv.stdin { Some(text) } else { None };
         match runner
-            .run(inv.bin, &inv.args, payload, cfg.timeout_ms)
+            .run(inv.bin, &inv.args, payload, cfg.timeout_ms, cfg.max_bytes)
             .await
         {
             Ok(_) => return Ok(json!({ "ok": true, "provider": inv.bin, "bytes": text.len() })),
