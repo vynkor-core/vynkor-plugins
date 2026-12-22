@@ -648,23 +648,30 @@ mod tests {
         assert_eq!(argv, vec!["--flag", "extra"]);
     }
 
+    /// `resolve_launch_command` refuses a terminal that is not on PATH, and CI
+    /// runners ship none of them. Stubs are put in front of PATH once and stay:
+    /// restoring it would pull them away from a test running in parallel.
+    fn stub_terminals() {
+        use std::os::unix::fs::PermissionsExt;
+        static STUBS: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        STUBS.get_or_init(|| {
+            let stubs = tempfile::tempdir().unwrap();
+            for name in ["tmux", "kitty", "alacritty", "ghostty"] {
+                let p = stubs.path().join(name);
+                std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let old_path = std::env::var_os("PATH").unwrap_or_default();
+            let mut dirs = vec![stubs.path().to_path_buf()];
+            dirs.extend(std::env::split_paths(&old_path));
+            std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+            stubs
+        });
+    }
+
     #[test]
     fn resolve_terminal_providers() {
-        // Hermetic: resolve_launch_command refuses a terminal whose binary is
-        // not on PATH, and CI runners ship none of kitty/alacritty/ghostty.
-        // Prepend a dir of stub executables instead of relying on the host.
-        use std::os::unix::fs::PermissionsExt;
-        let stubs = tempfile::tempdir().unwrap();
-        for name in ["tmux", "kitty", "alacritty", "ghostty"] {
-            let p = stubs.path().join(name);
-            std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let old_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut dirs = vec![stubs.path().to_path_buf()];
-        dirs.extend(std::env::split_paths(&old_path));
-        std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
-
+        stub_terminals();
         let base = Config {
             desktop_dirs: vec![],
             steam_roots: vec![],
@@ -700,11 +707,11 @@ mod tests {
                 argv
             );
         }
-        std::env::set_var("PATH", old_path);
     }
 
     #[test]
     fn resolve_desktop_terminal_wrapped_with_tmux() {
+        stub_terminals();
         let cfg = Config {
             desktop_dirs: vec![],
             steam_roots: vec![],
