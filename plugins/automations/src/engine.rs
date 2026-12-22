@@ -705,6 +705,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dry_run_and_dispatch_both_respect_active_between() {
+        use chrono::Timelike;
+        let (kernel, engine) = engine(&["plugin.uptime.*"]);
+        let now = chrono::DateTime::from_timestamp_millis(store::now_ms()).unwrap();
+        let opposite_hour = (now.hour() + 12) % 24;
+        call(&engine, "rule_set", json!({
+            "trigger": {"event_type": "plugin.uptime.check_failed"},
+            "action": {"target_action": "notify_send", "params_json": {"message": "Check failed"}},
+            "active_between": {
+                "start": format!("{opposite_hour:02}:00"),
+                "end": format!("{opposite_hour:02}:30"),
+                "timezone": "UTC"
+            }
+        })).await.unwrap();
+        let preview = call(&engine, "rule_test", json!({"id": "1", "payload": {}}))
+            .await
+            .unwrap();
+        assert_eq!(preview["time_window_ok"], false);
+        assert_eq!(preview["would_fire"], false);
+        assert_eq!(
+            engine
+                .on_event("plugin.uptime.check_failed", &json!({}))
+                .await,
+            0
+        );
+        assert!(kernel.dispatched().is_empty());
+    }
+
+    #[tokio::test]
     async fn rule_test_is_a_dry_run() {
         let (k, e) = engine(&["plugin.uptime.*"]);
         call(&e, "rule_set", json!({
