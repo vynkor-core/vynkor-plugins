@@ -1021,7 +1021,7 @@ async fn await_confirmation(rpc: &Rpc, config: &Config, goal_id: &str) -> Result
             let _ = rpc
                 .call(
                     "goal_resume",
-                    json!({ "id": goal_id, "approve": false }),
+                    json!({ "id": goal_id, "approve": false, "approval_step": doc["approval_step"] }),
                     config.timeout_ms,
                 )
                 .await;

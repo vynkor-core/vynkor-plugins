@@ -21,17 +21,22 @@
 //! and confirmation-marked tools halt the goal until an approved resume —
 //! see `src/tools.rs`.
 
+pub mod canned;
+pub mod dedupe;
 pub mod discovery;
 pub mod engine;
 pub mod llm;
 pub mod memory;
+pub mod param_usage;
 pub mod recall;
 pub mod request;
 pub mod routines;
 pub mod running;
+pub mod selfcheck;
 pub mod sessions;
 pub mod smalltalk;
 pub mod store;
+pub mod templates;
 pub mod tools;
 pub mod watchdog;
 
@@ -69,6 +74,13 @@ pub struct Config {
     pub embed_timeout_ms: u32,
     /// Goals running now, for `goal_cancel`.
     pub running: running::Running,
+    /// Recent submissions, for the double-submit guard.
+    pub recent: dedupe::Recent,
+    /// Double-submit window (`AGENT_PLUGIN_DEDUPE_MS`; 0 = off, the default
+    /// for a hand-built config; 5000 when read from the environment).
+    pub dedupe_window_ms: i64,
+    /// Answer templates by tool name (`AGENT_PLUGIN_ANSWER_TEMPLATES`).
+    pub templates: std::sync::Arc<std::collections::BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -84,6 +96,9 @@ impl Default for Config {
             recall_budget_ms: 150,
             embed_timeout_ms: 5000,
             running: running::Running::default(),
+            recent: dedupe::Recent::default(),
+            dedupe_window_ms: 0,
+            templates: Default::default(),
         }
     }
 }
@@ -144,6 +159,9 @@ impl Config {
             recall_budget_ms,
             embed_timeout_ms,
             running: d.running,
+            recent: d.recent,
+            dedupe_window_ms: dedupe::window_ms(),
+            templates: std::sync::Arc::new(templates::load()),
         }
     }
 }
@@ -343,11 +361,27 @@ async fn start_goal(
     caller: &str,
     params: GoalStartParams,
 ) -> Result<ActionResult, String> {
-    let catalog = Catalog::load_with_discovery(rpc).await?;
     let id = db.next_id().await?.to_string();
+    let dedupe_key = dedupe::key(
+        caller,
+        params.session_id.as_deref(),
+        params.source.as_deref(),
+        &params.goal,
+    );
+    if let Some(first) =
+        config
+            .recent
+            .claim(&dedupe_key, &id, store::now_ms(), config.dedupe_window_ms)
+    {
+        if let Some(reply) = join_goal(db, &first, params.background).await? {
+            eprintln!("[agent] duplicate of goal {first} within the dedupe window; joined it");
+            return Ok(reply);
+        }
+    }
+    let catalog = Catalog::load_with_discovery(rpc).await?;
     // Registered before session resolve: a cancel that lands meanwhile is
     // kept as a permit and stops the engine on its first await.
-    let guard = config.running.register(&id, params.cancel_key.clone());
+    let guard = config.running.register(&id, params.cancel_key.clone())?;
     let now = store::now_ms();
     let llm = build_plan(&params);
 
@@ -396,6 +430,11 @@ async fn start_goal(
         pending_tool: String::new(),
         pending_params: Value::Null,
         native_tools_disabled: false,
+        native_tools: None,
+        fallback_catalog: None,
+        replay_before_step: None,
+        pending_calls: Default::default(),
+        checkpoint: store::Checkpoint::Unknown,
         llm,
         max_steps: if params.max_steps == 0 {
             std::env::var("AGENT_PLUGIN_MAX_STEPS")
@@ -445,6 +484,36 @@ async fn start_goal(
     ok(summary(&doc), Some(changed(&doc.status, &doc.id)))
 }
 
+/// Answer a duplicate submission with the goal it duplicates: at once for a
+/// background start, else once that goal leaves `running` (up to
+/// [`JOIN_WAIT_MS`]). `None` when the first goal never got persisted, so the
+/// duplicate runs on its own rather than hang.
+async fn join_goal(db: &Db, id: &str, background: bool) -> Result<Option<ActionResult>, String> {
+    let started = std::time::Instant::now();
+    loop {
+        match db.get(id).await? {
+            Some(doc) if background || doc.status != store::STATUS_RUNNING => {
+                return ok(summary(&doc), None).map(Some);
+            }
+            None if started.elapsed().as_millis() as u64 > JOIN_PERSIST_WAIT_MS => {
+                return Ok(None);
+            }
+            _ if started.elapsed().as_millis() as u64 > JOIN_WAIT_MS => {
+                return match db.get(id).await? {
+                    Some(doc) => ok(summary(&doc), None).map(Some),
+                    None => Ok(None),
+                };
+            }
+            _ => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+        }
+    }
+}
+
+/// How long a duplicate waits for the first goal to finish.
+const JOIN_WAIT_MS: u64 = 180_000;
+/// How long a duplicate waits for the first goal to be persisted at all.
+const JOIN_PERSIST_WAIT_MS: u64 = 5_000;
+
 /// Best-effort retention: bound the store so it doesn't grow forever.
 /// No-op unless the operator opted in via AGENT_PLUGIN_GOAL_RETENTION_LIMIT
 /// (store::retention_limit()); a prune failure never fails a goal.
@@ -487,7 +556,6 @@ async fn run_and_record(
             _ = stop.notified() => None,
         }
     };
-    drop(guard);
     let Some(result) = outcome else {
         // Cancelled: the engine future is dropped mid-step; an in-flight
         // tool call finishes on its plugin but its result is discarded.
@@ -519,11 +587,30 @@ async fn resume_goal(
     config: &Config,
     id: &str,
     approve: bool,
+    approval_step: Option<u32>,
 ) -> Result<ActionResult, String> {
+    let guard = config.running.register(id, None)?;
     let mut doc = db
         .get(id)
         .await?
         .ok_or_else(|| format!("goal not found: {id}"))?;
+    if doc.status == store::STATUS_RUNNING && approve && approval_step.is_none() {
+        if doc.checkpoint != store::Checkpoint::Replayable {
+            return Err(format!("goal {id} has no safe restart checkpoint; reconcile any in-flight tool before starting a new goal"));
+        }
+        let catalog = Catalog::load_with_discovery(rpc).await?;
+        run_and_record(
+            db,
+            rpc,
+            config,
+            &catalog,
+            &mut doc,
+            engine::Entry::Recovered,
+            guard,
+        )
+        .await?;
+        return ok(summary(&doc), Some(changed(&doc.status, &doc.id)));
+    }
     if doc.status != store::STATUS_NEEDS_CONFIRMATION {
         return Err(format!(
             "goal \"{id}\" is not awaiting confirmation (status: {})",
@@ -531,6 +618,7 @@ async fn resume_goal(
         ));
     }
 
+    doc.check_approval_step(approval_step)?;
     if !approve {
         let tool = doc.pending_tool.clone();
         doc.status = store::STATUS_DECLINED.to_string();
@@ -547,7 +635,6 @@ async fn resume_goal(
         return ok(summary(&doc), Some(changed(&doc.status, &doc.id)));
     }
 
-    let guard = config.running.register(&doc.id, None);
     let catalog = Catalog::load_with_discovery(rpc).await?;
     run_and_record(
         db,
@@ -572,6 +659,7 @@ fn summary(doc: &GoalDoc) -> Value {
         "error": doc.error,
         "steps": doc.steps,
         "pending_tool": doc.pending_tool,
+        "approval_step": doc.approval_step(),
         "max_steps": doc.max_steps,
         "session_id": doc.session_id,
     })
@@ -589,9 +677,11 @@ pub async fn handle_action(
     params_json: &[u8],
 ) -> Result<ActionResult, String> {
     if action == "agent_status" {
-        let data = serde_json::to_vec(
-            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
-        )
+        let data = serde_json::to_vec(&serde_json::json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "warnings": selfcheck::warnings(),
+        }))
         .map_err(|e| format!("failed to encode response: {e}"))?;
         return Ok(ActionResult { data, event: None });
     }
@@ -602,7 +692,9 @@ pub async fn handle_action(
         AgentRequest::GoalGet { id } => match db.get(&id).await? {
             Some(mut doc) => {
                 sessions::redact_goal(&mut doc);
-                ok(json!({"found": true, "goal": doc}), None)
+                let mut view = json!(doc);
+                view["approval_step"] = json!(doc.approval_step());
+                ok(json!({"found": true, "goal": view}), None)
             }
             None => ok(json!({"found": false, "goal": null}), None),
         },
@@ -610,9 +702,11 @@ pub async fn handle_action(
             let goals = db.list_summaries(limit).await?;
             ok(json!({"total": goals.len(), "goals": goals}), None)
         }
-        AgentRequest::GoalResume { id, approve } => {
-            resume_goal(&db, &rpc, config, &id, approve).await
-        }
+        AgentRequest::GoalResume {
+            id,
+            approve,
+            approval_step,
+        } => resume_goal(&db, &rpc, config, &id, approve, approval_step).await,
         AgentRequest::ToolsList => {
             let catalog = Catalog::load_with_discovery(&rpc).await?;
             ok(

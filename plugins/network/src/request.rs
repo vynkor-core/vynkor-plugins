@@ -115,9 +115,7 @@ pub struct HttpRequestParams {
     pub max_redirects: usize,
 }
 
-const ALLOWED_METHODS: &[&str] = &[
-    "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS",
-];
+const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 
 /// Parse and validate `params_json` for the `http_request` action.
 /// Returns a human-readable error message on any validation failure —
@@ -142,8 +140,7 @@ pub fn parse_request(params_json: &[u8]) -> Result<HttpRequestParams, String> {
         max_redirects: Option<usize>,
     }
 
-    let raw: Raw =
-        serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
 
     let method = raw.method.ok_or("missing required field: method")?;
     let method = method.to_uppercase();
@@ -190,7 +187,10 @@ pub fn parse_request(params_json: &[u8]) -> Result<HttpRequestParams, String> {
         }
     }
 
-    let timeout_ms = raw.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS);
+    let timeout_ms = raw
+        .timeout_ms
+        .unwrap_or(DEFAULT_TIMEOUT_MS)
+        .min(MAX_TIMEOUT_MS);
     let max_retries = raw.max_retries.unwrap_or(0).min(MAX_RETRIES);
     let retry_backoff_ms = raw
         .retry_backoff_ms
@@ -210,7 +210,10 @@ pub fn parse_request(params_json: &[u8]) -> Result<HttpRequestParams, String> {
         max_retries,
         retry_backoff_ms,
         follow_redirects: raw.follow_redirects.unwrap_or(false),
-        max_redirects: raw.max_redirects.unwrap_or(MAX_REDIRECTS).min(MAX_REDIRECTS),
+        max_redirects: raw
+            .max_redirects
+            .unwrap_or(MAX_REDIRECTS)
+            .min(MAX_REDIRECTS),
     })
 }
 
@@ -275,8 +278,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_scheme() {
-        let err = parse_request(br#"{"method": "GET", "url": "file:///etc/passwd"}"#)
-            .unwrap_err();
+        let err = parse_request(br#"{"method": "GET", "url": "file:///etc/passwd"}"#).unwrap_err();
         assert!(err.contains("scheme"), "error was: {err}");
     }
 
@@ -317,21 +319,22 @@ mod tests {
 
     #[test]
     fn preserves_timeout_below_cap() {
-        let params = parse_request(
-            br#"{"method": "GET", "url": "https://example.com", "timeout_ms": 500}"#,
-        )
-        .unwrap();
+        let params =
+            parse_request(br#"{"method": "GET", "url": "https://example.com", "timeout_ms": 500}"#)
+                .unwrap();
         assert_eq!(params.timeout_ms, 500);
     }
 
     #[test]
     fn accepts_body_base64_alone() {
-        let params = parse_request(br#"{
+        let params = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "headers": {"Content-Type": "application/octet-stream"},
             "body_base64": "AAEC/w=="
-        }"#)
+        }"#,
+        )
         .unwrap();
         assert!(params.body.is_none());
         assert_eq!(params.body_base64.as_deref(), Some("AAEC/w=="));
@@ -339,12 +342,14 @@ mod tests {
 
     #[test]
     fn rejects_both_body_and_body_base64() {
-        let err = parse_request(br#"{
+        let err = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "body": "text",
             "body_base64": "AAEC/w=="
-        }"#)
+        }"#,
+        )
         .unwrap_err();
         assert!(err.contains("not both"), "error was: {err}");
     }
@@ -364,18 +369,16 @@ mod tests {
 
     #[test]
     fn defaults_to_no_retries() {
-        let params =
-            parse_request(br#"{"method": "GET", "url": "https://example.com"}"#).unwrap();
+        let params = parse_request(br#"{"method": "GET", "url": "https://example.com"}"#).unwrap();
         assert_eq!(params.max_retries, 0);
         assert_eq!(params.retry_backoff_ms, DEFAULT_RETRY_BACKOFF_MS);
     }
 
     #[test]
     fn clamps_max_retries_above_cap() {
-        let params = parse_request(
-            br#"{"method": "GET", "url": "https://example.com", "max_retries": 99}"#,
-        )
-        .unwrap();
+        let params =
+            parse_request(br#"{"method": "GET", "url": "https://example.com", "max_retries": 99}"#)
+                .unwrap();
         assert_eq!(params.max_retries, MAX_RETRIES);
     }
 
@@ -428,8 +431,7 @@ mod tests {
 
     #[test]
     fn defaults_max_redirects_to_cap() {
-        let params =
-            parse_request(br#"{"method": "GET", "url": "https://example.com"}"#).unwrap();
+        let params = parse_request(br#"{"method": "GET", "url": "https://example.com"}"#).unwrap();
         assert_eq!(params.max_redirects, MAX_REDIRECTS);
     }
 
@@ -453,8 +455,7 @@ mod tests {
 
     #[test]
     fn defaults_cache_and_cookies_off() {
-        let params = parse_request(br#"{"method": "GET", "url": "https://example.com"}"#)
-            .unwrap();
+        let params = parse_request(br#"{"method": "GET", "url": "https://example.com"}"#).unwrap();
         assert_eq!(params.cache_ttl_ms, 0);
         assert!(!params.use_cookies);
         assert!(params.multipart.is_none());
@@ -481,42 +482,62 @@ mod tests {
 
     #[test]
     fn rejects_multipart_with_body_and_body_base64() {
-        let err = parse_request(br#"{
+        let err = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "body": "text",
             "multipart": [{"name": "a", "value": "b"}]
-        }"#)
+        }"#,
+        )
         .unwrap_err();
-        assert!(err.contains("multipart is mutually exclusive"), "error was: {err}");
+        assert!(
+            err.contains("multipart is mutually exclusive"),
+            "error was: {err}"
+        );
 
-        let err = parse_request(br#"{
+        let err = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "body_base64": "AAEC/w==",
             "multipart": [{"name": "a", "value": "b"}]
-        }"#)
+        }"#,
+        )
         .unwrap_err();
-        assert!(err.contains("multipart is mutually exclusive"), "error was: {err}");
+        assert!(
+            err.contains("multipart is mutually exclusive"),
+            "error was: {err}"
+        );
     }
 
     #[test]
     fn rejects_part_with_both_or_neither_value_and_file() {
-        let err = parse_request(br#"{
+        let err = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "multipart": [{"name": "a", "value": "b", "file_base64": "AA=="}]
-        }"#)
+        }"#,
+        )
         .unwrap_err();
-        assert!(err.contains("both value and file_base64"), "error was: {err}");
+        assert!(
+            err.contains("both value and file_base64"),
+            "error was: {err}"
+        );
 
-        let err = parse_request(br#"{
+        let err = parse_request(
+            br#"{
             "method": "POST",
             "url": "https://example.com/upload",
             "multipart": [{"name": "a"}]
-        }"#)
+        }"#,
+        )
         .unwrap_err();
-        assert!(err.contains("exactly one of value or file_base64"), "error was: {err}");
+        assert!(
+            err.contains("exactly one of value or file_base64"),
+            "error was: {err}"
+        );
     }
 
     #[test]
@@ -557,12 +578,14 @@ mod tests {
 
     #[test]
     fn parses_cache_ttl_and_cookies() {
-        let params = parse_request(br#"{
+        let params = parse_request(
+            br#"{
             "method": "GET",
             "url": "https://example.com",
             "cache_ttl_ms": 5000,
             "use_cookies": true
-        }"#)
+        }"#,
+        )
         .unwrap();
         assert_eq!(params.cache_ttl_ms, 5000);
         assert!(params.use_cookies);

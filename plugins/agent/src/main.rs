@@ -120,6 +120,12 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<Envelope>(64);
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<ProxyMsg>(64);
     let rpc = Rpc::new(rpc_tx);
+    tokio::spawn(agent_plugin::selfcheck::run(rpc.clone()));
+    {
+        let rpc = rpc.clone();
+        let timeout = config.db_timeout_ms;
+        tokio::spawn(async move { agent_plugin::param_usage::load(&rpc, timeout).await });
+    }
     if agent_plugin::routines::enabled() {
         tokio::spawn(agent_plugin::routine_mining_loop(
             rpc.clone(),
@@ -816,7 +822,9 @@ mod tests {
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client, config).await;
+            if let Err(error) = serve(plugin_client, config).await {
+                panic!("agent test server: {error}");
+            }
         });
 
         let (tx, rx) = mpsc::channel::<Cmd>(32);
@@ -1104,6 +1112,61 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         None
+    }
+
+    #[tokio::test]
+    async fn double_submit_joins_the_first_goal() {
+        let shim = start_plugin(Config {
+            dedupe_window_ms: 5_000,
+            ..Config::default()
+        })
+        .await;
+        shim.push_ai_reply("Done once.").await;
+        let goal = serde_json::json!({"goal": "check the thing", "session_id": "s-dup"});
+        let (a, b) = tokio::join!(
+            shim.call("goal_start", goal.clone()),
+            shim.call("goal_start", goal.clone())
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a["id"], b["id"], "{a} / {b}");
+        assert_eq!(a["final_answer"], "Done once.");
+        assert_eq!(b["final_answer"], "Done once.");
+        assert_eq!(shim.ai_requests().await.len(), 1, "one goal, one LLM call");
+    }
+
+    #[tokio::test]
+    async fn answer_template_skips_the_phrasing_step() {
+        let mut templates = std::collections::BTreeMap::new();
+        templates.insert("notify_send".to_string(), "Готово: {ok}".to_string());
+        let config = Config {
+            templates: std::sync::Arc::new(templates),
+            ..Config::default()
+        };
+        let shim = start_plugin(config).await;
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "notify me"}))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "completed", "{res}");
+        assert_eq!(res["final_answer"], "Готово: да");
+        assert_eq!(shim.ai_requests().await.len(), 1, "no phrasing step");
+
+        // Two requests in one goal: the model must phrase it.
+        shim.push_ai_reply(r#"{"tool": "notify_send", "params": {"title": "hi"}}"#)
+            .await;
+        shim.push_ai_reply("Notified, and nothing else to do.")
+            .await;
+        let res = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "notify me and then check mail"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["final_answer"], "Notified, and nothing else to do.");
     }
 
     #[tokio::test]
@@ -1865,6 +1928,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_group_remains_paired_across_operator_approval() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply_value(serde_json::json!({
+            "content": "",
+            "tool_calls": [
+                {"id": "first", "name": "notify_send", "arguments_json": "{\"title\":\"first\"}"},
+                {"id": "second", "name": "fs_read", "arguments_json": "{\"path\":\"/tmp/mock\",\"purpose\":\"fixture\"}"}
+            ]
+        })).await;
+        shim.push_ai_reply("Done.").await;
+        let parked = shim
+            .call(
+                "goal_start",
+                serde_json::json!({"goal": "уведоми и прочитай файл /tmp/mock"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(parked["status"], "needs_confirmation");
+        assert_eq!(shim.dispatched().await.len(), 1);
+        let resume = serde_json::json!({"id": parked["id"], "approve": true});
+        let done = shim.call("goal_resume", resume.clone()).await.unwrap();
+        assert_eq!(done["status"], "completed");
+        assert!(shim.call("goal_resume", resume).await.is_err());
+        assert_eq!(shim.dispatched().await.len(), 2);
+        let requests = shim.ai_requests().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+        let before = requests[0]["messages"].as_array().unwrap();
+        let after = requests[1]["messages"].as_array().unwrap();
+        assert_eq!(before, &after[..before.len()]);
+        assert_eq!(
+            after[before.len()]["tool_calls"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(after[before.len() + 1]["tool_call_id"], "first");
+        assert_eq!(after[before.len() + 2]["tool_call_id"], "second");
+        assert_eq!(after[before.len() + 2]["role"], "tool");
+    }
+
+    #[tokio::test]
+    async fn native_to_text_fallback_does_not_dispatch_the_same_call_twice() {
+        let shim = start_plugin(Config::default()).await;
+        shim.push_ai_reply_value(serde_json::json!({
+            "content": "",
+            "tool_calls": [{"id":"sent","name":"notify_send","arguments_json":"{\"title\":\"once\"}"}]
+        })).await;
+        shim.push_ai_failure("native provider unavailable").await;
+        shim.push_ai_reply(r#"{"tool":"notify_send","params":{"title":"once"}}"#)
+            .await;
+        shim.push_ai_reply("Done.").await;
+        let result = shim
+            .call("goal_start", serde_json::json!({"goal":"notify once"}))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "completed");
+        assert_eq!(shim.dispatched().await.len(), 1);
+        let requests = shim.ai_requests().await;
+        assert_eq!(requests[1]["request_group"], requests[2]["request_group"]);
+        assert_eq!(requests[2]["fallback_reason"], "native_failed");
+        assert!(requests[2]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|msg| msg["role"] != "tool"));
+        assert!(requests[3]["messages"]
+            .to_string()
+            .contains("already attempted before recovery or fallback"));
+    }
+
+    #[tokio::test]
     async fn chat_completion_receives_native_tools_param() {
         let shim = start_plugin(Config::default()).await;
         shim.push_ai_reply("All done.").await;
@@ -1882,7 +2015,8 @@ mod tests {
             .expect("tools param missing");
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         // Dynamic catalog: no file words in the goal, so fs_* is filtered out.
-        assert_eq!(names, vec!["notify_send", "secret_get", "ping_a", "ping_b"]);
+        // Sorted by name: a stable wire order keeps the prompt-cache prefix.
+        assert_eq!(names, vec!["notify_send", "ping_a", "ping_b", "secret_get"]);
         assert_eq!(tools[0]["input_schema"]["type"], "object");
     }
 
@@ -2136,6 +2270,21 @@ mod tests {
             !seed.contains("EXACTLY ONE JSON object"),
             "tool protocol leaked: {seed}"
         );
+
+        // Canned replies: the same kind of goal, answered with no LLM call.
+        std::env::set_var(agent_plugin::canned::CANNED_ENV, "on");
+        let res = shim
+            .call("goal_start", serde_json::json!({"goal": "спасибо!"}))
+            .await
+            .unwrap();
+        std::env::remove_var(agent_plugin::canned::CANNED_ENV);
+        assert_eq!(res["status"], "completed", "{res}");
+        let answer = res["final_answer"].as_str().unwrap();
+        assert!(
+            ["Пожалуйста!", "Обращайся.", "Всегда рад."].contains(&answer),
+            "{answer}"
+        );
+        assert_eq!(shim.ai_requests().await.len(), 1, "no new LLM call");
     }
 
     #[tokio::test]

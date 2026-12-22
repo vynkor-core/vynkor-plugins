@@ -78,6 +78,7 @@ fn manifest() -> PluginManifest {
             "refresh_models".to_string(),
             "usage_stats".to_string(),
             "ai_status".to_string(),
+            "usage_goal_cost".to_string(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
@@ -136,6 +137,7 @@ async fn handle_action_request(
         "list_models" => handler::handle_list_models(db),
         "list_agents" => handler::handle_list_agents(db),
         "usage_stats" => handler::handle_usage_stats(db),
+        "usage_goal_cost" => handler::handle_goal_cost(db, &req.params_json),
         "refresh_models" => handler::handle_refresh_models(caller, db, &cfg.discovery).await,
         other => {
             return Envelope {

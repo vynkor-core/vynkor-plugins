@@ -42,22 +42,24 @@ impl Drop for Guard {
 }
 
 impl Running {
-    pub fn register(&self, id: &str, cancel_key: Option<String>) -> Guard {
+    pub fn register(&self, id: &str, cancel_key: Option<String>) -> Result<Guard, String> {
         let stop = Arc::new(Notify::new());
-        if let Ok(mut m) = self.0.lock() {
-            m.insert(
-                id.to_string(),
-                Entry {
-                    cancel_key,
-                    stop: Arc::clone(&stop),
-                },
-            );
+        let mut entries = self.0.lock().map_err(|_| "goal registry unavailable")?;
+        if entries.contains_key(id) {
+            return Err(format!("goal {id} is already being processed"));
         }
-        Guard {
+        entries.insert(
+            id.to_string(),
+            Entry {
+                cancel_key,
+                stop: Arc::clone(&stop),
+            },
+        );
+        Ok(Guard {
             running: self.clone(),
             id: id.to_string(),
             stop,
-        }
+        })
     }
 
     /// Wake every running goal matching `id` or `cancel_key`; returns their ids.
@@ -90,7 +92,7 @@ mod tests {
     #[tokio::test]
     async fn cancel_by_key_wakes_and_drop_unregisters() {
         let r = Running::default();
-        let g = r.register("7", Some("k1".into()));
+        let g = r.register("7", Some("k1".into())).unwrap();
         assert_eq!(r.cancel(None, Some("k1")), vec!["7".to_string()]);
         // permit stored: resolves immediately
         tokio::time::timeout(std::time::Duration::from_millis(100), g.stop.notified())
@@ -103,7 +105,7 @@ mod tests {
     #[test]
     fn unknown_key_or_id_cancels_nothing() {
         let r = Running::default();
-        let _g = r.register("1", None);
+        let _g = r.register("1", None).unwrap();
         assert!(r.cancel(None, Some("nope")).is_empty());
         assert!(r.cancel(Some("2"), None).is_empty());
         assert!(r.cancel(None, None).is_empty());
