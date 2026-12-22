@@ -107,3 +107,9 @@ chunks arrive addressed to the peer with correct codec/rate/stream_id,
 stop flushes `end_of_stream`, natural recorder EOF terminates the stream,
 replace-on-start reports `replaced`. CI never touches real audio hardware
 (recorders are injected fakes).
+
+## macOS
+
+The recorder is `coreaudio`: an AudioQueue inside the plugin, because macOS has
+no command-line recorder. The device is a UID or a name as shown in System
+Settings. Needs the Microphone permission for Vynkor.

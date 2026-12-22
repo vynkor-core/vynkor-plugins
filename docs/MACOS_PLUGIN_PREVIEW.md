@@ -12,7 +12,7 @@ Linux registry and version paths stay unchanged.
 | Local AI and chats | secrets, database, network, ai, vector-db, agent, chats | Install the base set, configure an AI provider, send a chat, restart, check the history and update a plugin. |
 | Tasks and reminders | scheduler, tasks, notify | Create and move a reminder, quit and reopen before it fires, check both notification permission and inbox. Test completion before the deadline. |
 | First desktop providers | clipboard, launcher, filesystem | Use Desktop launched from Finder. Copy multiline text from TextEdit, launch an app by bundle ID, then move an allowlisted file to Trash and restore it from Finder. |
-| Other system tools | system, metrics, sound, hotkey, window, capture, input, connectivity | Per-capability platform audit. Ship only after native tests and document any missing operations. |
+| Voice and desktop tools | system, metrics, sound, mic, hotkey, window, a11y, capture, input, connectivity, presence, media, browser | The "macOS" section of each README lists the limits. Grant, refuse and revoke each permission from Desktop, then call the actions. |
 | Other plugins | All plugins outside the preview set | Verify dependencies, permissions and live behavior before adding them to the native registry. |
 
 ## Release layout

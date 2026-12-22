@@ -7,8 +7,9 @@ out=$1
 [[ ! -e "$out" ]] || { printf 'Output directory already exists.\n' >&2; exit 1; }
 
 # Keep the seven Desktop onboarding plugins and the reminder chain together.
-# The remaining packages are optional P1 providers.
-plugins=(secrets database network ai vector-db agent chats scheduler tasks notify clipboard launcher filesystem)
+# The remaining packages are optional desktop providers.
+plugins=(secrets database network ai vector-db agent chats scheduler tasks notify clipboard launcher filesystem
+  system metrics sound mic hotkey window a11y capture input connectivity presence media browser)
 for plugin in "${plugins[@]}"; do
   manifest="$repo/plugins/$plugin/plugin.json"
   jq -e --arg p "$plugin" '.plugin_id == $p and (.binary | type == "string")' "$manifest" >/dev/null

@@ -35,3 +35,8 @@ confirmation. Focus the target with `window_focus` first.
 
 Permission: `PERMISSION_INPUT` (protocol 1.8, enum 22). It needs a kernel
 built against vynkor-wire with protocol 1.8.
+
+## macOS
+
+Keyboard and pointer events go through Core Graphics, with no extra tools.
+Needs the Accessibility permission for Vynkor (System Settings > Privacy & Security); without it the actions fail with a text that says so.

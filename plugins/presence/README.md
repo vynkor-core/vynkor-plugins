@@ -73,3 +73,7 @@ Needs `ip` from iproute2.
 
 - Bluetooth presence (paired phone in range through BlueZ) once kernels
   with `PERMISSION_BLUETOOTH` (protocol 1.8) are out.
+
+## macOS
+
+The neighbour table comes from `arp -an`; the rest works as on Linux.

@@ -59,3 +59,8 @@ Filtering precedes grouping. Pagination and total count nonempty intervals.
 Each bucket has an epoch-aligned start `timestamp_ms`, sample `count`, and
 `metrics` mapping numeric signals to `{min, avg, max, count}`. Missing values
 and boolean charging state are excluded.
+
+## macOS
+
+CPU load, memory and disk come from the system calls macOS has for them, the
+battery from `pmset`. The samples have the same fields as on Linux.

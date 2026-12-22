@@ -69,3 +69,8 @@ Errors: `ERR_BROWSER_NOT_CONNECTED`, `ERR_BROWSER_BAD_PARAMS`,
 
 Permission: `PERMISSION_BROWSER`. Runs under `sandbox: true` (the socket
 lives on the shared filesystem; the plugin needs no network).
+
+## macOS
+
+`browser` registers its native host in the Application Support folder of each
+supported browser.

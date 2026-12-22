@@ -106,3 +106,9 @@ v0.1. Manual backend is complete; the portal backend targets
 `xdg-desktop-portal` ≥ 1.7 with GlobalShortcuts (Hyprland, GNOME, KDE,
 wlroots portals). X11 `XGrabKey` fallback remains future work per root
 ROADMAP — X11 sessions can use compositor/inject wiring meanwhile.
+
+## macOS
+
+The backend is `carbon` (`RegisterEventHotKey`). It reports press and release,
+binds at run time and needs no permission. `SUPER` is ⌘ and `ALT` is ⌥. A
+combination another app already holds cannot be bound.

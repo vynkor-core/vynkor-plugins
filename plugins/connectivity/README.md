@@ -78,3 +78,13 @@ The plugin declares `PERMISSION_WIFI` and `PERMISSION_BLUETOOTH` (protocol
 system bus through the shared `vynkor-dbus-connect`, so it also connects
 under `sandbox: true`. NetworkManager's polkit rules decide what the user's
 session may change.
+
+## macOS
+
+Wi-Fi uses `networksetup` and CoreWLAN, Bluetooth uses `system_profiler` and
+IOBluetooth.
+
+- macOS hides network names from programs without the Location permission, so
+  names can be missing from a scan.
+- Bluetooth needs the Bluetooth permission for connecting and for the radio.
+- Searching for and pairing new Bluetooth devices is done in System Settings.
