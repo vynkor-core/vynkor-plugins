@@ -15,7 +15,7 @@ Three providers behind one normalized interface:
 | Provider | Where it runs | What it is |
 |---|---|---|
 | `sherpa` | **in-process** (local) | sherpa-onnx ONNX inference — Kokoro-82M and Piper voices, fully offline |
-| `openai` | cloud, via `network` | OpenAI TTS (`tts-1` / `tts-1-hd` / `gpt-4o-mini-tts`). OpenAI shuts down all three on 2027-01-06 with no replacement for this endpoint; after that `openai` is for compatible servers via `base_url` |
+| `openai-compatible` | your server, via `network` | any server with `POST /audio/speech`; `base_url` is required. OpenAI itself is refused: it shuts down its speech models on 2027-01-06, and the replacement speaks only the Realtime API. The old name `openai` still works with a `base_url` |
 | `elevenlabs` | cloud, via `network` | ElevenLabs TTS (multilingual v2) |
 
 Cloud providers route every request through the `network` plugin's
@@ -73,25 +73,26 @@ Request (`ActionRequest.params_json`):
 }
 ```
 
-- `provider` — `"sherpa"` | `"openai"` | `"elevenlabs"`. Required.
+- `provider` — `"sherpa"` | `"openai-compatible"` | `"elevenlabs"`. Required.
 - `text` — required, 1..=4000 chars.
 - `voice` — required. `sherpa`: Kokoro name (`af_heart`, ...) or `sid:N`;
-  `openai`: one of the documented voice ids; `elevenlabs`: your account's
-  voice id.
+  `openai-compatible`: a voice of that server; `elevenlabs`: your
+  account's voice id.
 - `api_key_env` — required for cloud providers. The env-var-style name is
   a lookup handle, never a literal key: `tts` reads it from the `secrets`
   plugin's vault first (under that exact name), then falls back to the
   process environment. Must be on the operator's
   `TTS_PLUGIN_ALLOWED_KEY_ENVS` allowlist. Ignored for `sherpa`.
 - `format` — optional. `sherpa`: `wav` (default) | `pcm` | `mp3`;
-  `openai`: `mp3` (default) | `wav` | `pcm` | `opus` | `aac` | `flac`;
+  `openai-compatible`: `mp3` (default) | `wav` | `pcm` | `opus` | `aac` | `flac`;
   `elevenlabs`: `mp3` (default) | `pcm` | `ulaw`.
 - `speed` — optional, `0.25`..=`4.0`, default `1.0`.
 - `timeout_ms` — optional, default/cap `60000`. Cloud requests are
   additionally capped at `network`'s own 30 s HTTP limit.
-- `base_url`, `model` — optional per-provider overrides (defaults:
-  `https://api.openai.com/v1` / `gpt-4o-mini-tts`,
-  `https://api.elevenlabs.io` / `eleven_multilingual_v2`).
+- `base_url` — required for `openai-compatible`; optional for `elevenlabs`
+  (default `https://api.elevenlabs.io`).
+- `model` — optional (defaults: `tts-1` for `openai-compatible`,
+  `eleven_multilingual_v2`).
 
 Response (`ActionResponse.data_json`) on success, normalized across all
 providers:
@@ -135,7 +136,7 @@ Returns the voices the provider exposes:
 
 - `sherpa` — real list from the loaded model (Kokoro names, plus `sid:N`
   for any extra speakers).
-- `openai` — the documented voice id list.
+- `openai-compatible` — rejected: the server has its own voices.
 - `elevenlabs` — rejected: voices are per-account; list them via the
   ElevenLabs dashboard or `GET /v1/voices`.
 

@@ -5,6 +5,11 @@ path, provider quirks/auth/voice handling in one place instead of every
 plugin rolling its own client. Local-first: a fully offline engine is the
 default, cloud providers are opt-in additions behind the same interface.
 
+> **0.1.5:** OpenAI itself is no longer a provider (its speech models shut
+> down on 2027-01-06). Where the text below says `openai`, read
+> `openai-compatible`: any server with `POST /audio/speech`, `base_url`
+> required.
+
 ## Decision: local in-process, cloud via `network`
 
 Two halves, two different mechanics:
