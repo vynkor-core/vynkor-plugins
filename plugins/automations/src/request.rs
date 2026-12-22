@@ -70,6 +70,7 @@ struct SetParams {
     requires_confirmation: bool,
     #[serde(default)]
     cooldown_ms: u64,
+    active_between: Option<crate::store::TimeWindow>,
 }
 
 fn default_true() -> bool {
@@ -191,6 +192,9 @@ pub fn parse_rule(body: Value) -> Result<RuleDoc, String> {
              actions[], requires_confirmation?, cooldown_ms?}}: {e}"
         )
     })?;
+    if let Some(window) = &p.active_between {
+        window.validate()?;
+    }
     let mut actions = p.actions;
     match (p.action, actions.is_empty()) {
         (Some(a), true) => actions.push(a),
@@ -216,6 +220,7 @@ pub fn parse_rule(body: Value) -> Result<RuleDoc, String> {
         action: None,
         requires_confirmation: p.requires_confirmation,
         cooldown_ms: p.cooldown_ms,
+        active_between: p.active_between,
         last_fired_ms: 0,
         last_error: String::new(),
         fire_count: 0,

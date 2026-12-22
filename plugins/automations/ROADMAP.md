@@ -20,8 +20,10 @@
   longer collide within one millisecond (a lost reply hung the call 30 s),
   on `vynkor-plugin-runtime`.
 
+## Implemented (unreleased)
+
+- Daily rule windows with IANA timezones and midnight support.
+
 ## Next
 
 - **Scenes / shared action lists** — reuse one action list across rules.
-- **Time windows** — `active_between` (e.g. 22:00–07:00) without a
-  scheduler pairing.

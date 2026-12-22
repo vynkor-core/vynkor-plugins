@@ -9,13 +9,13 @@ event deliveries; actions are kernel-routed action calls.
 
 | Action | Params | Result |
 |---|---|---|
-| `rule_set` | `{id?, name?, enabled=true, trigger{event_type}, conditions?[], any_conditions?[], action{target_action, params_json} \| actions[], requires_confirmation?, cooldown_ms?}` | `{id, stored, warning?}` |
+| `rule_set` | `{id?, name?, enabled=true, trigger{event_type}, conditions?[], any_conditions?[], action{target_action, params_json} \| actions[], requires_confirmation?, cooldown_ms?, active_between?}` | `{id, stored, warning?}` |
 | `rule_get` | `{id}` | `{found, rule?}` (no history) |
 | `rule_list` | `{}` | `{total, rules}` newest first, no history |
 | `rule_delete` | `{id}` | `{deleted}` |
 | `rule_enable` | `{id, enabled}` | `{id, enabled}` |
 | `rule_history` | `{id}` | `{id, fire_count, last_error, fires[]}` last 10, newest first |
-| `rule_test` | `{id \| rule, payload, event_type?}` | `{would_fire, trigger_matches, subscribed, enabled, conditions_hold, cooldown_ok, requires_confirmation, actions[{target_action, params \| error}]}` — dispatches nothing |
+| `rule_test` | `{id \| rule, payload, event_type?}` | `{would_fire, trigger_matches, subscribed, enabled, conditions_hold, cooldown_ok, time_window_ok, requires_confirmation, actions[{target_action, params \| error}]}` — dispatches nothing |
 | `automations_status` | — | `{ok, version}` — health check for `vyn status` |
 
 - **Trigger** — a kernel event type, or a family with `*`
@@ -93,3 +93,9 @@ Best-effort after every fire: `plugin.automations.triggered`
   trigger's source (e.g. a `telegram` message text is attacker-chosen).
 - `params_json` cap 32 KiB (64 KiB after templating); ≤200 rules; conditions are exact-equality only
   (no scripting surface).
+
+A daily rule window uses `"active_between": {"start":"22:00","end":"07:00","timezone":"Asia/Tashkent"}`.
+Start is inclusive and end is exclusive. Windows can span midnight and use
+the IANA zone's current UTC offset. This filters incoming events and does
+not schedule a run by itself. `rule_test` reports `time_window_ok` at the time
+of the test.

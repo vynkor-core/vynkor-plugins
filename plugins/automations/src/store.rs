@@ -159,6 +159,56 @@ pub struct FireRecord {
     pub error: String,
 }
 
+/// An inclusive start and exclusive end in local wall-clock time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeWindow {
+    pub start: String,
+    pub end: String,
+    pub timezone: String,
+}
+
+impl TimeWindow {
+    fn parsed(&self) -> Result<(chrono::NaiveTime, chrono::NaiveTime, chrono_tz::Tz), String> {
+        let parse = |value: &str| {
+            if value.len() != 5 {
+                return Err("active_between times must use HH:MM".into());
+            }
+            chrono::NaiveTime::parse_from_str(value, "%H:%M")
+                .map_err(|_| "active_between times must use HH:MM".to_string())
+        };
+        let start = parse(&self.start)?;
+        let end = parse(&self.end)?;
+        if start == end {
+            return Err("active_between start and end must differ".into());
+        }
+        let zone = self
+            .timezone
+            .parse()
+            .map_err(|_| "active_between requires an IANA timezone")?;
+        Ok((start, end, zone))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.parsed().map(|_| ())
+    }
+
+    fn contains(&self, now_ms: i64) -> bool {
+        let (Ok((start, end, zone)), Some(now)) = (
+            self.parsed(),
+            chrono::DateTime::from_timestamp_millis(now_ms),
+        ) else {
+            return false;
+        };
+        let local = now.with_timezone(&zone).time();
+        if start < end {
+            (start..end).contains(&local)
+        } else {
+            local >= start || local < end
+        }
+    }
+}
+
 /// One automation rule. Stored under `rule:<id>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuleDoc {
@@ -188,6 +238,8 @@ pub struct RuleDoc {
     /// Minimum ms between fires (`0` = fire on every matching event).
     #[serde(default)]
     pub cooldown_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_between: Option<TimeWindow>,
     #[serde(default)]
     pub last_fired_ms: i64,
     #[serde(default)]
@@ -216,6 +268,12 @@ impl RuleDoc {
         self.conditions.iter().all(|c| c.holds(payload))
             && (self.any_conditions.is_empty()
                 || self.any_conditions.iter().any(|c| c.holds(payload)))
+    }
+
+    pub fn time_window_ok(&self, now_ms: i64) -> bool {
+        self.active_between
+            .as_ref()
+            .is_none_or(|window| window.contains(now_ms))
     }
 
     /// Cooldown satisfied relative to `now_ms`?
@@ -435,4 +493,31 @@ mod tests {
         assert_eq!(r.history.len(), MAX_HISTORY);
         assert_eq!(r.history[0].at_ms, 5);
     }
+}
+
+#[test]
+fn active_window_uses_local_time_and_wraps_midnight() {
+    let window = TimeWindow {
+        start: "22:00".into(),
+        end: "07:00".into(),
+        timezone: "Asia/Tashkent".into(),
+    };
+    let midnight = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap();
+    let time = |hours: i64| midnight.timestamp_millis() + hours * 3_600_000;
+    assert!(window.contains(time(17)));
+    assert!(window.contains(time(23)));
+    assert!(!window.contains(time(26)));
+    assert!(!window.contains(time(16)));
+    assert!(TimeWindow {
+        timezone: "Invalid/Zone".into(),
+        ..window.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(TimeWindow {
+        start: "07:00".into(),
+        ..window
+    }
+    .validate()
+    .is_err());
 }
