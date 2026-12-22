@@ -281,3 +281,12 @@ for an hour) or an absolute future `until_ms`. Use `off: true` to end early.
 Focus survives restarts and expires automatically. Normal `notify_send`
 calls go to the silent inbox. Critical notifications still deliver.
 Explicit `push_send` calls retain their own delivery behavior.
+
+## macOS host preview
+
+The default provider on macOS is `macos`. When Desktop starts the host, the
+provider sends through its native notification helper. Use the menu's
+**Enable notifications** action to grant delivery permission. Standalone
+hosts can use the AppleScript notification backend in the logged-in desktop
+session. macOS controls urgency and timeout. Focus mode and the inbox still
+apply.

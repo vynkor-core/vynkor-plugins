@@ -52,7 +52,12 @@ pub struct NotifyParams {
 }
 
 fn default_provider() -> String {
-    "notify-send".to_string()
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "notify-send"
+    }
+    .to_owned()
 }
 
 /// Parameters for a `notify_list` action.
@@ -169,7 +174,7 @@ mod tests {
     #[test]
     fn defaults_apply_when_optional_fields_omitted() {
         let p = params(r#"{"message":"hi"}"#).unwrap();
-        assert_eq!(p.provider, "notify-send");
+        assert_eq!(p.provider, default_provider());
         assert_eq!(p.title, "");
         assert_eq!(p.urgency, None);
         assert_eq!(p.timeout_ms, None);

@@ -21,7 +21,7 @@
   "actions": [
     {
       "name": "notify_send",
-      "description": "Send an alert to the user right now: desktop popup (notify-send, default), a wall broadcast to every logged-in terminal, or a spoken announcement (espeak); message required. silent:true stores it in the inbox without showing it (retrieve later with notify_list); speak:true additionally synthesizes and plays audio via the tts plugin, best-effort.",
+      "description": "Send an alert to the user right now: desktop popup (notify-send on Linux, macos on macOS), a wall broadcast to every logged-in terminal, or a spoken announcement (espeak); message required. silent:true stores it in the inbox without showing it (retrieve later with notify_list); speak:true additionally synthesizes and plays audio via the tts plugin, best-effort.",
       "risk": "low",
       "permission": "notify",
       "input": {
@@ -32,10 +32,10 @@
             "enum": [
               "notify-send",
               "wall",
-              "espeak"
+              "espeak",
+              "macos"
             ],
-            "default": "notify-send",
-            "description": "Delivery provider. notify-send: libnotify desktop notification; wall: broadcast to all logged-in terminals; espeak: spoken alert via espeak-ng (falls back to espeak). Ignored when silent is true."
+            "description": "Delivery provider. notify-send: libnotify desktop notification; wall: broadcast to all logged-in terminals; espeak: spoken alert via espeak-ng (falls back to espeak). macos: native notification in the current macOS session. Defaults to the current desktop backend. Ignored when silent is true."
           },
           "title": {
             "type": "string",

@@ -159,7 +159,7 @@ mod tests {
         let data = handle_notify_providers().unwrap();
         let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
         let arr = v.as_array().expect("expected a JSON array");
-        assert_eq!(arr.len(), 3);
+        assert_eq!(arr.len(), if cfg!(target_os = "macos") { 4 } else { 3 });
         for entry in arr {
             for key in ["id", "name", "available", "description"] {
                 assert!(
@@ -169,7 +169,9 @@ mod tests {
             }
         }
         let ids: Vec<&str> = arr.iter().map(|e| e["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, vec!["notify-send", "wall", "espeak"]);
+        assert_eq!(&ids[..3], ["notify-send", "wall", "espeak"]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(ids[3], "macos");
     }
 
     #[test]

@@ -1,0 +1,42 @@
+# macOS plugin preview
+
+The manual **macOS plugin preview** workflow builds two separate artifacts.
+Each artifact contains its own `registry.json` and `dist/` tree. The
+Linux registry and version paths stay unchanged.
+
+| Area | Preview candidates | Checks still required |
+| --- | --- | --- |
+| Local AI and chats | secrets, database, network, ai, vector-db, agent, chats | Install the base set, configure an AI provider, send a chat, restart, check the history and update a plugin. |
+| Tasks and reminders | scheduler, tasks, notify | Create and move a reminder, quit and reopen before it fires, check both notification permission and inbox. Test completion before the deadline. |
+| System tools | system, metrics, filesystem, clipboard, launcher, sound, hotkey, window, capture, input, connectivity | Per-capability platform audit. Ship only after native tests and document any missing operations. |
+| Other plugins | All plugins outside the preview set | Verify dependencies, permissions and live behavior before adding them to the native registry. |
+
+## Release layout
+
+The release workflow produces unsigned candidates. After testing the
+extracted binaries on each architecture, use the existing `sign-release.py`
+maintainer procedure independently for each architecture. Compare each
+candidate against the live registry for that same target. First-time
+channels start with an empty live registry. Keep revocations consistent
+across active release channels.
+
+| Target | Registry and archive prefix |
+| --- | --- |
+| Apple Silicon | `macos/aarch64/registry.json` with `macos/aarch64/dist/` |
+| Intel | `macos/x86_64/registry.json` with `macos/x86_64/dist/` |
+| Current Linux release | `registry.json` with `dist/` |
+
+Publish artifacts in the target prefix first and update that prefix's
+registry last. Archive URLs stay relative to each registry. Use the
+existing immutable archive and cache rules per target. The root release
+publisher assumes the Linux layout and must not be used for Mac artifacts
+as-is. The workflow neither signs nor publishes anything.
+
+## Scope
+
+The archive check confirms the native Mac architecture and executable
+format before installation. It complements the existing archive signature
+and digest verification. Device-specific hardware behavior still needs
+validation on a real Mac. The notification provider targets the current
+desktop session. It does not mirror host reminders to a separate Mac
+client.

@@ -1,0 +1,34 @@
+name: macOS plugin preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install packaging dependencies
+        run: brew install protobuf jq pkgconf
+      - name: Build native preview packages
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          scripts/package-macos-preview.sh macos-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins-macos-${{ matrix.arch }}
+          path: macos-preview/
+          if-no-files-found: error
