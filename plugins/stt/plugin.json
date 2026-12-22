@@ -1,6 +1,6 @@
 {
   "plugin_id": "stt",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "permissions": [
     "network",
     "secrets",
@@ -215,7 +215,7 @@
           },
           "model": {
             "type": "string",
-            "description": "Optional per-provider model override (default whisper-1; must be one of the ids stt_models lists for openai)."
+            "description": "Optional per-provider model override (default gpt-transcribe, or whisper-1 with a custom base_url; must be one of the ids stt_models lists for openai)."
           }
         },
         "required": [

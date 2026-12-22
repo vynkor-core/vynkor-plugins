@@ -122,8 +122,12 @@ async fn synthesize_cloud(
         .map_err(|e| format!("malformed network response: {e}"))?;
 
     if !(200..300).contains(&net_resp.status) {
+        let hint = match params.provider {
+            ProviderKind::OpenAi => crate::provider::openai::shutdown_hint(params, net_resp.status),
+            _ => "",
+        };
         return Err(format!(
-            "provider returned HTTP {}: {}",
+            "provider returned HTTP {}: {}{hint}",
             net_resp.status, net_resp.body
         ));
     }

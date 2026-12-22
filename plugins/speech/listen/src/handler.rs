@@ -283,7 +283,7 @@ mod tests {
     fn parse_cloud_body_parses_openai_json() {
         let result = parse_cloud_body(br#"{"text": "Hello world."}"#, &openai_params()).unwrap();
         assert_eq!(result.text, "Hello world.");
-        assert_eq!(result.model, "whisper-1");
+        assert_eq!(result.model, "gpt-transcribe");
     }
 
     #[test]

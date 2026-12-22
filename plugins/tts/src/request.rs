@@ -25,6 +25,9 @@ pub const MAX_SPEED: f32 = 4.0;
 pub const DEFAULT_SPEED: f32 = 1.0;
 
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+/// OpenAI shuts down all its `/audio/speech` models, this one included, on
+/// 2027-01-06. The replacement speaks only the Realtime API, which the
+/// `http_request` route cannot carry, so there is no newer id to put here.
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini-tts";
 pub const DEFAULT_ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io";
 pub const DEFAULT_ELEVENLABS_MODEL: &str = "eleven_multilingual_v2";

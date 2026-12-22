@@ -15,7 +15,7 @@ Three providers behind one normalized interface:
 | Provider | Where it runs | What it is |
 |---|---|---|
 | `sherpa` | **in-process** (local) | sherpa-onnx ONNX inference — Kokoro-82M and Piper voices, fully offline |
-| `openai` | cloud, via `network` | OpenAI TTS (`tts-1` / `tts-1-hd` / `gpt-4o-mini-tts`) |
+| `openai` | cloud, via `network` | OpenAI TTS (`tts-1` / `tts-1-hd` / `gpt-4o-mini-tts`). OpenAI shuts down all three on 2027-01-06 with no replacement for this endpoint; after that `openai` is for compatible servers via `base_url` |
 | `elevenlabs` | cloud, via `network` | ElevenLabs TTS (multilingual v2) |
 
 Cloud providers route every request through the `network` plugin's

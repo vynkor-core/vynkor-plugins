@@ -95,7 +95,8 @@ Local Piper, raw PCM:
 }
 ```
 
-OpenAI, MP3 out:
+OpenAI, MP3 out (its speech models shut down on 2027-01-06; prefer `sherpa`
+or `elevenlabs` for anything new):
 
 ```json
 {
