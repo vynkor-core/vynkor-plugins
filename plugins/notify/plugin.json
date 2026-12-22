@@ -273,6 +273,14 @@
       }
     },
     {
+      "name": "notify_dnd",
+      "description": "Read focus mode with {}, enable it with a future until_ms or duration_ms, or disable it with off:true. During focus normal host notifications go to the inbox without speaking. Critical notifications still deliver.",
+      "risk": "medium",
+      "permission": "PERMISSION_NOTIFY",
+      "input": { "type": "object", "properties": { "until_ms": { "type": "integer", "minimum": 1 }, "duration_ms": { "type": "integer", "minimum": 1, "maximum": 86400000 }, "off": { "type": "boolean" } }, "additionalProperties": false },
+      "output": { "type": "object", "properties": { "active": { "type": "boolean" }, "until_ms": { "type": ["integer", "null"] } }, "required": ["active", "until_ms"], "additionalProperties": false }
+    },
+    {
       "name": "notify_delete",
       "description": "Permanently remove one stored inbox notification by id (from notify_list or a notify_send response); returns deleted:false if it didn't exist. Only affects the local inbox record, not anything already delivered/displayed.",
       "risk": "medium",

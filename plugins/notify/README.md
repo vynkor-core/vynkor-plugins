@@ -273,3 +273,11 @@ shapes. No live binaries or kernel are needed (tests only probe `PATH`
 and use tempdirs). End-to-end delivery was verified against a real
 kernel + `notify` with `libnotify` installed; there is no automated
 integration test for that yet.
+
+## Focus mode
+
+`notify_dnd {}` reads focus state. Set `duration_ms` (for example 3600000
+for an hour) or an absolute future `until_ms`. Use `off: true` to end early.
+Focus survives restarts and expires automatically. Normal `notify_send`
+calls go to the silent inbox. Critical notifications still deliver.
+Explicit `push_send` calls retain their own delivery behavior.

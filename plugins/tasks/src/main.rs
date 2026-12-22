@@ -1,4 +1,4 @@
-//! `notes` plugin — note CRUD over the `database` plugin, gated by nothing
+//! `tasks` plugin — task CRUD over the `database` plugin, gated by nothing
 //! of its own (callers need no storage permission; this plugin is the one
 //! holding `PERMISSION_STORAGE`). See README.md.
 //!
@@ -7,7 +7,7 @@
 //! inbound frame is ever discarded. Each inbound `ActionRequest` is handled
 //! in a spawned task that reaches `database` through the [`Rpc`] proxy
 //! channel; replies and fire-and-forget change events flow back through an
-//! outbound channel the loop drains. Notes is not hot-path, but even here
+//! outbound channel the loop drains. Tasks is not hot-path, but even here
 //! the proxy matters: `send_action`'s discard-while-waiting would otherwise
 //! eat kernel pings arriving during a slow database round-trip.
 
@@ -40,6 +40,7 @@ fn manifest() -> PluginManifest {
         permissions: vec![
             "PERMISSION_STORAGE".into(),
             "PERMISSION_EVENT_PUBLISH".into(),
+            "PERMISSION_NOTIFY".into(),
         ],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
@@ -115,16 +116,48 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
     let rpc = Rpc::new(rpc_tx);
 
+    let reminders = (config.reminder_scan_secs > 0).then(|| {
+        let rpc = rpc.clone();
+        let config = Arc::clone(&config);
+        let out = outbound_tx.clone();
+        tokio::spawn(async move {
+            let period = std::time::Duration::from_secs(config.reminder_scan_secs);
+            loop {
+                match tasks_plugin::scan_reminders(
+                    rpc.clone(),
+                    &config,
+                    tasks_plugin::store::now_ms(),
+                )
+                .await
+                {
+                    Ok(events) => {
+                        for event in events {
+                            if out
+                                .send(event_envelope(event.event_type, &event.payload))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    Err(err) => eprintln!("[tasks] reminder scan failed: {err}"),
+                }
+                tokio::time::sleep(period).await;
+            }
+        })
+    });
+
     let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
         HashMap::new();
     let mut seq: u64 = 0;
 
-    loop {
+    let result = loop {
         tokio::select! {
             env = client.recv() => {
                 let env = match env {
                     Ok(env) => env,
-                    Err(_) => break, // disconnect / EOF
+                    Err(err) => break Err(err),
                 };
                 match env.payload {
                     Some(envelope::Payload::Ping(ping)) => {
@@ -137,9 +170,9 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                         };
                         let _ = client.send("kernel", pong).await;
                     }
-                    Some(envelope::Payload::PluginShutdown(_)) => break,
+                    Some(envelope::Payload::PluginShutdown(_)) => break Ok(()),
                     Some(envelope::Payload::Event(event)) => {
-                        // contacts declares no event subscriptions; ack defensively
+                        // tasks declares no event subscriptions; ack defensively
                         // so the kernel doesn't retry anything unexpectedly
                         // delivered.
                         let _ = client.ack_event(&event.event_id).await;
@@ -209,6 +242,7 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                 let _ = client.send("kernel", env).await;
             }
             Some(call) = rpc_rx.recv() => {
+                pending.retain(|_, (_, reply)| !reply.is_closed());
                 seq += 1;
                 let action_id = format!("rpc-{seq}");
                 pending.insert(action_id.clone(), (call.action.clone(), call.reply));
@@ -226,10 +260,12 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                 let _ = client.send("kernel", env).await;
             }
         }
+    };
+    if let Some(reminders) = reminders {
+        reminders.abort();
     }
-
     println!("[{PLUGIN_ID}] shutting down");
-    Ok(())
+    result
 }
 
 #[tokio::main]

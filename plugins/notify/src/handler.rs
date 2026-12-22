@@ -24,7 +24,15 @@ pub async fn handle_notify_send(
     let params = NotifyParams::parse(params_json)?;
     let kind = ProviderKind::parse(&params.provider)?;
 
-    if params.silent {
+    let quiet = if params.silent || params.urgency.as_deref() == Some("critical") {
+        params.silent
+    } else {
+        crate::dnd::active().unwrap_or_else(|error| {
+            eprintln!("[notify] {error}");
+            false
+        })
+    };
+    if quiet {
         let mut inbox = Inbox::open()?;
         let id = inbox.push(inbox::InboxEntry {
             id: String::new(),

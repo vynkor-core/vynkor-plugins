@@ -22,6 +22,12 @@ pub struct Task {
     pub done: bool,
     #[serde(default)]
     pub due_ms: Option<i64>,
+    #[serde(default)]
+    pub remind_before_ms: Option<i64>,
+    #[serde(default)]
+    pub reminder_attempted_at_ms: Option<i64>,
+    #[serde(default)]
+    pub reminder_error: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     #[serde(default)]
@@ -89,24 +95,23 @@ impl Db {
             .filter_map(Value::as_str)
             .map(|s| s.to_string())
             .collect();
-        if keys.is_empty() {
-            return Ok(Vec::new());
-        }
-        let v = self
-            .call("db_batch_get", serde_json::json!({"keys": keys}))
-            .await?;
-        let values = v
-            .get("values")
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("db_batch_get bad payload: {v}"))?;
         let mut out = Vec::new();
-        for (k, val) in values {
-            if val.is_null() {
-                continue;
-            }
-            match serde_json::from_value::<Task>(val.clone()) {
-                Ok(t) => out.push(t),
-                Err(e) => eprintln!("[tasks] skip corrupt {k}: {e}"),
+        for keys in keys.chunks(250) {
+            let v = self
+                .call("db_batch_get", serde_json::json!({"keys": keys}))
+                .await?;
+            let values = v
+                .get("values")
+                .and_then(Value::as_object)
+                .ok_or_else(|| format!("db_batch_get bad payload: {v}"))?;
+            for (k, val) in values {
+                if val.is_null() {
+                    continue;
+                }
+                match serde_json::from_value::<Task>(val.clone()) {
+                    Ok(t) => out.push(t),
+                    Err(e) => eprintln!("[tasks] skip corrupt {k}: {e}"),
+                }
             }
         }
         Ok(out)
