@@ -66,7 +66,11 @@ pub fn bluetooth(json: &[u8]) -> Result<(Adapter, Vec<Device>), BtError> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let adapter = Adapter {
         name: "Mac".into(),
-        address: text(&controller["controller_address"]),
+        // a Mac without Bluetooth says "NULL"
+        address: match text(&controller["controller_address"]) {
+            a if a == "NULL" => String::new(),
+            a => a,
+        },
         powered: controller["controller_state"] == "attrib_on",
         discovering: false,
     };

@@ -12,6 +12,9 @@ use crate::Rect;
 const ON_SCREEN_ONLY: u32 = 1;
 const EXCLUDE_DESKTOP: u32 = 1 << 4;
 
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFArrayRef;
@@ -40,7 +43,39 @@ pub fn list(on_screen: bool) -> Vec<ServerWindow> {
         }
         CFArray::wrap_under_create_rule(raw)
     };
-    array.iter().filter_map(|d| parse(&d)).collect()
+    let mut known: Vec<(i32, bool)> = Vec::new();
+    array
+        .iter()
+        .filter_map(|d| parse(&d))
+        .filter(|w| match known.iter().find(|(pid, _)| *pid == w.pid) {
+            Some((_, yes)) => *yes,
+            None => {
+                let yes = has_interface(w.pid);
+                known.push((w.pid, yes));
+                yes
+            }
+        })
+        .collect()
+}
+
+/// False for helpers that macOS runs on behalf of an application. The one
+/// behind "Open" and "Save" panels owns a window and calls itself by the name
+/// of the application it serves, so it would show up as a twin.
+fn has_interface(pid: i32) -> bool {
+    use objc2::{class, msg_send, rc::autoreleasepool, runtime::AnyObject};
+    const PROHIBITED: isize = 2;
+    autoreleasepool(|_| {
+        // SAFETY: documented AppKit calls; the object lives as long as the pool.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if app.is_null() {
+                // a bare program with a window, not an app bundle
+                return true;
+            }
+            let policy: isize = msg_send![app, activationPolicy];
+            policy != PROHIBITED
+        }
+    })
 }
 
 /// The process whose window is in front.

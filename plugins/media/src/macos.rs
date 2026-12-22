@@ -107,7 +107,17 @@ async fn tell(app: App, body: &str, arg: Option<&str>) -> Result<String, String>
     if let Some(a) = arg {
         args.extend(["--", a]);
     }
-    let out = output("/usr/bin/osascript", &args).await?;
+    let out = output("/usr/bin/osascript", &args).await.map_err(|e| {
+        if !e.ends_with("timed out") {
+            return e;
+        }
+        // the usual reason: macOS shows its question and nobody has answered
+        format!(
+            "ERR_MEDIA_PLAYER_VANISHED: {0} did not answer. If macOS asks whether Vynkor may \
+             control {0}, answer it and try again",
+            app.name()
+        )
+    })?;
     if !out.status.success() {
         return Err(explain(app, &String::from_utf8_lossy(&out.stderr)));
     }

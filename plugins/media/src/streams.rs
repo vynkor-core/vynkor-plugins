@@ -704,6 +704,8 @@ mod tests {
         assert_eq!(MuteMode::parse("maybe"), None);
     }
 
+    // /proc; there are no streams to match to processes elsewhere
+    #[cfg(target_os = "linux")]
     #[test]
     fn proc_parent_reads_own_process() {
         let me = std::process::id();
