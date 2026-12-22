@@ -8,13 +8,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 
+#[cfg(not(target_os = "macos"))]
 use crate::hypr::{Hyprland, UnixTransport};
 use crate::model::{Window, WindowError};
+#[cfg(not(target_os = "macos"))]
 use crate::runner::RealRunner;
+#[cfg(not(target_os = "macos"))]
 use crate::sway::Sway;
+#[cfg(not(target_os = "macos"))]
 use crate::x11::X11;
 
-/// Operator env var: `auto` (default), `hyprland`, `sway` or `x11`.
+/// Operator env var: `auto` (default), `hyprland`, `sway` or `x11`. macOS has
+/// one backend and ignores it.
 pub const BACKEND_ENV: &str = "WINDOW_PLUGIN_BACKEND";
 /// Operator env var: per-request timeout in milliseconds (default 5000).
 pub const TIMEOUT_MS_ENV: &str = "WINDOW_PLUGIN_TIMEOUT_MS";
@@ -114,9 +119,17 @@ pub fn timeout_from_env() -> Duration {
     Duration::from_millis(ms)
 }
 
+/// The macOS backend always exists; a missing permission is reported by the
+/// actions themselves.
+#[cfg(target_os = "macos")]
+pub fn from_env() -> Result<Arc<dyn Backend>, WindowError> {
+    Ok(Arc::new(crate::macos::MacWindows::default()))
+}
+
 /// Build the live backend, or explain why there is none. A missing
 /// backend is not fatal: the plugin stays registered and every action
 /// answers `ERR_WINDOW_NO_BACKEND`.
+#[cfg(not(target_os = "macos"))]
 pub fn from_env() -> Result<Arc<dyn Backend>, WindowError> {
     let pref = non_empty_env(BACKEND_ENV).unwrap_or_else(|| "auto".into());
     let timeout = timeout_from_env();

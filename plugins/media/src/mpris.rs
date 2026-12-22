@@ -14,8 +14,11 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde::Serialize;
 use zbus::fdo::{DBusProxy, PropertiesProxy};
+#[cfg(not(target_os = "macos"))]
 use zbus::names::InterfaceName;
-use zvariant::{ObjectPath, OwnedValue, Value};
+#[cfg(not(target_os = "macos"))]
+use zvariant::ObjectPath;
+use zvariant::{OwnedValue, Value};
 
 use crate::resolve::{self, Candidate, Intent};
 
@@ -70,8 +73,13 @@ pub trait MprisBackend: Send + Sync {
 // Real backend — zbus session bus
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
+pub use crate::macos::RealBackend;
+
+#[cfg(not(target_os = "macos"))]
 pub struct RealBackend;
 
+#[cfg(not(target_os = "macos"))]
 #[async_trait]
 impl MprisBackend for RealBackend {
     async fn list_names(&self) -> Result<Vec<String>, String> {
@@ -481,6 +489,10 @@ fn watched() -> &'static Mutex<HashSet<String>> {
 /// Called from `on_init`; detached — it only ever writes to `POS_CACHE`, so
 /// the single-reader rule on `VynkorClient` is untouched.
 pub fn spawn_watch_task() {
+    // Music and Spotify report their position whenever they are asked
+    if cfg!(target_os = "macos") {
+        return;
+    }
     tokio::spawn(async move {
         let mut scan = tokio::time::interval(std::time::Duration::from_secs(5));
         scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

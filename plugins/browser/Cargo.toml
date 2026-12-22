@@ -1,6 +1,6 @@
 [package]
 name = "browser-plugin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -19,6 +19,7 @@ name = "browser-native-host"
 path = "src/bin/native_host.rs"
 
 [dependencies]
+libc = "0.2"
 vynkor-sdk = "0.0.7"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs"] }

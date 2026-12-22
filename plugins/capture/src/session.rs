@@ -12,6 +12,7 @@ pub enum SessionType {
     Gnome,
     Kde,
     X11,
+    Macos,
     Unknown,
 }
 
@@ -22,9 +23,20 @@ impl SessionType {
             SessionType::Gnome => "gnome",
             SessionType::Kde => "kde",
             SessionType::X11 => "x11",
+            SessionType::Macos => "macos",
             SessionType::Unknown => "unknown",
         }
     }
+}
+
+/// The session of this process. macOS has one kind, even when XQuartz sets
+/// `DISPLAY`. This crate's unit tests describe Linux sessions through the
+/// environment on every system, so they are left alone.
+pub fn current_session() -> SessionType {
+    if cfg!(all(target_os = "macos", not(test))) {
+        return SessionType::Macos;
+    }
+    detect_session(&|k| std::env::var(k).ok())
 }
 
 pub fn detect_session(env: &dyn Fn(&str) -> Option<String>) -> SessionType {
@@ -70,7 +82,16 @@ pub struct StatusReport {
 }
 
 pub fn build_status_report() -> StatusReport {
-    let session = detect_session(&|k| std::env::var(k).ok());
+    let session = current_session();
+    if session == SessionType::Macos {
+        return StatusReport {
+            session_type: session.as_str(),
+            screenshot_backend: Some("screencapture"),
+            record_backend: Some("screencapture"),
+            ocr_available: true,
+            portal_available: false,
+        };
+    }
     let screenshot_backend = match session {
         SessionType::Wlroots if binary_on_path("grim") => Some("grim"),
         SessionType::Gnome if binary_on_path("gnome-screenshot") => Some("gnome-screenshot"),

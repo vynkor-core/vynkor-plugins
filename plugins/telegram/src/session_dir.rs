@@ -98,9 +98,10 @@ pub fn migrate_legacy(dir: &Path, explicit: bool, account_id: &str) -> Option<Pa
     }
     let mine = {
         use std::os::unix::fs::MetadataExt;
-        let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
+        // SAFETY: no arguments, cannot fail.
+        let me = unsafe { libc::geteuid() };
         std::fs::metadata(&legacy)
-            .map(|m| Some(m.uid()) == me)
+            .map(|m| m.uid() == me)
             .unwrap_or(false)
     };
     if !mine {

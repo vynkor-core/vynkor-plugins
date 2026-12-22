@@ -41,6 +41,9 @@ pub struct Config {
     /// Where inline audio temp files are written (`std::env::temp_dir()`;
     /// injectable so tests can assert creation/cleanup inside their own dir).
     pub temp_dir: PathBuf,
+    /// Pick the macOS players (`afplay`) instead of the Linux ones. A field,
+    /// not a `cfg`, so both chains are tested everywhere.
+    pub macos: bool,
 }
 
 impl Config {
@@ -61,6 +64,7 @@ impl Config {
             player_override,
             default_device,
             temp_dir: std::env::temp_dir(),
+            macos: cfg!(target_os = "macos"),
         }
     }
 }
@@ -100,11 +104,24 @@ const FFPLAY: Profile = Profile {
     device: false,
 };
 
-const KNOWN_PROFILES: [Profile; 4] = [PW_CAT, PAPLAY, APLAY, FFPLAY];
+/// Part of macOS. Plays what Core Audio decodes; always the default output.
+const AFPLAY: Profile = Profile {
+    bin: "afplay",
+    volume: true,
+    device: false,
+};
+
+const KNOWN_PROFILES: [Profile; 5] = [PW_CAT, PAPLAY, APLAY, FFPLAY, AFPLAY];
+
+/// Containers `afplay` opens. Ogg and WebM are not among them.
+const AFPLAY_FORMATS: [&str; 10] = [
+    "wav", "mp3", "m4a", "aac", "aif", "aiff", "aifc", "caf", "flac", "mp4",
+];
 
 /// Ordered candidate binaries for one play request.
 ///
-/// Auto mode: wav tries `pw-cat` → `paplay` → `aplay`; every other format
+/// Auto mode on macOS: `afplay`, then `ffplay` for formats Core Audio cannot
+/// open. On Linux: wav tries `pw-cat` → `paplay` → `aplay`; every other format
 /// goes straight to `ffplay` (ffmpeg decodes anything). Backends that can't
 /// honor requested capabilities are dropped from the auto chain — `aplay`
 /// has no volume flag, `ffplay` cannot target an output device. If nothing
@@ -118,7 +135,8 @@ const KNOWN_PROFILES: [Profile; 4] = [PW_CAT, PAPLAY, APLAY, FFPLAY];
 /// Installed-ness is NOT checked here: spawn attempts fall through on
 /// `ERR_SOUND_PROVIDER_MISSING`, same two-layer behavior as `clipboard`.
 pub fn player_chain(
-    format_is_wav: bool,
+    macos: bool,
+    format: &str,
     volume: f64,
     device: Option<&str>,
     override_bin: Option<&str>,
@@ -131,7 +149,15 @@ pub fn player_chain(
             .unwrap_or_else(|| bin.to_string());
         return Ok(vec![pinned]);
     }
-    let mut chain: Vec<Profile> = if format_is_wav {
+    let format = format.to_ascii_lowercase();
+    let format_is_wav = format == "wav";
+    let mut chain: Vec<Profile> = if macos {
+        if AFPLAY_FORMATS.contains(&format.as_str()) {
+            vec![AFPLAY, FFPLAY]
+        } else {
+            vec![FFPLAY]
+        }
+    } else if format_is_wav {
         vec![PW_CAT, PAPLAY, APLAY]
     } else {
         vec![FFPLAY]
@@ -193,6 +219,7 @@ pub fn build_args(player: &str, file: &str, volume: f64, device: Option<&str>) -
             args.push(file.to_string());
             args
         }
+        "afplay" => vec!["-v".to_string(), fmt_volume(volume), file.to_string()],
         "ffplay" => {
             // `-nodisp` keeps SDL windows closed, `-autoexit` makes ffplay
             // quit at end of input so status converges to idle.
@@ -417,7 +444,7 @@ mod tests {
     #[test]
     fn wav_chain_tries_pwcat_paplay_aplay() {
         assert_eq!(
-            player_chain(true, 1.0, None, None).unwrap(),
+            player_chain(false, "wav", 1.0, None, None).unwrap(),
             vec!["pw-cat", "paplay", "aplay"]
         );
     }
@@ -425,7 +452,7 @@ mod tests {
     #[test]
     fn non_wav_goes_straight_to_ffplay() {
         assert_eq!(
-            player_chain(false, 1.0, None, None).unwrap(),
+            player_chain(false, "mp3", 1.0, None, None).unwrap(),
             vec!["ffplay"]
         );
     }
@@ -433,27 +460,27 @@ mod tests {
     #[test]
     fn volume_request_drops_aplay_from_wav_chain() {
         assert_eq!(
-            player_chain(true, 1.5, None, None).unwrap(),
+            player_chain(false, "wav", 1.5, None, None).unwrap(),
             vec!["pw-cat", "paplay"]
         );
     }
 
     #[test]
     fn device_request_on_non_wav_names_the_conflict() {
-        let err = player_chain(false, 1.0, Some("bluez_sink"), None).unwrap_err();
+        let err = player_chain(false, "mp3", 1.0, Some("bluez_sink"), None).unwrap_err();
         assert!(err.contains("ERR_SOUND_PROVIDER_MISSING"), "{err}");
         assert!(err.contains("device"), "{err}");
 
         // wav chain keeps all three — all support device targeting.
         assert_eq!(
-            player_chain(true, 1.0, Some("bluez_sink"), None).unwrap(),
+            player_chain(false, "wav", 1.0, Some("bluez_sink"), None).unwrap(),
             vec!["pw-cat", "paplay", "aplay"]
         );
     }
 
     #[test]
     fn volume_plus_device_conflict_names_both_constraints() {
-        let err = player_chain(false, 2.0, Some("usb"), None).unwrap_err();
+        let err = player_chain(false, "mp3", 2.0, Some("usb"), None).unwrap_err();
         assert!(err.contains("both volume and device"), "{err}");
     }
 
@@ -461,13 +488,31 @@ mod tests {
     fn override_pins_single_backend_and_skips_filtering() {
         // Even though aplay has no volume flag, the operator's pin wins.
         assert_eq!(
-            player_chain(true, 3.0, None, Some("aplay")).unwrap(),
+            player_chain(false, "wav", 3.0, None, Some("aplay")).unwrap(),
             vec!["aplay"]
         );
         // Unknown override passes through verbatim.
         assert_eq!(
-            player_chain(false, 1.0, None, Some("my-player")).unwrap(),
+            player_chain(false, "mp3", 1.0, None, Some("my-player")).unwrap(),
             vec!["my-player"]
+        );
+    }
+
+    #[test]
+    fn macos_uses_afplay_and_ffplay_for_the_rest() {
+        assert_eq!(
+            player_chain(true, "WAV", 0.5, None, None).unwrap(),
+            vec!["afplay", "ffplay"]
+        );
+        assert_eq!(
+            player_chain(true, "ogg", 1.0, None, None).unwrap(),
+            vec!["ffplay"]
+        );
+        let err = player_chain(true, "wav", 1.0, Some("AirPods"), None).unwrap_err();
+        assert!(err.contains("device"), "{err}");
+        assert_eq!(
+            build_args("afplay", "/tmp/a.m4a", 0.5, None),
+            vec!["-v", "0.5", "/tmp/a.m4a"]
         );
     }
 

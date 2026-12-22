@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::error::CaptureError;
 use crate::paths::{data_dir, screenshot_filename};
-use crate::session::{detect_session, SessionType};
+use crate::session::{current_session, SessionType};
 use crate::spawner::Spawner;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +136,19 @@ fn import_args(region: Region, path: &str) -> Option<Vec<String>> {
     }
 }
 
+/// `-x` keeps the camera sound off. A selection covers the main display or any
+/// other; a plain call captures the main one.
+fn screencapture_args(region: Region, path: &str) -> Option<Vec<String>> {
+    let mut args = vec!["-x".to_string()];
+    match region {
+        Region::Full => {}
+        Region::Select => args.push("-i".into()),
+        Region::Rect { x, y, w, h } => args.push(format!("-R{x},{y},{w},{h}")),
+    }
+    args.push(path.to_string());
+    Some(args)
+}
+
 fn candidates_for(session: SessionType) -> &'static [Candidate] {
     match session {
         SessionType::Wlroots => &[Candidate {
@@ -151,6 +164,11 @@ fn candidates_for(session: SessionType) -> &'static [Candidate] {
         SessionType::Kde => &[Candidate {
             bin: "spectacle",
             build: spectacle_args,
+            needs_slurp: false,
+        }],
+        SessionType::Macos => &[Candidate {
+            bin: "screencapture",
+            build: screencapture_args,
             needs_slurp: false,
         }],
         SessionType::X11 | SessionType::Unknown => &[
@@ -173,6 +191,20 @@ fn candidates_for(session: SessionType) -> &'static [Candidate] {
     }
 }
 
+/// macOS leaves other apps' windows out of a capture it has not allowed, or
+/// fails without a reason, so the permission is checked before anything runs.
+pub(crate) fn check_permission(session: SessionType) -> Result<(), CaptureError> {
+    #[cfg(target_os = "macos")]
+    if session == SessionType::Macos {
+        use vynkor_mac_native::permission;
+        if !permission::screen_capture() && !permission::request_screen_capture() {
+            return Err(CaptureError::Backend(permission::SCREEN_HELP.into()));
+        }
+    }
+    let _ = session;
+    Ok(())
+}
+
 pub async fn capture_screenshot(
     spawner: &dyn Spawner,
     params: &Value,
@@ -183,7 +215,8 @@ pub async fn capture_screenshot(
     let path = data_dir().join(&filename);
     let path_str = path.to_string_lossy().to_string();
 
-    let session = detect_session(&|k| std::env::var(k).ok());
+    let session = current_session();
+    check_permission(session)?;
 
     for cand in candidates_for(session) {
         if region == Region::Select && cand.needs_slurp {
@@ -221,6 +254,9 @@ pub async fn capture_screenshot(
         }
     }
 
+    if session == SessionType::Macos {
+        return Err(CaptureError::NotSupported("screenshot"));
+    }
     let interactive = region != Region::Full;
     crate::portal::screenshot_via_portal(interactive, &path).await?;
     let (width, height) = image_dimensions_best_effort(&path);
@@ -254,6 +290,10 @@ async fn run_candidate(
     if code != 0 {
         return Err(CaptureError::Cancelled(bin));
     }
+    // Escape during a macOS selection is a success without a file
+    if bin == "screencapture" && !path.exists() {
+        return Err(CaptureError::Cancelled(bin));
+    }
     let (width, height) = image_dimensions_best_effort(path);
     Ok(serde_json::json!({
         "path": path_str,
@@ -284,6 +324,40 @@ fn image_dimensions_best_effort(path: &std::path::Path) -> (u32, u32) {
 mod tests {
     use super::*;
     use crate::ENV_LOCK;
+
+    #[test]
+    fn screencapture_argv() {
+        assert_eq!(
+            screencapture_args(Region::Full, "/a.png").unwrap(),
+            ["-x", "/a.png"]
+        );
+        assert_eq!(
+            screencapture_args(Region::Select, "/a.png").unwrap(),
+            ["-x", "-i", "/a.png"]
+        );
+        let rect = Region::Rect {
+            x: 5,
+            y: 6,
+            w: 70,
+            h: 80,
+        };
+        assert_eq!(
+            screencapture_args(rect, "/a.png").unwrap(),
+            ["-x", "-R5,6,70,80", "/a.png"]
+        );
+        assert_eq!(candidates_for(SessionType::Macos)[0].bin, "screencapture");
+    }
+
+    #[tokio::test]
+    async fn an_escaped_mac_selection_is_cancelled() {
+        let sp = crate::spawner::FakeSpawner::new();
+        sp.set_capturing("screencapture", 0, "");
+        let missing = std::path::Path::new("/nonexistent/vynkor.png");
+        let e = run_candidate(&sp, "screencapture", vec![], "png", missing, "x")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, CaptureError::Cancelled(_)), "{e}");
+    }
 
     #[test]
     fn parse_defaults_to_full() {

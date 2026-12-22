@@ -9,9 +9,9 @@
 //! servers).
 
 use async_trait::async_trait;
-use serde::Serialize;
 use zbus::Connection;
 
+use crate::backends::ProfileState;
 use crate::error::SystemError;
 use crate::request::Profile;
 
@@ -25,15 +25,6 @@ trait PowerProfiles {
 
     #[zbus(property)]
     fn profiles(&self) -> zbus::Result<Vec<String>>;
-}
-
-/// Wire state of the active profile plus what the host offers.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ProfileState {
-    /// Active profile as the daemon spells it (our three canonical strings,
-    /// or a raw value from a future daemon release).
-    pub profile: String,
-    pub available: Vec<String>,
 }
 
 pub struct PpdProfiles {

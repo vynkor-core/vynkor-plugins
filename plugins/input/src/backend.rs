@@ -13,6 +13,7 @@ use crate::keys::Combo;
 pub enum Session {
     Wayland,
     X11,
+    MacOs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub enum Tool {
     Wtype,
     Xdotool,
     Ydotool,
+    /// Core Graphics events, posted by this process; nothing is spawned.
+    Quartz,
 }
 
 impl Tool {
@@ -28,6 +31,7 @@ impl Tool {
             Self::Wtype => "wtype",
             Self::Xdotool => "xdotool",
             Self::Ydotool => "ydotool",
+            Self::Quartz => "quartz",
         }
     }
 }
@@ -78,6 +82,13 @@ pub fn on_path(bin: &str) -> bool {
 #[async_trait]
 impl Runner for RealRunner {
     async fn run(&self, inv: &Invocation) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if inv.tool == Tool::Quartz {
+            let inv = inv.clone();
+            return tokio::task::spawn_blocking(move || crate::macos::perform(&inv))
+                .await
+                .map_err(|e| format!("quartz: {e}"))?;
+        }
         let bin = inv.tool.bin();
         let mut child = Command::new(bin)
             .args(&inv.args)
@@ -114,8 +125,21 @@ impl Runner for RealRunner {
     }
 
     fn has(&self, tool: Tool) -> bool {
+        #[cfg(target_os = "macos")]
+        if tool == Tool::Quartz {
+            return vynkor_mac_native::permission::accessibility(false);
+        }
         on_path(tool.bin())
     }
+}
+
+/// The session this plugin runs in. macOS has one kind.
+pub fn current_session() -> Option<Session> {
+    if cfg!(target_os = "macos") {
+        return Some(Session::MacOs);
+    }
+    let env = |k: &str| std::env::var(k).ok();
+    detect_session(env("WAYLAND_DISPLAY").as_deref(), env("DISPLAY").as_deref())
 }
 
 pub fn detect_session(wayland: Option<&str>, display: Option<&str>) -> Option<Session> {
@@ -132,6 +156,7 @@ pub fn keyboard_tool(session: Session) -> Tool {
     match session {
         Session::Wayland => Tool::Wtype,
         Session::X11 => Tool::Xdotool,
+        Session::MacOs => Tool::Quartz,
     }
 }
 
@@ -139,6 +164,7 @@ pub fn pointer_tool(session: Session) -> Tool {
     match session {
         Session::Wayland => Tool::Ydotool,
         Session::X11 => Tool::Xdotool,
+        Session::MacOs => Tool::Quartz,
     }
 }
 
@@ -146,6 +172,7 @@ pub fn pointer_tool(session: Session) -> Tool {
 pub fn type_text(tool: Tool, text: &str) -> Invocation {
     let args: Vec<&str> = match tool {
         Tool::Wtype => vec!["-"],
+        Tool::Quartz => vec!["type"],
         _ => vec!["type", "--clearmodifiers", "--delay", "12", "--file", "-"],
     };
     Invocation {
@@ -166,6 +193,11 @@ pub fn key(tool: Tool, c: &Combo) -> Invocation {
             for m in c.modifiers.iter().rev() {
                 a.extend(["-m".to_string(), m.wtype().to_string()]);
             }
+            a
+        }
+        Tool::Quartz => {
+            let mut a = vec!["key".to_string(), c.key.clone()];
+            a.extend(c.modifiers.iter().map(|m| m.xdotool().to_string()));
             a
         }
         _ => {
@@ -190,6 +222,15 @@ pub fn click(tool: Tool, b: Button) -> Invocation {
                 Button::Left => "0xC0",
                 Button::Right => "0xC1",
                 Button::Middle => "0xC2",
+            }
+            .to_string(),
+        ],
+        Tool::Quartz => vec![
+            "click".to_string(),
+            match b {
+                Button::Left => "left",
+                Button::Right => "right",
+                Button::Middle => "middle",
             }
             .to_string(),
         ],
@@ -227,6 +268,11 @@ pub fn move_to(tool: Tool, x: i32, y: i32, relative: bool) -> Invocation {
             "-y".into(),
             y.to_string(),
         ],
+        (Tool::Quartz, _) => vec![
+            if relative { "move-by" } else { "move" }.into(),
+            x.to_string(),
+            y.to_string(),
+        ],
         (_, false) => vec!["mousemove".into(), x.to_string(), y.to_string()],
         (_, true) => vec![
             "mousemove_relative".into(),
@@ -253,6 +299,7 @@ pub fn scroll(tool: Tool, steps: i32) -> Invocation {
             "-y".into(),
             (-steps).to_string(),
         ],
+        Tool::Quartz => vec!["scroll".into(), steps.to_string()],
         _ => vec![
             "click".into(),
             "--repeat".into(),
@@ -283,6 +330,11 @@ mod tests {
             key(Tool::Xdotool, &c).args,
             vec!["key", "--clearmodifiers", "ctrl+shift+t"]
         );
+        assert_eq!(
+            key(Tool::Quartz, &c).args,
+            vec!["key", "t", "ctrl", "shift"]
+        );
+        assert_eq!(scroll(Tool::Quartz, 3).args, vec!["scroll", "3"]);
         let t = type_text(Tool::Wtype, "-rf; $(x)");
         assert_eq!(t.args, vec!["-"]);
         assert_eq!(t.stdin.as_deref(), Some("-rf; $(x)"), "text never on argv");

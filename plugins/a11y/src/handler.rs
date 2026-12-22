@@ -309,14 +309,22 @@ pub async fn handle(
     match action {
         "a11y_status" => {
             let enabled = bus.enabled().await.ok();
-            let apps = apps(bus).await?;
+            // without the Mac permission the list fails; status must say why
+            let apps = match apps(bus).await {
+                Err(_) if cfg!(target_os = "macos") && enabled == Some(false) => Vec::new(),
+                r => r?,
+            };
             let mut out = json!({
                 "bus": true,
                 "toolkit_accessibility": enabled,
                 "applications": apps.len(),
             });
             if enabled == Some(false) {
-                out["note"] = json!("GTK 3 and Qt apps only expose their UI when toolkit accessibility is on (a11y_enable, then restart those apps); GTK 4, Chromium and Firefox register anyway");
+                out["note"] = json!(if cfg!(target_os = "macos") {
+                    "Vynkor needs the Accessibility permission: System Settings > Privacy & Security > Accessibility"
+                } else {
+                    "GTK 3 and Qt apps only expose their UI when toolkit accessibility is on (a11y_enable, then restart those apps); GTK 4, Chromium and Firefox register anyway"
+                });
             }
             Ok(out)
         }
@@ -329,7 +337,11 @@ pub async fn handle(
             bus.set_enabled(on).await?;
             Ok(json!({
                 "toolkit_accessibility": on,
-                "note": "applications read this at startup; restart GTK 3/Qt apps to pick it up",
+                "note": if cfg!(target_os = "macos") {
+                    "the permission is granted"
+                } else {
+                    "applications read this at startup; restart GTK 3/Qt apps to pick it up"
+                },
             }))
         }
         "a11y_apps" => {

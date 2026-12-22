@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use input_plugin::backend::{detect_session, RealRunner, Session};
+use input_plugin::backend::{current_session, RealRunner, Session};
 use input_plugin::handler::{self, ACTIONS};
 use vynkor_sdk::concurrent::{response_envelope, serve_concurrent};
 use vynkor_sdk::proto::{ActionRequest, Envelope, PluginManifest};
@@ -50,13 +50,11 @@ impl ConcurrentHandler for App {
 
 #[tokio::main]
 async fn main() -> Result<(), VynkorError> {
-    let env = |k: &str| std::env::var(k).ok();
-    let session = detect_session(env("WAYLAND_DISPLAY").as_deref(), env("DISPLAY").as_deref());
     let app = Arc::new(App {
         runner: RealRunner {
             timeout: Duration::from_secs(30),
         },
-        session,
+        session: current_session(),
     });
     let client = VynkorClient::connect_from_env().await?;
     let jwt = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();

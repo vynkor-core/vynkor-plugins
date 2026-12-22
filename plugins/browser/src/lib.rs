@@ -45,9 +45,7 @@ pub fn socket_path() -> PathBuf {
     if let Some(rt) = env("XDG_RUNTIME_DIR") {
         return PathBuf::from(rt).join("vyn-browser.sock");
     }
-    let uid = std::fs::metadata("/proc/self").map(|m| {
-        use std::os::unix::fs::MetadataExt;
-        m.uid()
-    });
-    PathBuf::from(format!("/tmp/vyn-browser-{}.sock", uid.unwrap_or(0)))
+    // SAFETY: no arguments, cannot fail.
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/vyn-browser-{uid}.sock"))
 }
