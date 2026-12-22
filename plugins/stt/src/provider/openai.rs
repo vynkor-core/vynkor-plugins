@@ -11,11 +11,21 @@ use crate::provider::{
     encode_base64, wav_duration_seconds, HttpRequestJson, Provider, TranscriptResult,
 };
 use crate::request::{
-    AudioFormat, TranscribeParams, DEFAULT_OPENAI_BASE_URL, DEFAULT_OPENAI_MODEL,
-    NETWORK_MAX_TIMEOUT_MS,
+    AudioFormat, TranscribeParams, DEFAULT_COMPATIBLE_MODEL, DEFAULT_OPENAI_BASE_URL,
+    DEFAULT_OPENAI_MODEL, NETWORK_MAX_TIMEOUT_MS,
 };
 
 pub struct OpenAiProvider;
+
+/// The caller's model, or the default of the server the request goes to.
+fn resolve_model(params: &TranscribeParams) -> String {
+    let default = match params.base_url.as_deref() {
+        None => DEFAULT_OPENAI_MODEL,
+        Some(url) if url.trim_end_matches('/') == DEFAULT_OPENAI_BASE_URL => DEFAULT_OPENAI_MODEL,
+        Some(_) => DEFAULT_COMPATIBLE_MODEL,
+    };
+    params.model.clone().unwrap_or_else(|| default.to_string())
+}
 
 /// Content type of the uploaded audio file, per input format. Raw `pcm` is
 /// rejected for `openai` at parse time (request.rs), so it's unreachable
@@ -77,16 +87,20 @@ impl Provider for OpenAiProvider {
             .base_url
             .clone()
             .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
-        let model = params
-            .model
-            .clone()
-            .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string());
+        let model = resolve_model(params);
         let boundary = fresh_boundary();
         let file_name = format!("audio.{}", params.format.as_str());
 
+        // gpt-transcribe takes a list of expected languages and rejects the
+        // single `language` field of the older models.
+        let language_field = if model == DEFAULT_OPENAI_MODEL {
+            "languages[]"
+        } else {
+            "language"
+        };
         let mut fields: Vec<(&str, String)> = vec![("model", model)];
         if let Some(lang) = &params.language {
-            fields.push(("language", lang.clone()));
+            fields.push((language_field, lang.clone()));
         }
         if let Some(prompt) = &params.prompt {
             fields.push(("prompt", prompt.clone()));
@@ -148,10 +162,7 @@ impl Provider for OpenAiProvider {
             text,
             language: params.language.clone().unwrap_or_default(),
             duration_seconds,
-            model: params
-                .model
-                .clone()
-                .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string()),
+            model: resolve_model(params),
         })
     }
 }
@@ -208,7 +219,7 @@ mod tests {
 
         let body_str = String::from_utf8_lossy(&body);
         assert!(
-            body_str.contains("name=\"model\"\r\n\r\nwhisper-1"),
+            body_str.contains("name=\"model\"\r\n\r\ngpt-transcribe"),
             "multipart must carry the default model"
         );
         assert!(
@@ -230,11 +241,32 @@ mod tests {
         p.temperature = Some(0.4);
         let req = OpenAiProvider.build_http_request(&p, "sk-test");
         let body = String::from_utf8_lossy(&decoded_body(&req)).to_string();
-        assert!(body.contains("name=\"language\"\r\n\r\nde"));
+        assert!(body.contains("name=\"languages[]\"\r\n\r\nde"));
+        assert!(!body.contains("name=\"language\""));
         assert!(body.contains("name=\"prompt\"\r\n\r\nZahlen, bitte"));
         assert!(body.contains("name=\"temperature\"\r\n\r\n0.4"));
         assert!(body.contains("filename=\"audio.mp3\""));
         assert!(body.contains("Content-Type: audio/mpeg"));
+    }
+
+    #[test]
+    fn older_models_keep_the_single_language_field() {
+        let mut p = params(AudioFormat::Wav);
+        p.model = Some("whisper-1".to_string());
+        p.language = Some("de".to_string());
+        let req = OpenAiProvider.build_http_request(&p, "sk-test");
+        let body = String::from_utf8_lossy(&decoded_body(&req)).to_string();
+        assert!(body.contains("name=\"language\"\r\n\r\nde"));
+        assert!(!body.contains("languages[]"));
+    }
+
+    #[test]
+    fn compatible_servers_default_to_whisper() {
+        let mut p = params(AudioFormat::Wav);
+        p.base_url = Some("http://localhost:8080/v1".to_string());
+        assert_eq!(resolve_model(&p), "whisper-1");
+        p.base_url = Some("https://api.openai.com/v1/".to_string());
+        assert_eq!(resolve_model(&p), "gpt-transcribe");
     }
 
     #[test]
@@ -270,7 +302,7 @@ mod tests {
             .parse_response(br#"{"text": "  Hello world.  "}"#, &p)
             .unwrap();
         assert_eq!(result.text, "Hello world.");
-        assert_eq!(result.model, "whisper-1");
+        assert_eq!(result.model, "gpt-transcribe");
         assert_eq!(result.language, "");
     }
 

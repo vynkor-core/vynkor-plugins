@@ -20,7 +20,7 @@ shape regardless of provider.
   "prompt": "The transcript is about weather.",
   "temperature": 0.0,
   "api_key_env": "OPENAI_API_KEY",
-  "model": "whisper-1",
+  "model": "gpt-transcribe",
   "timeout_ms": 30000
 }
 ```
@@ -50,8 +50,10 @@ Optional:
   process — the vault wins when both exist.
 - `base_url` — API base override; `openai` only. Default
   `https://api.openai.com/v1`.
-- `model` — `openai`: one of `whisper-1`, `gpt-4o-transcribe`,
-  `gpt-4o-mini-transcribe` (default `whisper-1`); `sherpa`: ignored (the
+- `model` — `openai`: one of `gpt-transcribe`, `whisper-1`,
+  `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` (default `gpt-transcribe`, or
+  `whisper-1` with a custom `base_url`). OpenAI shuts down all but
+  `gpt-transcribe` on 2027-02-26; `sherpa`: ignored (the
   operator-configured model is used).
 - `timeout_ms` — default `30000`, capped at `60000`. Cloud requests are
   further capped at `network`'s 30 s HTTP limit.
@@ -65,7 +67,7 @@ Optional:
   "text": "Hello from Vynkor.",
   "language": "en",
   "duration_seconds": 2.4,
-  "model": "whisper-1"
+  "model": "gpt-transcribe"
 }
 ```
 
@@ -132,8 +134,8 @@ objects. Use an `id` as the `model` value in `stt_transcribe` (openai).
 
 - `sherpa` — `[{ "id": "sherpa:transducer", ... }]` (the one
   operator-configured model).
-- `openai` — the known ids: `whisper-1`, `gpt-4o-transcribe`,
-  `gpt-4o-mini-transcribe`.
+- `openai` — the known ids: `gpt-transcribe`, `whisper-1`,
+  `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`.
 
 ## `stt_listen_start` / `stt_listen_stop`
 

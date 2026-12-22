@@ -1,6 +1,6 @@
 {
   "plugin_id": "tts",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": [
     "network",
     "PERMISSION_AUDIO_STREAM",
@@ -87,7 +87,7 @@
           },
           "model": {
             "type": "string",
-            "description": "Optional per-provider model override (defaults: gpt-4o-mini-tts, eleven_multilingual_v2)."
+            "description": "Optional per-provider model override (defaults: gpt-4o-mini-tts, eleven_multilingual_v2). OpenAI shuts down its speech models on 2027-01-06; prefer sherpa or elevenlabs."
           }
         },
         "required": [

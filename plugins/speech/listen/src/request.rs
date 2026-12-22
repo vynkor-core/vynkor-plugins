@@ -27,13 +27,23 @@ pub const MIN_TEMPERATURE: f32 = 0.0;
 pub const MAX_TEMPERATURE: f32 = 1.0;
 
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEFAULT_OPENAI_MODEL: &str = "whisper-1";
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-transcribe";
+
+/// Default when `base_url` points at another server: OpenAI-compatible
+/// servers know the original Whisper id, not OpenAI's newer ones.
+pub const DEFAULT_COMPATIBLE_MODEL: &str = "whisper-1";
 
 /// OpenAI transcription models known at the time of writing. Kept as a
 /// strict list so typos fail fast; the error message names the list. When
 /// OpenAI ships a new model, callers must bump this (or list it via
-/// `stt_models`, which mirrors this list).
-pub const OPENAI_MODELS: [&str; 3] = ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"];
+/// `stt_models`, which mirrors this list). OpenAI shuts down everything
+/// here except `gpt-transcribe` on 2027-02-26.
+pub const OPENAI_MODELS: [&str; 4] = [
+    "gpt-transcribe",
+    "whisper-1",
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+];
 
 /// Operator-supplied allowlist of env var names a caller's `api_key_env`
 /// may name. Comma-separated, exact (case-sensitive) match. Default-deny:

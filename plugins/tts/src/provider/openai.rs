@@ -12,6 +12,22 @@ use crate::request::{
 
 pub struct OpenAiProvider;
 
+/// What to do about a rejected request to OpenAI itself: its speech models
+/// are going away, and the raw provider error does not name the way out.
+pub fn shutdown_hint(params: &SynthesizeParams, status: u16) -> &'static str {
+    let is_openai = params
+        .base_url
+        .as_deref()
+        .is_none_or(|url| url.trim_end_matches('/') == DEFAULT_OPENAI_BASE_URL);
+    // 401, 429 and 5xx have causes of their own
+    if is_openai && matches!(status, 400 | 403 | 404 | 410) {
+        " (OpenAI shuts down its speech models on 2027-01-06: use provider sherpa or \
+         elevenlabs, or base_url of an OpenAI-compatible server)"
+    } else {
+        ""
+    }
+}
+
 impl Provider for OpenAiProvider {
     fn build_http_request(&self, params: &SynthesizeParams, api_key: &str) -> HttpRequestJson {
         let base_url = params
@@ -91,6 +107,15 @@ mod tests {
             speed: 1.0,
             timeout_ms: 30_000,
         }
+    }
+
+    #[test]
+    fn shutdown_hint_only_for_openai_itself() {
+        let mut p = params();
+        assert!(shutdown_hint(&p, 404).contains("sherpa"));
+        assert_eq!(shutdown_hint(&p, 401), "");
+        p.base_url = Some("http://localhost:8080/v1".to_string());
+        assert_eq!(shutdown_hint(&p, 404), "");
     }
 
     #[test]
