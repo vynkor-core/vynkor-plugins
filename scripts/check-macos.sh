@@ -4,7 +4,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo "run this on a Mac" >&2; exit 2; }
-export LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1
+# opus asks for a CMake older than CMake 4 agrees to be
+export LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1 CMAKE_POLICY_VERSION_MINIMUM=3.5
 plugins=("$@")
 if [[ ${#plugins[@]} -eq 0 ]]; then
   for dir in plugins/*/; do

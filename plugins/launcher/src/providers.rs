@@ -1,5 +1,5 @@
 use crate::config::{is_allowed, Config, DesktopLauncher, TerminalKind};
-use crate::desktop::{self, DesktopEntry};
+use crate::desktop::DesktopEntry;
 use crate::runner::binary_in_path;
 use crate::steam::{self, SteamEntry};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ pub(crate) fn scan_desktop_apps(dirs: &[PathBuf], include_hidden: bool) -> Vec<A
     #[cfg(target_os = "macos")]
     return crate::macos::scan_apps(dirs, include_hidden);
     #[cfg(not(target_os = "macos"))]
-    desktop::scan_desktop_dirs(dirs, include_hidden)
+    crate::desktop::scan_desktop_dirs(dirs, include_hidden)
         .into_iter()
         .map(AppEntry::from_desktop)
         .collect()
@@ -454,8 +454,10 @@ fn fallback_exec(app: &AppEntry, extra_args: &[String]) -> Result<(String, Vec<S
 mod tests {
     use super::*;
     use crate::config::Config;
+    #[cfg(not(target_os = "macos"))]
     use tempfile::TempDir;
 
+    #[cfg(not(target_os = "macos"))]
     fn cfg_with_dirs(
         desktop: Option<TempDir>,
         steam: Option<TempDir>,
