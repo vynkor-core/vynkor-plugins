@@ -8,7 +8,7 @@
 //! the loop's own `&mut VynkorClient` in hand. Sequential, one request at
 //! a time — same model `network`, `ai`, and `ping-pong-rs` already use.
 //!
-//! Cloud providers (`openai`, `elevenlabs`) route HTTP through the
+//! Cloud providers (`openai-compatible`, `elevenlabs`) route HTTP through the
 //! `network` plugin's `http_request` action. The local provider (`sherpa`)
 //! synthesizes in-process and never touches the network. See ROADMAP.md
 //! for the design rationale.

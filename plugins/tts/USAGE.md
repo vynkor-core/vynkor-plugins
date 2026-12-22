@@ -22,11 +22,11 @@ Turn text into audio bytes.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `provider` | yes | `sherpa` (local) \| `openai` \| `elevenlabs` (cloud) |
+| `provider` | yes | `sherpa` (local) \| `openai-compatible` (your server) \| `elevenlabs` (cloud) |
 | `text` | yes | 1–4000 chars; trimmed |
 | `voice` | yes | provider-specific id (below) |
 | `api_key_env` | cloud only | lookup handle (env-var-style name) for the provider key — `tts` reads it from the `secrets` plugin's vault first, then falls back to its own env; must be on the operator's `TTS_PLUGIN_ALLOWED_KEY_ENVS` allowlist. Never pass a literal key. |
-| `format` | no | `sherpa`: `wav` (default) \| `pcm` \| `mp3`. `openai`: `mp3` (default) \| `wav` \| `pcm` \| `opus` \| `aac` \| `flac`. `elevenlabs`: `mp3` (default) \| `pcm` \| `ulaw` |
+| `format` | no | `sherpa`: `wav` (default) \| `pcm` \| `mp3`. `openai-compatible`: `mp3` (default) \| `wav` \| `pcm` \| `opus` \| `aac` \| `flac`. `elevenlabs`: `mp3` (default) \| `pcm` \| `ulaw` |
 | `speed` | no | `0.25`–`4.0`, default `1.0`, clamped |
 | `timeout_ms` | no | default 30000, capped at 60000; cloud hops additionally capped at 30000 by `network` |
 | `base_url` | no | override the provider endpoint |
@@ -65,9 +65,8 @@ Turn text into audio bytes.
   Ask the plugin: `tts_voices` with `{"provider":"sherpa"}`.
 - **sherpa / piper** — single-speaker: any non-empty `voice` works (maps
   to sid 0). Multi-speaker models: `sid:N`.
-- **openai** — `alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`,
-  `onyx`, `nova`, `sage`, `shimmer`, `verse`, `amethyst` (validated at
-  parse time; unknown → error naming the list).
+- **openai-compatible** — whatever your server offers; the plugin passes the
+  name through unchecked.
 - **elevenlabs** — any voice id from your account (`21m00Tcm4TlvDq8ikWAM`
   is the classic "Rachel"): list via the ElevenLabs dashboard or
   `GET /v1/voices`.
@@ -92,20 +91,6 @@ Local Piper, raw PCM:
   "text": "Offline, private, fast.",
   "voice": "anything",
   "format": "pcm"
-}
-```
-
-OpenAI, MP3 out (its speech models shut down on 2027-01-06; prefer `sherpa`
-or `elevenlabs` for anything new):
-
-```json
-{
-  "provider": "openai",
-  "text": "Hello from the cloud.",
-  "voice": "nova",
-  "api_key_env": "OPENAI_API_KEY",
-  "format": "mp3",
-  "model": "gpt-4o-mini-tts"
 }
 ```
 
@@ -144,27 +129,15 @@ ElevenLabs, μ-law at 8 kHz (telephony/Twilio):
 }
 ```
 
-OpenAI, Opus out (low-latency streaming):
-
-```json
-{
-  "provider": "openai",
-  "text": "Hello from the cloud.",
-  "voice": "nova",
-  "api_key_env": "OPENAI_API_KEY",
-  "format": "opus"
-}
-```
-
 OpenAI-compatible / self-hosted endpoint (any server speaking
 `POST /v1/audio/speech`):
 
 ```json
 {
-  "provider": "openai",
+  "provider": "openai-compatible",
   "text": "Local gateway.",
-  "voice": "alloy",
-  "api_key_env": "OPENAI_API_KEY",
+  "voice": "af_heart",
+  "api_key_env": "MY_TTS_KEY",
   "base_url": "http://localhost:8880/v1"
 }
 ```
@@ -274,9 +247,9 @@ string.
 | `unsupported provider: X` | unknown provider name |
 | `missing required field: text` / `text must not be empty` / `text exceeds max length of 4000 chars` | bad `text` |
 | `missing required field: voice` / `voice must not be empty` | bad `voice` |
-| `unknown openai voice 'X' (known: ...)` | bad openai voice |
+| `OpenAI speech is not supported: ...` | `openai-compatible` (or the old `openai`) without `base_url`, or with api.openai.com |
 | `sherpa supports formats wav\|pcm\|mp3, got: X` | bad format for sherpa |
-| `openai supports formats mp3\|wav\|pcm\|opus\|aac\|flac, got: X` | bad format for openai |
+| `openai-compatible supports formats mp3\|wav\|pcm\|opus\|aac\|flac, got: X` | bad format for openai-compatible |
 | `elevenlabs supports formats mp3\|pcm\|ulaw, got: X` | bad format for elevenlabs |
 | `missing required field: api_key_env` / `api_key_env must not be empty` | cloud provider without a key reference |
 | `api_key_env 'X' is not in the operator's TTS_PLUGIN_ALLOWED_KEY_ENVS allowlist` | key env not allowlisted |
@@ -304,8 +277,8 @@ string.
   per-call round trip and surfaces misconfiguration early.
 - **Local = private.** `sherpa` never touches the network; the audio never
   leaves the machine. Use it for anything sensitive or high-volume.
-- **Cloud = convenience.** `openai`/`elevenlabs` for voices the local
-  model can't do. Both normalize to the same response shape, so callers
+- **Cloud = convenience.** `elevenlabs` for voices the local
+  model can't do; `openai-compatible` for a server you run. Both normalize to the same response shape, so callers
   can switch providers with a one-field change.
 - **WAV for analysis, MP3 for storage.** `wav`/`pcm` responses carry real
   `sample_rate_hz`/`num_channels`/`duration_seconds`; MP3 bodies don't.

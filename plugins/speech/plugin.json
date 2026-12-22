@@ -1,6 +1,6 @@
 {
   "plugin_id": "speech",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "permissions": [
     "PERMISSION_AUDIO_STREAM",
     "PERMISSION_EVENT_PUBLISH",
@@ -25,7 +25,7 @@
   "actions": [
     {
       "name": "tts_synthesize",
-      "description": "Synthesize speech and return the audio bytes: provider (sherpa = local in-process ONNX, openai/elevenlabs = cloud), text, voice, optional format/speed/model/base_url. Cloud providers send the text off this machine; sherpa does not.",
+      "description": "Synthesize speech and return the audio bytes: provider (sherpa = local in-process ONNX, elevenlabs = cloud, openai-compatible = your own server at base_url), text, voice, optional format/speed/model/base_url. elevenlabs sends the text off this machine, openai-compatible sends it to base_url, sherpa keeps it in this process. OpenAI itself is not supported.",
       "risk": "medium",
       "input": {
         "type": "object",
@@ -34,10 +34,10 @@
             "type": "string",
             "enum": [
               "sherpa",
-              "openai",
+              "openai-compatible",
               "elevenlabs"
             ],
-            "description": "sherpa = in-process local ONNX; openai/elevenlabs = cloud via network. Required."
+            "description": "sherpa = in-process local ONNX; elevenlabs = cloud via network; openai-compatible = any server with POST /audio/speech, needs base_url. Required."
           },
           "text": {
             "type": "string",
@@ -47,7 +47,7 @@
           },
           "voice": {
             "type": "string",
-            "description": "Required. sherpa: Kokoro name (af_heart, ...) or sid:N; openai: documented voice id; elevenlabs: your account's voice id."
+            "description": "Required. sherpa: Kokoro name (af_heart, ...) or sid:N; openai-compatible: a voice of that server; elevenlabs: your account's voice id."
           },
           "api_key_env": {
             "type": "string",
@@ -64,7 +64,7 @@
               "flac",
               "ulaw"
             ],
-            "description": "Per-provider subset: sherpa wav|pcm|mp3 (default wav); openai mp3|wav|pcm|opus|aac|flac (default mp3); elevenlabs mp3|pcm|ulaw (default mp3)."
+            "description": "Per-provider subset: sherpa wav|pcm|mp3 (default wav); openai-compatible mp3|wav|pcm|opus|aac|flac (default mp3); elevenlabs mp3|pcm|ulaw (default mp3)."
           },
           "speed": {
             "type": "number",
@@ -81,11 +81,11 @@
           "base_url": {
             "type": "string",
             "format": "uri",
-            "description": "Optional per-provider override (defaults: https://api.openai.com/v1, https://api.elevenlabs.io)."
+            "description": "Required for openai-compatible (api.openai.com is refused). Optional for elevenlabs (default https://api.elevenlabs.io)."
           },
           "model": {
             "type": "string",
-            "description": "Optional per-provider model override (defaults: gpt-4o-mini-tts, eleven_multilingual_v2). OpenAI shuts down its speech models on 2027-01-06; prefer sherpa or elevenlabs."
+            "description": "Optional per-provider model override (defaults: tts-1 for openai-compatible, eleven_multilingual_v2)."
           }
         },
         "required": [
@@ -139,7 +139,7 @@
     },
     {
       "name": "tts_voices",
-      "description": "List the voices available for a provider (sherpa or openai; elevenlabs is rejected because its voices are per-account). Read-only.",
+      "description": "List the voices available for a provider (sherpa only: elevenlabs voices are per-account, an openai-compatible server has its own). Read-only.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -148,7 +148,6 @@
             "type": "string",
             "enum": [
               "sherpa",
-              "openai",
               "elevenlabs"
             ],
             "description": "elevenlabs is rejected: voices are per-account."

@@ -3,7 +3,7 @@
 # config.yaml (see repo root config.yaml for the full schema).
 #
 # `tts` declares zero kernel permissions (same reasoning as `ai`):
-#   - cloud providers (openai, elevenlabs) route their HTTP through the
+#   - cloud providers (openai-compatible, elevenlabs) route their HTTP through the
 #     `network` plugin's `http_request` action, so `network` must be
 #     registered and running for them to work;
 #   - the local provider (`sherpa`) opens no sockets at all — it loads an
@@ -26,21 +26,23 @@ plugins:
       # could name *any* env var this process has (not just a provider
       # key) and get its value sent straight into an outbound request
       # header to a caller-controlled base_url.
-      - TTS_PLUGIN_ALLOWED_KEY_ENVS=OPENAI_API_KEY,ELEVENLABS_API_KEY
+      - TTS_PLUGIN_ALLOWED_KEY_ENVS=ELEVENLABS_API_KEY,MY_TTS_KEY
       # --- Provider API keys (cloud providers only) ------------------------
       # Callers reference a key by its env-var-style name, e.g.
-      #   "api_key_env": "OPENAI_API_KEY"
+      #   "api_key_env": "ELEVENLABS_API_KEY"
       # and tts resolves that name secrets-first at call time:
       #   1. the `secrets` plugin's vault — the operator stores the key in
       #      tts's own vault under that exact name:
-      #        secret_set {"name":"OPENAI_API_KEY","value":"sk-..."}
+      #        secret_set {"name":"ELEVENLABS_API_KEY","value":"..."}
       #      (requires the `secrets` plugin to be registered and running;
       #      tts declares PERMISSION_SECRETS to call its gated secret_get);
       #   2. the env vars below — plaintext fallback.
       # The vault wins when both hold a value. The key value itself is
       # never logged and never accepted from the caller (name only).
-      # OpenAI TTS key. Callers reference it via "api_key_env": "OPENAI_API_KEY".
-      - OPENAI_API_KEY=sk-...
+      # Key of your own OpenAI-compatible server (provider openai-compatible,
+      # base_url required). A server without auth ignores the value, but it
+      # must not be empty.
+      - MY_TTS_KEY=none
       # ElevenLabs key. "api_key_env": "ELEVENLABS_API_KEY".
       - ELEVENLABS_API_KEY=...
       # --- Required for the local provider (sherpa) ------------------------

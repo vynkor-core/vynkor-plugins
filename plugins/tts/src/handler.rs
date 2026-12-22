@@ -3,7 +3,7 @@
 //!
 //!   - `sherpa` (local): synthesize in-process via sherpa-onnx — no HTTP,
 //!     no `network` hop.
-//!   - `openai` / `elevenlabs` (cloud): build the provider HTTP request,
+//!   - `openai-compatible` / `elevenlabs` (cloud): build the provider HTTP request,
 //!     send it through `network`'s `http_request` action, parse the audio
 //!     body — same flow as `ai`'s `chat_completion` handler.
 
@@ -11,11 +11,10 @@ use vynkor_sdk::proto::{AudioCodec, AudioStreamChunk};
 use vynkor_sdk::VynkorClient;
 
 use crate::provider::{
-    elevenlabs::ElevenLabsProvider, openai::OpenAiProvider, opus, AudioResult, Provider, VoiceInfo,
+    elevenlabs::ElevenLabsProvider, openai::OpenAiCompatibleProvider, opus, AudioResult, Provider,
+    VoiceInfo,
 };
-use crate::request::{
-    self, AudioFormat, Provider as ProviderKind, SynthesizeParams, OPENAI_VOICES,
-};
+use crate::request::{self, AudioFormat, Provider as ProviderKind, SynthesizeParams};
 
 /// `network`'s `http_request` response shape (see
 /// `plugins/network/src/handler.rs::HttpResponseJson`) — only the fields
@@ -45,7 +44,7 @@ pub async fn handle_tts_synthesize(
             eprintln!("[tts] sherpa synthesize returned");
             r.map_err(|e| format!("sherpa synthesize task failed: {e}"))??
         }
-        ProviderKind::OpenAi | ProviderKind::ElevenLabs => {
+        ProviderKind::OpenAiCompatible | ProviderKind::ElevenLabs => {
             synthesize_cloud(client, &params).await?
         }
     };
@@ -63,19 +62,9 @@ pub async fn handle_tts_voices(
         ProviderKind::Sherpa => tokio::task::spawn_blocking(crate::provider::sherpa::voices)
             .await
             .map_err(|e| format!("sherpa voices task failed: {e}"))??,
-        ProviderKind::OpenAi => OPENAI_VOICES
-            .iter()
-            .map(|v| VoiceInfo {
-                id: v.to_string(),
-                name: v.to_string(),
-            })
-            .collect(),
-        ProviderKind::ElevenLabs => {
-            return Err(
-                "elevenlabs voices are per-account; list them via the ElevenLabs \
-                         dashboard or GET /v1/voices with an account key"
-                    .to_string(),
-            )
+        // parse_voices_request lets only sherpa through
+        ProviderKind::OpenAiCompatible | ProviderKind::ElevenLabs => {
+            return Err(format!("{} has no voice list here", provider.as_str()))
         }
     };
     serde_json::to_vec(&voices).map_err(|e| format!("failed to encode response: {e}"))
@@ -99,7 +88,7 @@ async fn synthesize_cloud(
     let api_key = crate::key_resolve::resolve_api_key(client, &params.api_key_env).await?;
 
     let provider: &dyn Provider = match params.provider {
-        ProviderKind::OpenAi => &OpenAiProvider,
+        ProviderKind::OpenAiCompatible => &OpenAiCompatibleProvider,
         ProviderKind::ElevenLabs => &ElevenLabsProvider,
         ProviderKind::Sherpa => unreachable!("sherpa handled separately"),
     };
@@ -122,12 +111,8 @@ async fn synthesize_cloud(
         .map_err(|e| format!("malformed network response: {e}"))?;
 
     if !(200..300).contains(&net_resp.status) {
-        let hint = match params.provider {
-            ProviderKind::OpenAi => crate::provider::openai::shutdown_hint(params, net_resp.status),
-            _ => "",
-        };
         return Err(format!(
-            "provider returned HTTP {}: {}{hint}",
+            "provider returned HTTP {}: {}",
             net_resp.status, net_resp.body
         ));
     }
@@ -153,7 +138,7 @@ pub fn parse_cloud_body(
     format: AudioFormat,
 ) -> Result<AudioResult, String> {
     let provider: &dyn Provider = match provider {
-        ProviderKind::OpenAi => &OpenAiProvider,
+        ProviderKind::OpenAiCompatible => &OpenAiCompatibleProvider,
         ProviderKind::ElevenLabs => &ElevenLabsProvider,
         ProviderKind::Sherpa => return Err("sherpa is not a cloud provider".to_string()),
     };

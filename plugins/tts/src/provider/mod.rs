@@ -1,7 +1,7 @@
 //! Per-provider adapters and the normalized audio shape.
 //!
 //! Two kinds of provider:
-//!   - **cloud** (`openai`, `elevenlabs`): build the HTTP request, hand it
+//!   - **cloud** (`openai-compatible`, `elevenlabs`): build the HTTP request, hand it
 //!     to `network`'s `http_request` action, parse the response — exactly
 //!     the `ai` plugin model.
 //!   - **local** (`sherpa`): synthesize in-process via sherpa-onnx; no

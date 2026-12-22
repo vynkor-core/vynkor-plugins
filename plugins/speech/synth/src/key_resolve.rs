@@ -1,4 +1,4 @@
-//! Provider API-key resolution for the cloud providers (`openai`,
+//! Provider API-key resolution for the cloud providers (`openai-compatible`,
 //! `elevenlabs`): secrets-first, with the process environment as fallback.
 //!
 //! The caller passes an env-var-style *handle* (`api_key_env`), which is

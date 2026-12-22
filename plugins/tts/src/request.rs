@@ -24,11 +24,12 @@ pub const MIN_SPEED: f32 = 0.25;
 pub const MAX_SPEED: f32 = 4.0;
 pub const DEFAULT_SPEED: f32 = 1.0;
 
-pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-/// OpenAI shuts down all its `/audio/speech` models, this one included, on
-/// 2027-01-06. The replacement speaks only the Realtime API, which the
-/// `http_request` route cannot carry, so there is no newer id to put here.
-pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini-tts";
+/// OpenAI's own host. It shuts down every `/audio/speech` model on
+/// 2027-01-06, and the replacement speaks only the Realtime API, which the
+/// `http_request` route cannot carry: requests to it are refused up front.
+const OPENAI_HOST: &str = "api.openai.com";
+/// The id most OpenAI-compatible servers accept.
+pub const DEFAULT_COMPATIBLE_MODEL: &str = "tts-1";
 pub const DEFAULT_ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io";
 pub const DEFAULT_ELEVENLABS_MODEL: &str = "eleven_multilingual_v2";
 
@@ -57,19 +58,22 @@ pub fn is_allowed_key_env(name: &str, allowed: &std::collections::HashSet<String
     allowed.contains(name)
 }
 
-/// OpenAI voice ids known at the time of writing. Kept as a strict list so
-/// typos fail fast; the error message names the list. When OpenAI ships a
-/// new voice, callers must bump this (or the model they target won't
-/// accept it anyway).
-pub const OPENAI_VOICES: [&str; 12] = [
-    "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse",
-    "amethyst",
-];
+/// True if `base_url` points at OpenAI itself rather than a compatible server.
+fn is_openai_host(base_url: &str) -> bool {
+    let rest = base_url.split_once("://").map_or(base_url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    host.trim()
+        .trim_end_matches('.')
+        .eq_ignore_ascii_case(OPENAI_HOST)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     Sherpa,
-    OpenAi,
+    /// Any server speaking `POST /audio/speech`; `base_url` is required.
+    OpenAiCompatible,
     ElevenLabs,
 }
 
@@ -77,7 +81,7 @@ impl Provider {
     pub fn as_str(&self) -> &'static str {
         match self {
             Provider::Sherpa => "sherpa",
-            Provider::OpenAi => "openai",
+            Provider::OpenAiCompatible => "openai-compatible",
             Provider::ElevenLabs => "elevenlabs",
         }
     }
@@ -142,7 +146,8 @@ pub fn parse_request(params_json: &[u8]) -> Result<SynthesizeParams, String> {
 
     let provider = match raw.provider.as_deref() {
         Some("sherpa") => Provider::Sherpa,
-        Some("openai") => Provider::OpenAi,
+        // "openai" is the old name, still in the configs of self-hosted servers
+        Some("openai-compatible" | "openai") => Provider::OpenAiCompatible,
         Some("elevenlabs") => Provider::ElevenLabs,
         Some(other) => return Err(format!("unsupported provider: {other}")),
         None => return Err("missing required field: provider".to_string()),
@@ -164,12 +169,6 @@ pub fn parse_request(params_json: &[u8]) -> Result<SynthesizeParams, String> {
     if voice.is_empty() {
         return Err("voice must not be empty".to_string());
     }
-    if provider == Provider::OpenAi && !OPENAI_VOICES.contains(&voice.as_str()) {
-        return Err(format!(
-            "unknown openai voice '{voice}' (known: {})",
-            OPENAI_VOICES.join(", ")
-        ));
-    }
 
     // Cloud providers need an allowlisted env var name; local does not.
     let api_key_env = match (provider, raw.api_key_env) {
@@ -180,6 +179,14 @@ pub fn parse_request(params_json: &[u8]) -> Result<SynthesizeParams, String> {
     };
 
     let base_url = raw.base_url.filter(|u| !u.is_empty());
+    if provider == Provider::OpenAiCompatible && base_url.as_deref().is_none_or(is_openai_host) {
+        return Err(
+            "OpenAI speech is not supported: OpenAI shuts down its speech models on \
+             2027-01-06. Use provider sherpa or elevenlabs, or set base_url to your own \
+             OpenAI-compatible server"
+                .to_string(),
+        );
+    }
     let model = raw.model.filter(|m| !m.is_empty());
 
     let format = match (provider, raw.format.as_deref()) {
@@ -189,15 +196,15 @@ pub fn parse_request(params_json: &[u8]) -> Result<SynthesizeParams, String> {
         (Provider::Sherpa, Some(other)) => {
             return Err(format!("sherpa supports formats wav|pcm|mp3, got: {other}"))
         }
-        (Provider::OpenAi, None | Some("mp3")) => AudioFormat::Mp3,
-        (Provider::OpenAi, Some("wav")) => AudioFormat::Wav,
-        (Provider::OpenAi, Some("pcm")) => AudioFormat::Pcm,
-        (Provider::OpenAi, Some("opus")) => AudioFormat::Opus,
-        (Provider::OpenAi, Some("aac")) => AudioFormat::Aac,
-        (Provider::OpenAi, Some("flac")) => AudioFormat::Flac,
-        (Provider::OpenAi, Some(other)) => {
+        (Provider::OpenAiCompatible, None | Some("mp3")) => AudioFormat::Mp3,
+        (Provider::OpenAiCompatible, Some("wav")) => AudioFormat::Wav,
+        (Provider::OpenAiCompatible, Some("pcm")) => AudioFormat::Pcm,
+        (Provider::OpenAiCompatible, Some("opus")) => AudioFormat::Opus,
+        (Provider::OpenAiCompatible, Some("aac")) => AudioFormat::Aac,
+        (Provider::OpenAiCompatible, Some("flac")) => AudioFormat::Flac,
+        (Provider::OpenAiCompatible, Some(other)) => {
             return Err(format!(
-                "openai supports formats mp3|wav|pcm|opus|aac|flac, got: {other}"
+                "openai-compatible supports formats mp3|wav|pcm|opus|aac|flac, got: {other}"
             ))
         }
         (Provider::ElevenLabs, None | Some("mp3")) => AudioFormat::Mp3,
@@ -242,7 +249,10 @@ pub fn parse_voices_request(params_json: &[u8]) -> Result<Provider, String> {
     let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
     match raw.provider.as_deref() {
         Some("sherpa") => Ok(Provider::Sherpa),
-        Some("openai") => Ok(Provider::OpenAi),
+        Some("openai-compatible" | "openai") => Err(
+            "an OpenAI-compatible server has its own voices; see that server's documentation"
+                .to_string(),
+        ),
         Some("elevenlabs") => Err(
             "elevenlabs voices are per-account; list them via the ElevenLabs dashboard or \
              GET /v1/voices with an account key"
@@ -368,12 +378,13 @@ mod tests {
         })
     }
 
-    fn valid_openai_json() -> serde_json::Value {
+    fn valid_compatible_json() -> serde_json::Value {
         serde_json::json!({
-            "provider": "openai",
+            "provider": "openai-compatible",
             "text": "Hello, world!",
             "voice": "alloy",
-            "api_key_env": "OPENAI_API_KEY",
+            "api_key_env": "MY_TTS_KEY",
+            "base_url": "http://localhost:8880/v1",
         })
     }
 
@@ -412,25 +423,63 @@ mod tests {
     }
 
     #[test]
-    fn accepts_minimal_openai_request() {
-        let params = parse_request(valid_openai_json().to_string().as_bytes()).unwrap();
-        assert_eq!(params.provider, Provider::OpenAi);
+    fn accepts_minimal_compatible_request() {
+        let params = parse_request(valid_compatible_json().to_string().as_bytes()).unwrap();
+        assert_eq!(params.provider, Provider::OpenAiCompatible);
         assert_eq!(params.format, AudioFormat::Mp3);
-        assert_eq!(params.base_url, None);
+        assert_eq!(params.base_url.as_deref(), Some("http://localhost:8880/v1"));
         assert_eq!(params.model, None);
     }
 
     #[test]
-    fn openai_rejects_unknown_voice() {
-        let mut body = valid_openai_json();
-        body["voice"] = "alloi".into();
-        let err = parse_request(body.to_string().as_bytes()).unwrap_err();
-        assert!(err.contains("unknown openai voice"), "error was: {err}");
+    fn compatible_accepts_any_voice() {
+        let mut body = valid_compatible_json();
+        body["voice"] = "af_heart".into();
+        let params = parse_request(body.to_string().as_bytes()).unwrap();
+        assert_eq!(params.voice, "af_heart");
     }
 
     #[test]
-    fn openai_requires_api_key_env() {
-        let mut body = valid_openai_json();
+    fn old_openai_name_still_reaches_a_compatible_server() {
+        let mut body = valid_compatible_json();
+        body["provider"] = "openai".into();
+        let params = parse_request(body.to_string().as_bytes()).unwrap();
+        assert_eq!(params.provider, Provider::OpenAiCompatible);
+    }
+
+    #[test]
+    fn openai_itself_is_refused_with_the_way_out() {
+        for provider in ["openai", "openai-compatible"] {
+            for url in [
+                None,
+                Some(""),
+                Some("https://api.openai.com/v1"),
+                Some("https://API.OpenAI.com:443/v1/"),
+                Some("https://api.openai.com./v1"),
+            ] {
+                let mut body = valid_compatible_json();
+                body["provider"] = provider.into();
+                body["base_url"] = url.into();
+                let err = parse_request(body.to_string().as_bytes()).unwrap_err();
+                assert!(err.contains("sherpa"), "{provider} {url:?}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn hosts_that_only_mention_openai_are_not_openai() {
+        for url in [
+            "https://api.groq.com/openai/v1",
+            "https://api.openai.com.example.org/v1",
+            "http://localhost:8880/api.openai.com",
+        ] {
+            assert!(!is_openai_host(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn compatible_requires_api_key_env() {
+        let mut body = valid_compatible_json();
         body.as_object_mut().unwrap().remove("api_key_env");
         let err = parse_request(body.to_string().as_bytes()).unwrap_err();
         assert!(err.contains("api_key_env"), "error was: {err}");
@@ -467,9 +516,9 @@ mod tests {
     }
 
     #[test]
-    fn openai_accepts_opus_aac_flac() {
+    fn compatible_accepts_opus_aac_flac() {
         for f in ["opus", "aac", "flac"] {
-            let mut body = valid_openai_json();
+            let mut body = valid_compatible_json();
             body["format"] = f.into();
             let params = parse_request(body.to_string().as_bytes()).unwrap();
             assert_eq!(params.format.as_str(), f);
@@ -496,13 +545,13 @@ mod tests {
             ("sherpa", "aac"),
             ("sherpa", "flac"),
             ("sherpa", "ulaw"),
-            ("openai", "ulaw"),
+            ("openai-compatible", "ulaw"),
             ("elevenlabs", "opus"),
         ];
         for (provider, format) in cases {
             let mut body = match provider {
                 "sherpa" => valid_sherpa_json(),
-                "openai" => valid_openai_json(),
+                "openai-compatible" => valid_compatible_json(),
                 _ => serde_json::json!({
                     "provider": "elevenlabs",
                     "text": "hi",
@@ -579,8 +628,8 @@ mod tests {
     }
 
     #[test]
-    fn openai_defaults_apply_when_omitted() {
-        let params = parse_request(valid_openai_json().to_string().as_bytes()).unwrap();
+    fn compatible_defaults_apply_when_omitted() {
+        let params = parse_request(valid_compatible_json().to_string().as_bytes()).unwrap();
         assert_eq!(params.speed, DEFAULT_SPEED);
         assert_eq!(params.timeout_ms, DEFAULT_TIMEOUT_MS);
     }
@@ -611,15 +660,18 @@ mod tests {
     }
 
     #[test]
-    fn voices_request_accepts_sherpa_and_openai() {
+    fn voices_request_accepts_sherpa_only() {
         assert_eq!(
             parse_voices_request(br#"{"provider":"sherpa"}"#).unwrap(),
             Provider::Sherpa
         );
-        assert_eq!(
-            parse_voices_request(br#"{"provider":"openai"}"#).unwrap(),
-            Provider::OpenAi
-        );
+        for body in [
+            br#"{"provider":"openai"}"#.as_slice(),
+            br#"{"provider":"openai-compatible"}"#,
+        ] {
+            let err = parse_voices_request(body).unwrap_err();
+            assert!(err.contains("its own voices"), "error was: {err}");
+        }
     }
 
     #[test]
