@@ -992,6 +992,7 @@ mod tests {
                 timeout_ms: 0,
                 streaming: false,
                 caller_plugin_id: caller.to_string(),
+                target_plugin: String::new(),
             })),
             ..Default::default()
         }
@@ -1703,6 +1704,7 @@ mod tests {
                 timeout_ms: 0,
                 streaming: true,
                 caller_plugin_id: "ai".into(),
+                target_plugin: String::new(),
             })),
             ..Default::default()
         }

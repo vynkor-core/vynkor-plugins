@@ -124,7 +124,10 @@ impl Kernel {
     /// (exact types, or `"*"`). Receive them with [`Kernel::events`].
     pub async fn subscribe(&self, event_types: Vec<String>) -> bool {
         let env = Envelope {
-            payload: Some(envelope::Payload::Subscribe(Subscribe { event_types })),
+            payload: Some(envelope::Payload::Subscribe(Subscribe {
+                event_types,
+                since: String::new(),
+            })),
             ..Default::default()
         };
         self.out.send(Out::Envelope(Box::new(env))).await.is_ok()
@@ -427,6 +430,7 @@ mod tests {
                 event_type: "plugin.x.ping".into(),
                 payload_json: br#"{"k": "v"}"#.to_vec(),
                 retry_count: 0,
+                cursor: String::new(),
             })),
             ..Default::default()
         })

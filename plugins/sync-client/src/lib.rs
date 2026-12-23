@@ -334,6 +334,7 @@ async fn heartbeat_task(
                 timeout_ms: 0,
                 streaming: false,
                 caller_plugin_id: "sync-client".into(),
+                target_plugin: String::new(),
             })),
             ..Default::default()
         };
@@ -420,7 +421,7 @@ mod tests {
 
         let env = recv(kernel).await;
         match env.payload {
-            Some(envelope::Payload::Subscribe(Subscribe { event_types })) => {
+            Some(envelope::Payload::Subscribe(Subscribe { event_types, .. })) => {
                 assert_eq!(event_types, vec!["plugin.sync.sync.delta".to_string()]);
             }
             other => panic!("expected Subscribe, got {other:?}"),

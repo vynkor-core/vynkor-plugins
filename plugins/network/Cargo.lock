@@ -249,7 +249,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -956,7 +956,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1132,7 +1132,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1356,7 +1356,7 @@ dependencies = [
  "fastrand",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1621,9 +1621,9 @@ dependencies = [
 
 [[package]]
 name = "vynkor-sdk"
-version = "0.0.7"
+version = "0.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1baf0e93412a1133b9dbfc23ec5eb80d27da80ea5aa457f7dfb8088947168eb"
+checksum = "dd18cd0ecccc2926543aa2f45dbe9422bf485cd1a29ea900f3920b094bb4dacc"
 dependencies = [
  "crc32fast",
  "futures-util",
@@ -1636,9 +1636,9 @@ dependencies = [
 
 [[package]]
 name = "vynkor-wire"
-version = "0.0.5"
+version = "0.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2be26dabf0effe7325976822e68afcdf40b51c22a7acd52d671444e6494141ba"
+checksum = "2a31b3887eb0a044de523bbc2c56f9581cfc8b22f68b1566598fd728cfb5968c"
 dependencies = [
  "crc32fast",
  "hkdf",

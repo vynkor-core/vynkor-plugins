@@ -458,6 +458,7 @@ mod tests {
                                     timeout_ms: 0,
                                     streaming: false,
                                     caller_plugin_id: "tester".into(),
+                                    target_plugin: String::new(),
                                 })),
                                 ..Default::default()
                             };

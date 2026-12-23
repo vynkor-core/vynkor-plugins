@@ -754,6 +754,7 @@ mod tests {
                                     timeout_ms: 0,
                                     streaming: false,
                                     caller_plugin_id: "tester".into(),
+                                    target_plugin: String::new(),
                                 })),
                                 ..Default::default()
                             };
@@ -771,6 +772,7 @@ mod tests {
                                     event_type,
                                     payload_json: serde_json::to_vec(&payload).unwrap(),
                                     retry_count: 0,
+                                    cursor: String::new(),
                                 })),
                                 ..Default::default()
                             };
