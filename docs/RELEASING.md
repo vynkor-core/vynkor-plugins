@@ -119,9 +119,9 @@ trusting B only installs; the same client refuses the A-signed registry.
   build artifact shows such things without touching the store.
 - **A pipe hides a failed upload.** Steps that end in `| tee` need
   `set -o pipefail`.
-- **`phone` is not in the store.** It takes photos without a window or a sound
-  and is made for one phone model; releasing it is the owner's decision. Name the
-  plugins in `-f plugins=`: a run without a list would include it.
+- **`phone` is not meant for the store.** It is built for the phone itself
+  (aarch64, `scripts/phone-build.sh`) and `release-all.sh` skips it, so it always
+  shows up as "not in the store" when versions are compared.
 - **Release from a separate worktree.** `sign-and-publish.sh` overwrites
   `registry.json` and `dist/`. `.env` is not in git: link it into the
   worktree, and remove the link before removing the worktree.
