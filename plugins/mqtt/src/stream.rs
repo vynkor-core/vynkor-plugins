@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, RwLock};
 pub struct Subscription {
     pub topic: String,
     pub qos: rumqttc::QoS,
+    pub stream: bool,
     pub sender: mpsc::Sender<MqttMessage>,
 }
 
@@ -57,12 +58,14 @@ impl StreamManager {
         &self,
         topic: &str,
         qos: rumqttc::QoS,
+        stream: bool,
     ) -> mpsc::Receiver<MqttMessage> {
         let (tx, rx) = mpsc::channel(1000);
 
         let sub = Subscription {
             topic: topic.to_string(),
             qos,
+            stream,
             sender: tx,
         };
 
@@ -84,7 +87,7 @@ impl StreamManager {
         let subs = self.subscriptions.read().await;
         for sub in subs
             .values()
-            .filter(|s| topic_matches(&s.topic, &msg.topic))
+            .filter(|s| s.stream && topic_matches(&s.topic, &msg.topic))
         {
             let _ = sub.sender.send(msg.clone()).await;
         }
@@ -101,7 +104,7 @@ impl StreamManager {
         };
         for sub in subs
             .values()
-            .filter(|s| topic_matches(&s.topic, &msg.topic))
+            .filter(|s| s.stream && topic_matches(&s.topic, &msg.topic))
         {
             if let Err(e) = sub.sender.try_send(msg.clone()) {
                 tracing::warn!(topic = %msg.topic, "stream subscriber unavailable: {e}");
@@ -117,6 +120,15 @@ impl StreamManager {
     /// Get all subscribed topics
     pub async fn subscribed_topics(&self) -> Vec<String> {
         self.subscriptions.read().await.keys().cloned().collect()
+    }
+
+    pub async fn subscriptions(&self) -> Vec<(String, rumqttc::QoS, bool)> {
+        self.subscriptions
+            .read()
+            .await
+            .values()
+            .map(|s| (s.topic.clone(), s.qos, s.stream))
+            .collect()
     }
 }
 
@@ -135,7 +147,7 @@ mod tests {
     async fn test_add_subscription() {
         let manager = StreamManager::new();
         let mut rx = manager
-            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce)
+            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce, true)
             .await;
 
         assert_eq!(manager.subscription_count().await, 1);
@@ -148,6 +160,8 @@ mod tests {
             topic: "test/topic".to_string(),
             payload: b"hello".to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         };
 
         manager.dispatch(&msg).await;
@@ -161,7 +175,7 @@ mod tests {
     async fn test_remove_subscription() {
         let manager = StreamManager::new();
         let _rx = manager
-            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce)
+            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce, true)
             .await;
 
         assert_eq!(manager.subscription_count().await, 1);
@@ -182,13 +196,15 @@ mod tests {
     async fn test_dispatch_wildcard_hash() {
         let manager = StreamManager::new();
         let mut rx = manager
-            .add_subscription("vynkor/+/telemetry", rumqttc::QoS::AtMostOnce)
+            .add_subscription("vynkor/+/telemetry", rumqttc::QoS::AtMostOnce, true)
             .await;
 
         let msg = MqttMessage {
             topic: "vynkor/esp-kitchen/telemetry".to_string(),
             payload: b"temp=23.5".to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         };
 
         manager.dispatch(&msg).await;
@@ -201,13 +217,15 @@ mod tests {
     async fn test_dispatch_no_match() {
         let manager = StreamManager::new();
         let mut rx = manager
-            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce)
+            .add_subscription("test/topic", rumqttc::QoS::AtMostOnce, true)
             .await;
 
         let msg = MqttMessage {
             topic: "other/topic".to_string(),
             payload: b"hello".to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         };
 
         manager.dispatch(&msg).await;
@@ -220,10 +238,10 @@ mod tests {
     async fn test_multiple_subscriptions() {
         let manager = StreamManager::new();
         let mut rx1 = manager
-            .add_subscription("topic1", rumqttc::QoS::AtMostOnce)
+            .add_subscription("topic1", rumqttc::QoS::AtMostOnce, true)
             .await;
         let mut rx2 = manager
-            .add_subscription("topic2", rumqttc::QoS::AtMostOnce)
+            .add_subscription("topic2", rumqttc::QoS::AtMostOnce, true)
             .await;
 
         assert_eq!(manager.subscription_count().await, 2);
@@ -232,12 +250,16 @@ mod tests {
             topic: "topic1".to_string(),
             payload: b"msg1".to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         };
 
         let msg2 = MqttMessage {
             topic: "topic2".to_string(),
             payload: b"msg2".to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         };
 
         manager.dispatch(&msg1).await;

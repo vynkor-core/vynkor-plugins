@@ -44,8 +44,9 @@ pub async fn handle_connect(
 
     // Close the previous session first: with an explicit client_id the old
     // and new connection would otherwise keep kicking each other off.
-    if let Some(old) = plugin.client.take() {
-        old.disconnect().await;
+    plugin.disconnect().await;
+    for device in plugin.registry().devices.values_mut() {
+        device.capabilities = None;
     }
 
     let (client, messages) = crate::client::MqttClient::connect(
@@ -62,9 +63,18 @@ pub async fn handle_connect(
     let (host, port) = client.broker_info();
     plugin.start_consumer(messages);
 
-    for topic in ["vynkor/+/status", "vynkor/+/telemetry"] {
+    for topic in [
+        "vynkor/+/status",
+        "vynkor/+/telemetry",
+        "vynkor/+/capabilities",
+    ] {
         if let Err(e) = client.subscribe(topic, QoS::AtMostOnce).await {
             tracing::warn!("failed to subscribe to {topic}: {e}");
+        }
+    }
+    for (topic, qos, _) in plugin.stream_manager.subscriptions().await {
+        if let Err(e) = client.subscribe(&topic, qos).await {
+            tracing::warn!("failed to restore subscription to {topic}: {e}");
         }
     }
 
@@ -129,8 +139,8 @@ pub async fn handle_disconnect(
     plugin: &mut MqttPlugin,
     _params_json: &[u8],
 ) -> Result<Value, MqttError> {
-    if let Some(client) = plugin.client.take() {
-        client.disconnect().await;
+    if plugin.client.is_some() {
+        plugin.disconnect().await;
         tracing::info!("Disconnected from MQTT broker");
     }
     Ok(json!({ "disconnected": true }))
@@ -200,19 +210,27 @@ pub async fn handle_subscribe(
 
     let client = plugin.client.as_ref().ok_or(MqttError::NotConnected)?;
 
-    client.subscribe(topic, qos).await?;
-
     let stream = params["stream"].as_bool().unwrap_or(true);
-    let mut rx = plugin.stream_manager.add_subscription(topic, qos).await;
+    let mut rx = plugin
+        .stream_manager
+        .add_subscription(topic, qos, stream)
+        .await;
+    if let Err(error) = client.subscribe(topic, qos).await {
+        plugin.stream_manager.remove_subscription(topic).await;
+        return Err(error);
+    }
     let events = plugin.events.clone();
     let filter = topic.to_string();
     tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            if !stream {
-                continue;
-            }
             let size = msg.payload.len();
-            let mut ev = json!({ "topic": msg.topic, "subscription": filter, "size": size });
+            let mut ev = json!({
+                "topic": msg.topic,
+                "subscription": filter,
+                "size": size,
+                "retained": msg.retained,
+                "received_at_ms": msg.received_at_ms,
+            });
             if size <= crate::MAX_LAST_PAYLOAD {
                 let (payload, encoding) = crate::encode_payload(&msg.payload);
                 ev["payload"] = json!(payload);
@@ -261,7 +279,18 @@ pub async fn handle_status(plugin: &MqttPlugin, _params_json: &[u8]) -> Result<V
         })
         .unwrap_or_default();
     let uptime_ms = plugin.start_instant.elapsed().as_millis() as u64;
-    let subscriptions = plugin.stream_manager.subscribed_topics().await;
+    let (subscriptions, streaming_topics) = {
+        let configured = plugin.stream_manager.subscriptions().await;
+        let all: Vec<_> = configured
+            .iter()
+            .map(|(topic, _, _)| topic.clone())
+            .collect();
+        let streaming: Vec<_> = configured
+            .into_iter()
+            .filter_map(|(topic, _, enabled)| enabled.then_some(topic))
+            .collect();
+        (all, streaming)
+    };
     let last_error = plugin.client.as_ref().and_then(|c| c.last_error());
 
     Ok(json!({
@@ -270,6 +299,7 @@ pub async fn handle_status(plugin: &MqttPlugin, _params_json: &[u8]) -> Result<V
         "last_error": last_error,
         "uptime_ms": uptime_ms,
         "subscriptions": subscriptions,
+        "streaming_topics": streaming_topics,
         "messages_sent": plugin.messages_sent,
         "messages_received": plugin.registry().messages_received,
         "events_enabled": plugin.events.enabled(),
@@ -313,6 +343,7 @@ pub async fn handle_last_message(
         "found": true,
         "topic": topic,
         "received_at_ms": m.received_at_ms,
+        "retained": m.retained,
         "size": m.size,
     });
     match &m.payload {
@@ -328,20 +359,43 @@ pub async fn handle_last_message(
 
 pub async fn handle_device_list(
     plugin: &MqttPlugin,
-    _params_json: &[u8],
+    params_json: &[u8],
 ) -> Result<Value, MqttError> {
-    let devices: Vec<Value> = plugin
-        .registry()
+    let params: Value = if params_json.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice(params_json).map_err(|e| MqttError::InvalidParams(e.to_string()))?
+    };
+    let profile = params
+        .get("profile")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|id| crate::vdp::valid_name(id))
+                .ok_or_else(|| MqttError::InvalidParams("profile must be a VDP profile ID".into()))
+        })
+        .transpose()?;
+    let registry = plugin.registry();
+    let devices: Vec<Value> = registry
         .devices
         .iter()
-        .map(|(id, info)| {
-            json!({
+        .filter_map(|(id, info)| {
+            let profiles = info
+                .capabilities
+                .as_ref()
+                .map_or(&[][..], |d| d.profiles.as_slice());
+            if profile.is_some_and(|id| !profiles.iter().any(|profile| profile.id == id)) {
+                return None;
+            }
+            Some(json!({
                 "device_id": id,
                 "device_type": info.device_type,
                 "online": info.online,
                 "last_seen": info.last_seen,
                 "firmware": info.firmware,
-            })
+                "has_descriptor": info.capabilities.is_some(),
+                "profiles": profiles,
+            }))
         })
         .collect();
 
@@ -374,9 +428,102 @@ pub async fn handle_device_info(
         "ip": info.ip,
         "wifi_rssi": info.wifi_rssi,
         "uptime_s": info.uptime_s,
-        "supported_commands": info.supported_commands,
-        "pins": info.pins,
+        "capabilities": info.capabilities,
     }))
+}
+
+pub async fn handle_property(
+    plugin: &mut MqttPlugin,
+    raw: &[u8],
+    write: bool,
+) -> Result<Value, MqttError> {
+    let request: Value =
+        serde_json::from_slice(raw).map_err(|e| MqttError::InvalidParams(e.to_string()))?;
+    let timeout_ms = request["timeout_ms"].as_u64().unwrap_or(5000);
+    let device_id = topic_device_id(&request)?;
+    let command = if write {
+        "set_property"
+    } else {
+        "get_property"
+    };
+    property_command(plugin, device_id, command, &request, timeout_ms, !write).await
+}
+
+async fn property_command(
+    plugin: &mut MqttPlugin,
+    device_id: &str,
+    command: &str,
+    request: &Value,
+    timeout_ms: u64,
+    enforce_allowlist: bool,
+) -> Result<Value, MqttError> {
+    let write = command == "set_property";
+    let toggle = command == "toggle_property";
+    let name = request["name"]
+        .as_str()
+        .filter(|name| crate::vdp::valid_name(name))
+        .ok_or_else(|| MqttError::InvalidParams("a valid VDP property name is required".into()))?;
+    let property = {
+        let registry = plugin.registry();
+        let device = registry
+            .devices
+            .get(device_id)
+            .ok_or_else(|| MqttError::DeviceNotFound(device_id.into()))?;
+        let descriptor = device.capabilities.as_ref().ok_or_else(|| {
+            MqttError::NotAllowed("device has no VDP capabilities descriptor".into())
+        })?;
+        if !descriptor.advertises(command) {
+            return Err(MqttError::NotAllowed(format!(
+                "device does not advertise {command}"
+            )));
+        }
+        descriptor.property(name).cloned().ok_or_else(|| {
+            MqttError::InvalidParams("property is not advertised by the device".into())
+        })?
+    };
+    if (write || toggle) && property.access != crate::vdp::Access::ReadWrite {
+        return Err(MqttError::NotAllowed("VDP property is read-only".into()));
+    }
+    if toggle
+        && (property.value_type != crate::vdp::ValueType::Boolean || request.get("value").is_some())
+    {
+        return Err(MqttError::InvalidParams(
+            "toggle_property requires a writable boolean and no value".into(),
+        ));
+    }
+    let params = if write {
+        let value = &request["value"];
+        if !property.accepts(value) || value.to_string().len() > 2048 {
+            return Err(MqttError::InvalidParams(
+                "value does not match the advertised property type, range or size".into(),
+            ));
+        }
+        json!({"name": name, "value": value})
+    } else {
+        json!({"name":name})
+    };
+    let outcome = send_device_command(
+        plugin,
+        device_id,
+        command,
+        params,
+        timeout_ms,
+        enforce_allowlist,
+    )
+    .await?;
+    if outcome["success"] != true {
+        return Ok(outcome);
+    }
+    let data = &outcome["data"];
+    if data["name"] != name
+        || !property.accepts(&data["value"])
+        || data["value"].to_string().len() > 2048
+    {
+        return Err(MqttError::Deserialization(
+            "device returned a different property or a value outside its descriptor".into(),
+        ));
+    }
+    Ok(outcome)
 }
 
 /// `enforce_allowlist` is true for `mqtt_device_command`, which runs without
@@ -391,11 +538,7 @@ fn topic_device_id(params: &Value) -> Result<&str, MqttError> {
     let id = params["device_id"]
         .as_str()
         .ok_or_else(|| MqttError::InvalidParams("device_id is required".into()))?;
-    let valid = (1..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if !valid {
+    if !crate::vdp::valid_name(id) {
         return Err(MqttError::InvalidParams(format!(
             "device_id {id:?} must be 1-64 chars of A-Z a-z 0-9 _ . -"
         )));
@@ -418,6 +561,36 @@ pub async fn handle_device_command(
     let cmd_params = params.get("params").cloned().unwrap_or(json!({}));
     let timeout_ms = params["timeout_ms"].as_u64().unwrap_or(5000);
 
+    if matches!(command, "get_property" | "set_property" | "toggle_property") {
+        return property_command(
+            plugin,
+            device_id,
+            command,
+            &cmd_params,
+            timeout_ms,
+            enforce_allowlist,
+        )
+        .await;
+    }
+    send_device_command(
+        plugin,
+        device_id,
+        command,
+        cmd_params,
+        timeout_ms,
+        enforce_allowlist,
+    )
+    .await
+}
+
+async fn send_device_command(
+    plugin: &mut MqttPlugin,
+    device_id: &str,
+    command: &str,
+    cmd_params: Value,
+    timeout_ms: u64,
+    enforce_allowlist: bool,
+) -> Result<Value, MqttError> {
     if enforce_allowlist
         && !plugin
             .command_policy
@@ -428,6 +601,28 @@ pub async fn handle_device_command(
              use mqtt_device_command_confirmed, which asks the user first",
             crate::policy::ENV
         )));
+    }
+
+    let client = plugin.client.as_ref().ok_or(MqttError::NotConnected)?;
+    {
+        let registry = plugin.registry();
+        let descriptor = registry
+            .devices
+            .get(device_id)
+            .and_then(|device| device.capabilities.as_ref())
+            .filter(|descriptor| descriptor.advertises(command))
+            .ok_or_else(|| {
+                MqttError::NotAllowed(format!("device {device_id} does not advertise {command}"))
+            })?;
+        if descriptor.is_profile_command(command)
+            && !cmd_params
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        {
+            return Err(MqttError::InvalidParams(format!(
+                "profile command {command} takes no parameters"
+            )));
+        }
     }
 
     let msg_id = uuid::Uuid::new_v4().to_string();
@@ -445,8 +640,6 @@ pub async fn handle_device_command(
     let payload =
         serde_json::to_vec(&command_msg).map_err(|e| MqttError::Serialization(e.to_string()))?;
 
-    let client = plugin.client.as_ref().ok_or(MqttError::NotConnected)?;
-
     let timeout = Duration::from_millis(timeout_ms);
     match client
         .request(
@@ -462,10 +655,7 @@ pub async fn handle_device_command(
             plugin.messages_sent += 1;
             plugin.registry().messages_received += 1;
 
-            let resp_json: Value = serde_json::from_slice(&response.payload)
-                .map_err(|e| MqttError::Serialization(format!("device response: {e}")))?;
-
-            let error_code = resp_json["error_code"].as_i64().unwrap_or(0);
+            let (resp_json, error_code) = parse_device_response(&response.payload)?;
             let error_message = resp_json["error"].as_str().unwrap_or_default();
 
             Ok(json!({
@@ -490,6 +680,20 @@ pub async fn handle_device_command(
     }
 }
 
+fn parse_device_response(payload: &[u8]) -> Result<(Value, i64), MqttError> {
+    let response: Value = serde_json::from_slice(payload)
+        .map_err(|e| MqttError::Deserialization(format!("device response: {e}")))?;
+    if response["v"].as_u64() != Some(1) {
+        return Err(MqttError::Deserialization(
+            "device response requires VDP version 1".into(),
+        ));
+    }
+    let code = response["error_code"].as_i64().ok_or_else(|| {
+        MqttError::Deserialization("device response requires an integer error_code".into())
+    })?;
+    Ok((response, code))
+}
+
 pub async fn handle_device_telemetry(
     plugin: &MqttPlugin,
     params_json: &[u8],
@@ -503,30 +707,62 @@ pub async fn handle_device_telemetry(
 
     let stream = params["stream"].as_str();
     let since = params["since"].as_u64().unwrap_or(0);
+    let until = params["until"].as_u64().unwrap_or(u64::MAX);
+    if since > until {
+        return Err(MqttError::InvalidParams(
+            "since must be no later than until".into(),
+        ));
+    }
     let limit = params["limit"].as_u64().unwrap_or(100).clamp(1, 1000) as usize;
     let reg = plugin.registry();
-    let matching: Vec<&crate::TelemetryPoint> = reg
+    let property = match params["property"].as_str() {
+        Some(name) => Some(
+            reg.devices
+                .get(device_id)
+                .and_then(|dev| dev.capabilities.as_ref())
+                .and_then(|d| d.property(name))
+                .filter(|p| p.telemetry.is_some())
+                .ok_or_else(|| {
+                    MqttError::InvalidParams(
+                        "device has no telemetry binding for that property".into(),
+                    )
+                })?,
+        ),
+        None => None,
+    };
+    let mut matching: Vec<_> = reg
         .telemetry
         .iter()
-        .filter(|t| t.device_id == device_id)
-        .filter(|t| stream.is_none_or(|s| t.stream == s))
-        .filter(|t| t.timestamp >= since)
+        .filter(|(t, _)| t.device_id == device_id)
+        .filter(|(t, _)| stream.is_none_or(|s| t.stream == s))
+        .filter(|(t, _)| (since..=until).contains(&t.timestamp))
+        .filter(|(t, _)| property.is_none_or(|p| p.sample(&t.stream, &t.data).is_some()))
         .collect();
-    // Newest `limit` points, oldest first.
-    let telemetry: Vec<Value> = matching[matching.len().saturating_sub(limit)..]
-        .iter()
-        .map(|t| {
-            json!({
-                "timestamp": t.timestamp,
-                "stream": t.stream,
-                "data": t.data,
-            })
-        })
-        .collect();
+    matching.sort_by_key(|(point, _)| point.timestamp);
+    let mut bytes = 0;
+    let mut truncated = false;
+    let mut telemetry = Vec::new();
+    for (point, size) in matching.into_iter().rev().take(limit) {
+        bytes += size;
+        if bytes > 256 * 1024 {
+            truncated = true;
+            break;
+        }
+        let mut sample = json!({"timestamp": point.timestamp, "stream": point.stream});
+        if let Some(value) = property.and_then(|p| p.sample(&point.stream, &point.data)) {
+            sample["value"] = value.clone();
+        } else {
+            sample["data"] = point.data.clone();
+        }
+        telemetry.push(sample);
+    }
+    telemetry.reverse();
 
     Ok(json!({
         "device_id": device_id,
-        "telemetry": telemetry
+        "telemetry": telemetry,
+        "property": property,
+        "truncated": truncated,
     }))
 }
 
@@ -569,18 +805,19 @@ pub async fn handle_ota_update(
         .await
     {
         Ok(response) => {
-            let resp_json: Value = serde_json::from_slice(&response.payload).unwrap_or(json!({}));
-
+            let (resp_json, error_code) = parse_device_response(&response.payload)?;
             Ok(json!({
-                "started": true,
+                "started": error_code == 0,
+                "status": if error_code == 0 { "accepted" } else { "rejected" },
                 "ota_id": msg_id,
                 "device_ack": resp_json,
             }))
         }
         Err(MqttError::Timeout) => Ok(json!({
-            "started": true,
+            "started": false,
+            "status": "unknown",
             "ota_id": msg_id,
-            "device_ack": "timeout (device may still be updating)",
+            "device_ack": "timeout waiting for device acknowledgement",
         })),
         Err(e) => Err(e),
     }
@@ -590,6 +827,24 @@ pub async fn handle_ota_update(
 mod tests {
     use super::*;
     use crate::MqttPlugin;
+
+    #[test]
+    fn device_response_requires_a_numeric_result() {
+        assert!(parse_device_response(br#"{"msg_id":"example"}"#).is_err());
+        assert!(parse_device_response(br#"{"v":1,"error_code":"0"}"#).is_err());
+        assert_eq!(
+            parse_device_response(br#"{"v":1,"error_code":0}"#)
+                .unwrap()
+                .1,
+            0
+        );
+        assert_eq!(
+            parse_device_response(br#"{"v":1,"error_code":4}"#)
+                .unwrap()
+                .1,
+            4
+        );
+    }
 
     #[test]
     fn test_parse_connect_params() {
@@ -716,8 +971,8 @@ mod tests {
     #[tokio::test]
     async fn test_handle_device_command_not_connected() {
         let mut plugin = MqttPlugin::new();
-        // get_state: allowlisted by default, so the connection check is reached.
-        let params = json!({ "device_id": "esp-test", "command": "get_state" });
+        // ping: allowlisted by default, so the connection check is reached.
+        let params = json!({ "device_id": "esp-test", "command": "ping" });
         let params_json = serde_json::to_vec(&params).unwrap();
         let result = handle_device_command(&mut plugin, &params_json, true).await;
         assert!(result.is_err());
@@ -827,12 +1082,15 @@ mod tests {
         {
             let mut reg = plugin.registry();
             for (ts, stream) in [(10, "a"), (20, "b"), (30, "a"), (40, "a")] {
-                reg.telemetry.push(crate::TelemetryPoint {
-                    device_id: "d".into(),
-                    timestamp: ts,
-                    stream: stream.into(),
-                    data: json!({"ts": ts}),
-                });
+                reg.telemetry.push(
+                    crate::TelemetryPoint {
+                        device_id: "d".into(),
+                        timestamp: ts,
+                        stream: stream.into(),
+                        data: json!({"ts": ts}),
+                    },
+                    crate::unix_secs(),
+                );
             }
         }
         let ts = |p: Value| -> Vec<u64> {
@@ -855,6 +1113,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ts(last), [30, 40]);
+    }
+
+    #[tokio::test]
+    async fn typed_history_uses_the_advertised_pointer_before_applying_limit() {
+        let plugin = MqttPlugin::new();
+        {
+            let mut reg = plugin.registry();
+            let descriptor =
+                include_bytes!("../../../docs/mqtt/vdp-v1/examples/room-controller.json");
+            reg.process(&crate::MqttMessage {
+                topic: "vynkor/room-controller-72/capabilities".into(),
+                payload: descriptor.to_vec(),
+                qos: rumqttc::QoS::AtLeastOnce,
+                retained: true,
+                received_at_ms: crate::unix_millis(),
+            });
+            let now = crate::unix_secs();
+            for (offset, data) in [
+                (2, json!({"temperature":23.5})),
+                (1, json!({"humidity":50})),
+                (0, json!({"temperature":"invalid"})),
+            ] {
+                reg.telemetry.push(
+                    crate::TelemetryPoint {
+                        device_id: "room-controller-72".into(),
+                        timestamp: now - offset,
+                        stream: "air".into(),
+                        data,
+                    },
+                    now,
+                );
+            }
+        }
+        let history = handle_device_telemetry(
+            &plugin,
+            br#"{"device_id":"room-controller-72","property":"air.temperature","limit":1}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(history["telemetry"].as_array().unwrap().len(), 1);
+        assert_eq!(history["telemetry"][0]["value"], 23.5);
     }
 
     #[tokio::test]
@@ -897,7 +1196,7 @@ mod tests {
         async fn connected_plugin(port: u16, client_id: &str) -> MqttPlugin {
             let mut plugin = MqttPlugin::new();
             plugin.command_policy =
-                CommandPolicy::parse("echo:set_pin:led_d1,*:get_state").unwrap();
+                CommandPolicy::parse("echo:select_channel:led_d1,*:ping").unwrap();
             let params =
                 json!({"broker_host": "127.0.0.1", "broker_port": port, "client_id": client_id});
             let reply = handle_connect(&mut plugin, params.to_string().as_bytes())
@@ -953,6 +1252,8 @@ mod tests {
             assert_eq!(ev.payload["topic"], "zigbee2mqtt/lamp");
             assert_eq!(ev.payload["subscription"], "zigbee2mqtt/+");
             assert_eq!(ev.payload["payload"], r#"{"state":"ON"}"#);
+            assert_eq!(ev.payload["retained"], false);
+            assert!(ev.payload["received_at_ms"].as_u64().unwrap() >= before);
             let mut quiet = None;
             for _ in 0..50 {
                 let r = handle_last_message(&plugin, br#"{"topic":"quiet/x"}"#)
@@ -984,12 +1285,25 @@ mod tests {
             let plugin = connected_plugin(port, "registry-sut").await;
             let (device, mut ready) = spawn_echo_device(port, "echo");
             ready.recv().await.expect("device ready");
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !plugin
+                    .registry()
+                    .devices
+                    .get("echo")
+                    .is_some_and(|d| d.capabilities.is_some())
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("echo capabilities");
+
             device
                 .publish(
                     "vynkor/echo/status",
                     rumqttc::QoS::AtLeastOnce,
                     true,
-                    r#"{"online":true,"firmware_name":"vynkor-gpio","pins":[{"name":"led_d1"}]}"#,
+                    r#"{"v":1,"online":true,"firmware_name":"vynkor-gpio"}"#,
                 )
                 .await
                 .unwrap();
@@ -1038,9 +1352,22 @@ mod tests {
             }
             let (_device, mut ready) = spawn_echo_device(port, "echo");
             ready.recv().await.expect("device ready");
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !plugin
+                    .registry()
+                    .devices
+                    .get("echo")
+                    .is_some_and(|d| d.capabilities.is_some())
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("echo capabilities");
+
             let reply = handle_device_command(
                 &mut plugin,
-                br#"{"device_id":"echo","command":"get_state","timeout_ms":3000}"#,
+                br#"{"device_id":"echo","command":"ping","timeout_ms":3000}"#,
                 true,
             )
             .await
@@ -1056,10 +1383,22 @@ mod tests {
             let mut plugin = connected_plugin(port, "policy-sut").await;
             let (_device, mut ready) = spawn_echo_device(port, "echo");
             ready.recv().await.expect("device ready");
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !plugin
+                    .registry()
+                    .devices
+                    .get("echo")
+                    .is_some_and(|d| d.capabilities.is_some())
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("echo capabilities");
 
             let allowed = handle_device_command(
                 &mut plugin,
-                br#"{"device_id":"echo","command":"set_pin","params":{"name":"led_d1","value":1},"timeout_ms":3000}"#,
+                br#"{"device_id":"echo","command":"select_channel","params":{"name":"led_d1","value":1},"timeout_ms":3000}"#,
                 true,
             )
             .await
@@ -1069,7 +1408,7 @@ mod tests {
             let sent_before = plugin.messages_sent;
             let refused = handle_device_command(
                 &mut plugin,
-                br#"{"device_id":"echo","command":"set_pin","params":{"name":"relay","value":1}}"#,
+                br#"{"device_id":"echo","command":"select_channel","params":{"name":"relay","value":1}}"#,
                 true,
             )
             .await;
@@ -1086,7 +1425,7 @@ mod tests {
 
             let confirmed = handle_device_command(
                 &mut plugin,
-                br#"{"device_id":"echo","command":"set_pin","params":{"name":"relay","value":1},"timeout_ms":3000}"#,
+                br#"{"device_id":"echo","command":"select_channel","params":{"name":"relay","value":1},"timeout_ms":3000}"#,
                 false,
             )
             .await

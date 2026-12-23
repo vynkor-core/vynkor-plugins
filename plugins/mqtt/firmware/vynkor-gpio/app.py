@@ -7,7 +7,7 @@ import time
 
 import mqtt
 
-VERSION = '0.3.0'
+VERSION = '0.4.2'
 CONFIG_PATH = 'config.json'
 OVERRIDE_PATH = 'overrides.json'
 OVERRIDE_TMP = 'overrides.tmp'
@@ -18,8 +18,7 @@ OVERRIDE_FORMAT = 2
 LOG_PATH = 'log.txt'
 
 COMMANDS = [
-    'ping', 'get_state', 'get_pin', 'set_pin', 'toggle_pin',
-    'set_pwm', 'read_sensor', 'config_get', 'config_set', 'reboot',
+    'ping', 'config_get', 'config_set', 'reboot', 'get_property',
 ]
 
 # GPIO wired to the SPI flash: touching one hangs or reboot-loops the chip.
@@ -35,6 +34,9 @@ DS18B20_CONVERT_MS = 750
 OFFLINE_RESET_S = 600
 # Every Nth failed join, restart the radio instead of only re-calling connect.
 WIFI_RADIO_RESET_EVERY = 3
+RECENT_COMMANDS = 8
+MAX_CACHED_RESPONSE_BYTES = 512
+MAX_DESCRIPTOR_BYTES = 4 * 1024
 
 
 class UnknownCommand(Exception):
@@ -51,6 +53,13 @@ class BadParams(Exception):
 
 class HardwareError(Exception):
     code = 5
+
+
+def valid_property_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 64
+            and all(part and all(
+                'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c in '_-'
+                for c in part) for part in name.split('.')))
 
 
 def log(msg):
@@ -182,8 +191,11 @@ class DhtSensor(Sensor):
         self.due = time.ticks_add(now, self.interval_ms)
         try:
             self.dev.measure()
-            self.store({'temperature': self.dev.temperature(),
-                        'humidity': self.dev.humidity()})
+            humidity = self.dev.humidity()
+            if not 0 <= humidity <= 100:
+                self.store(None, 'humidity outside 0..100%')
+            else:
+                self.store({'temperature': self.dev.temperature(), 'humidity': humidity})
         except Exception as e:
             self.store(None, 'read failed: %s' % e)
         return True
@@ -249,6 +261,9 @@ class Agent:
         self.boot_ms = time.ticks_ms()
         self.last_telemetry = 0
         self.reboot_pending = False
+        self.recent_responses = []
+        self.pending_response = None
+        self.capabilities_dirty = True
         self.wdt = None
         self.online_at = self.boot_ms
         self.wifi_failures = 0
@@ -348,6 +363,7 @@ class Agent:
             raise HardwareError('GPIO %d (%s): %s' % (num, mode, e))
         self.objs[name] = p
         self.pins[name] = spec
+        self.capabilities_dirty = True
         if mode == 'in':
             self.inputs[name] = Debouncer(self.read_pin(name),
                                           int(spec.get('debounce_ms', 30)))
@@ -363,6 +379,7 @@ class Agent:
                 pass
         self.pins.pop(name, None)
         self.inputs.pop(name, None)
+        self.capabilities_dirty = True
 
     def setup_sensor(self, name, spec):
         if 'pin' not in spec:
@@ -372,6 +389,7 @@ class Agent:
             raise BadParams('%s is already a pin' % name)
         try:
             self.sensors[name] = make_sensor(name, spec, self.telemetry_ms())
+            self.capabilities_dirty = True
         except BadParams:
             raise
         except Exception as e:
@@ -405,41 +423,6 @@ class Agent:
             value = 0 if value else 1
         return value
 
-    def resolve(self, params, create=False):
-        name = params.get('name')
-        if name and name in self.pins:
-            return name
-        if 'pin' in params:
-            num = int(params['pin'])
-            for existing in self.pins:
-                if int(self.pins[existing]['pin']) == num:
-                    return existing
-            if create:
-                name = name or 'pin%d' % num
-                self.setup_pin(name, {
-                    'pin': num,
-                    'mode': 'out',
-                    'active_low': bool(params.get('active_low', False)),
-                }, params.get('value'))
-                return name
-        raise UnknownPin(str(params.get('name') or params.get('pin')))
-
-    def state(self):
-        sta = self.wifi()
-        pins = {}
-        for name in self.pins:
-            pins[name] = self.read_pin(name)
-        sensors = {}
-        for name in self.sensors:
-            sensors[name] = self.sensors[name].reading()
-        return {
-            'pins': pins,
-            'sensors': sensors,
-            'uptime_s': self.uptime(),
-            'ip': sta.ifconfig()[0] if sta.isconnected() else '',
-            'rssi': sta.status('rssi') if sta.isconnected() else 0,
-        }
-
     def public_config(self):
         cfg = json.loads(json.dumps(self.cfg))
         if cfg.get('wifi'):
@@ -449,6 +432,7 @@ class Agent:
         return cfg
 
     def config_set(self, params):
+        self.capabilities_dirty = True
         """Add, replace or (with null) remove pins and sensors; persist."""
         if 'telemetry_interval_s' in params:
             self.cfg['telemetry_interval_s'] = int(params['telemetry_interval_s'])
@@ -486,40 +470,105 @@ class Agent:
                 'sensors': list(sensors.keys()),
                 'telemetry_interval_s': self.cfg.get('telemetry_interval_s', 15)}
 
+    def property_value(self, params, write):
+        name = params.get('name')
+        if not valid_property_name(name):
+            raise BadParams('name must be an advertised property identifier')
+        if name in self.pins:
+            mode = self.pins[name].get('mode', 'out')
+            if write:
+                value = params.get('value')
+                if mode == 'out' and type(value) is bool:
+                    self.write_pin(name, value)
+                elif mode == 'pwm' and type(value) is int and 0 <= value <= 1023:
+                    self.write_pin(name, value)
+                else:
+                    raise BadParams('property is read-only or value has the wrong type or range')
+            value = self.read_pin(name)
+            return {'name': name, 'value': bool(value) if mode in ('in', 'out') else value}
+        sensor_name, _, field = name.rpartition('.')
+        sensor = self.sensors.get(sensor_name)
+        if sensor is None:
+            raise UnknownPin(name)
+        if write:
+            raise BadParams('sensor properties are read-only')
+        value = sensor.reading()['value']
+        driver = sensor.spec['driver']
+        if driver in ('dht11', 'dht22') and field in ('temperature', 'humidity'):
+            value = value.get(field) if value is not None else None
+        elif driver == 'ds18b20' and field == 'temperatures':
+            value = value.get('temperature') if value is not None else None
+            if value is not None and not isinstance(value, list):
+                value = [value]
+        else:
+            raise UnknownPin(name)
+        if value is None:
+            raise HardwareError(sensor.reading()['error'] or 'property has no reading yet')
+        return {'name': name, 'value': value}
+
+    def publish_capabilities(self):
+        properties = []
+        profiles = []
+        for name, pin in self.pins.items():
+            if not valid_property_name(name):
+                continue
+            mode = pin.get('mode', 'out')
+            value_type = 'boolean' if mode in ('in', 'out') else 'integer'
+            prop = {'name': name, 'type': value_type,
+                    'access': 'read_write' if mode in WRITABLE else 'read'}
+            if mode in ('pwm', 'adc'):
+                prop['minimum'] = 0
+                prop['maximum'] = 1023 if mode == 'pwm' else 65535
+            prop['telemetry'] = {'stream': 'input' if mode == 'in' else 'pins', 'path': '/' + name}
+            properties.append(prop)
+        for name, sensor in self.sensors.items():
+            driver = sensor.spec['driver']
+            fields = (('temperatures', 'array', 'temperature', 'Cel'),) if driver == 'ds18b20' else (
+                ('temperature', 'number', 'temperature', 'Cel'),
+                ('humidity', 'number', 'relative_humidity', '%'),
+            )
+            for field, value_type, semantic, unit in fields:
+                key = name + '.' + field
+                if key in self.pins or not valid_property_name(key):
+                    continue
+                prop = {'name': key, 'type': value_type, 'access': 'read',
+                        'semantic': semantic, 'unit': unit}
+                if field == 'humidity':
+                    prop['minimum'], prop['maximum'] = 0, 100
+                if field in ('temperature', 'humidity') and len(profiles) < 16:
+                    profiles.append({'id': 'vdp.' + field + '.1', 'prefix': name})
+                prop['telemetry'] = {'stream': 'sensors', 'path': '/' + name + '/value/' + field}
+                properties.append(prop)
+        commands = [{'name': name} for name in COMMANDS]
+        if any(prop['access'] == 'read_write' for prop in properties):
+            commands.append({'name': 'set_property'})
+        if any(prop['type'] == 'boolean' and prop['access'] == 'read_write' for prop in properties):
+            commands.append({'name': 'toggle_property'})
+        descriptor = json.dumps({
+            'v': 1, 'device_id': self.dev['id'], 'properties': properties,
+            'commands': commands,
+            'profiles': profiles,
+            'streams': ['pins', 'sensors', 'input'],
+        }).encode()
+        if len(properties) > 64 or len(descriptor) > MAX_DESCRIPTOR_BYTES:
+            log('VDP descriptor too large; clearing broker advertisement')
+            descriptor = b''
+        self.client.publish(self.base + '/capabilities', descriptor, retain=True, qos=1)
+        self.capabilities_dirty = False
+
     def dispatch(self, command, params):
+        if command in ('get_property', 'set_property'):
+            return self.property_value(params, command == 'set_property')
+        if command == 'toggle_property':
+            name = params.get('name')
+            if not valid_property_name(name):
+                raise BadParams('name must be an advertised property identifier')
+            pin = self.pins.get(name)
+            if pin is None or pin.get('mode', 'out') != 'out' or 'value' in params:
+                raise BadParams('toggle_property requires a writable boolean and no value')
+            return self.property_value({'name': name, 'value': not self.read_pin(name)}, True)
         if command == 'ping':
             return {'pong': True, 'uptime_s': self.uptime()}
-        if command in ('get_state', 'get_pins'):
-            return self.state()
-        if command == 'get_pin':
-            name = self.resolve(params)
-            return {'name': name, 'value': self.read_pin(name)}
-        if command == 'set_pin':
-            name = self.resolve(params, create=True)
-            return {'name': name, 'value': self.write_pin(name, params.get('value', 1))}
-        if command == 'toggle_pin':
-            name = self.resolve(params)
-            current = self.read_pin(name)
-            if self.pins[name].get('mode') == 'pwm':
-                return {'name': name, 'value': self.write_pin(name, 0 if current else 1023)}
-            return {'name': name, 'value': self.write_pin(name, 0 if current else 1)}
-        if command == 'set_pwm':
-            name = self.resolve(params)
-            if self.pins[name].get('mode') == 'out':
-                self.setup_pin(name, {
-                    'pin': int(self.pins[name]['pin']),
-                    'mode': 'pwm',
-                    'freq': int(params.get('freq', 1000)),
-                }, None)
-            value = params.get('value', params.get('duty', 0))
-            return {'name': name, 'value': self.write_pin(name, value)}
-        if command == 'read_sensor':
-            name = params.get('name') or params.get('sensor')
-            if name not in self.sensors:
-                raise UnknownPin(str(name))
-            out = self.sensors[name].reading()
-            out['name'] = name
-            return out
         if command == 'config_get':
             return {'config': self.public_config()}
         if command == 'config_set':
@@ -531,53 +580,83 @@ class Agent:
             raise BadParams('ota_update is not supported by this firmware')
         raise UnknownCommand(command)
 
-    def publish_response(self, msg_id, code, error, data, started):
-        message = {
+    def response(self, msg_id, code, error, data, started):
+        return json.dumps({
             'v': 1,
             'msg_id': msg_id,
             'error_code': code,
             'error': error,
             'data': data,
             'execution_ms': time.ticks_diff(time.ticks_ms(), started),
-        }
-        self.client.publish(self.base + '/response', json.dumps(message))
+        }).encode()
 
-    def on_command(self, payload):
+    def send_pending_response(self):
+        if self.pending_response is not None:
+            self.client.publish(self.base + '/response', self.pending_response, qos=1)
+            self.pending_response = None
+
+    def command_response(self, payload):
         started = time.ticks_ms()
         msg_id = None
+        code, error, data = 0, '', {}
         try:
             request = json.loads(payload)
             if not isinstance(request, dict):
                 raise BadParams('command must be an object')
-            msg_id = request.get('msg_id') or request.get('request_id')
-            data = self.dispatch(request.get('command'), request.get('params') or {})
-            self.publish_response(msg_id, 0, '', data, started)
+            if type(request.get('v')) is not int or request['v'] != 1:
+                raise BadParams('command requires VDP version 1')
+            raw_id = request.get('msg_id')
+            if not isinstance(raw_id, str) or len(raw_id) > 64 or not raw_id.strip():
+                raise BadParams('command requires a msg_id of 1-64 characters')
+            msg_id = raw_id
+            for previous_id, response in self.recent_responses:
+                if previous_id == msg_id:
+                    return response
+            params = request.get('params')
+            if params is None:
+                params = {}
+            if not isinstance(params, dict):
+                raise BadParams('params must be an object')
+            data = self.dispatch(request.get('command'), params)
         except UnknownCommand as e:
-            self.publish_response(msg_id, e.code, 'unknown command: %s' % e, {}, started)
+            code, error = e.code, 'unknown command: %s' % e
         except UnknownPin as e:
-            self.publish_response(msg_id, e.code, 'unknown pin: %s' % e, {}, started)
-        except BadParams as e:
-            self.publish_response(msg_id, e.code, str(e), {}, started)
-        except HardwareError as e:
-            self.publish_response(msg_id, e.code, str(e), {}, started)
+            code, error = e.code, 'unknown property: %s' % e
+        except (BadParams, HardwareError) as e:
+            code, error = e.code, str(e)
         except ValueError as e:
-            self.publish_response(msg_id, 1, 'bad request: %s' % e, {}, started)
+            code, error = 1, 'bad request: %s' % e
         except Exception as e:
             log('command: %s' % e)
-            self.publish_response(msg_id, 6, 'internal: %s' % e, {}, started)
-        if self.reboot_pending:
-            time.sleep(0.3)
+            code, error = 6, 'internal: %s' % e
+        response = self.response(msg_id, code, error, data, started)
+        if msg_id is not None:
+            cached = response
+            if len(cached) > MAX_CACHED_RESPONSE_BYTES:
+                cached = self.response(
+                    msg_id, 6, 'duplicate command: previous response too large to replay', {}, started)
+            if len(self.recent_responses) >= RECENT_COMMANDS:
+                self.recent_responses.pop(0)
+            self.recent_responses.append((msg_id, cached))
+        return response
+
+    def on_command(self, payload):
+        self.pending_response = self.command_response(payload)
+        self.send_pending_response()
+
+    def receive_command(self, message):
+        topic, payload, packet_id, retained = message
+        if topic == self.base + '/command' and not retained:
+            self.on_command(payload)
+        self.client.acknowledge(packet_id)
+        self.finish_reboot()
+
+    def finish_reboot(self):
+        if self.reboot_pending and self.pending_response is None:
             machine.reset()
 
     def publish_status(self, online):
         sta = self.wifi()
-        pins = []
-        for name in self.pins:
-            mode = self.pins[name].get('mode', 'out')
-            pins.append({'name': name, 'pin_type': mode, 'writable': mode in WRITABLE})
-        for name in self.sensors:
-            pins.append({'name': name, 'pin_type': self.sensors[name].spec['driver'],
-                         'writable': False})
         message = {
             'v': 1,
             'online': online,
@@ -589,8 +668,6 @@ class Agent:
             'ip_address': sta.ifconfig()[0] if sta.isconnected() else '',
             'wifi_rssi': sta.status('rssi') if sta.isconnected() else 0,
             'uptime_s': self.uptime(),
-            'supported_commands': COMMANDS,
-            'pins': pins,
         }
         self.client.publish(self.base + '/status', json.dumps(message), retain=True)
 
@@ -607,12 +684,21 @@ class Agent:
         if self.pins:
             data = {}
             for name in self.pins:
-                data[name] = self.read_pin(name)
-            self.publish_stream('pins', data)
+                mode = self.pins[name].get('mode', 'out')
+                if mode != 'in':
+                    raw = self.read_pin(name)
+                    data[name] = bool(raw) if mode == 'out' else raw
+            if data:
+                self.publish_stream('pins', data)
         if self.sensors:
             data = {}
             for name in self.sensors:
-                data[name] = self.sensors[name].reading()
+                sensor = self.sensors[name]
+                reading = sensor.reading()
+                if sensor.spec['driver'] == 'ds18b20' and reading['value'] is not None:
+                    value = reading['value']['temperature']
+                    reading['value'] = {'temperatures': value if isinstance(value, list) else [value]}
+                data[name] = reading
             self.publish_stream('sensors', data)
 
     def poll_inputs(self, now):
@@ -621,7 +707,7 @@ class Agent:
         for name in self.inputs:
             level = self.inputs[name].update(self.read_pin(name), now)
             if level is not None:
-                changed[name] = level
+                changed[name] = bool(level)
         if changed and self.client is not None:
             self.publish_stream('input', changed)
 
@@ -641,10 +727,17 @@ class Agent:
             self.dev['id'], m['host'], m.get('port', 1883),
             m.get('user') or None, m.get('password') or None,
             m.get('keepalive', 30), self.base + '/status', will, self.feed)
-        client.connect()
-        client.subscribe(self.base + '/command')
+        try:
+            client.connect()
+            client.subscribe(self.base + '/command', qos=1)
+        except Exception:
+            client.close()
+            raise
         self.client = client
+        self.send_pending_response()
+        self.finish_reboot()
         self.last_telemetry = time.ticks_ms()
+        self.publish_capabilities()
         self.publish_status(True)
         log('mqtt connected %s:%d' % (m['host'], m.get('port', 1883)))
 
@@ -685,12 +778,12 @@ class Agent:
                     self.mqtt_connect()
                     last_err = None
                 self.poll_inputs(now)
-                message = self.client.check()
+                message = self.client.receive()
                 self.online_at = time.ticks_ms()
                 if message:
-                    topic, payload = message
-                    if topic == self.base + '/command':
-                        self.on_command(payload)
+                    self.receive_command(message)
+                if self.capabilities_dirty:
+                    self.publish_capabilities()
                 if time.ticks_diff(time.ticks_ms(), self.last_telemetry) > \
                         self.telemetry_ms():
                     self.last_telemetry = time.ticks_ms()

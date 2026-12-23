@@ -13,6 +13,7 @@ pub trait Kernel: Send + Sync {
 pub mod fake {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     /// In-memory `sync` + `secrets` + an HTTP object store keyed by URL.
@@ -23,6 +24,7 @@ pub mod fake {
         pub secrets: Mutex<HashMap<String, String>>,
         pub objects: Mutex<HashMap<String, Vec<u8>>>,
         pub requests: Mutex<Vec<Value>>,
+        pub omit_put_etag: AtomicBool,
         /// Forced HTTP status for every request (e.g. 401), if set.
         pub http_status: Mutex<Option<u64>>,
     }
@@ -66,19 +68,35 @@ pub mod fake {
                         );
                     }
                     let url = p["url"].as_str().unwrap_or_default().to_string();
+                    let tag = |body: &[u8]| format!("\"{}\"", b64.encode(body));
                     match p["method"].as_str().unwrap_or("GET") {
                         "PUT" => {
                             let body = b64
                                 .decode(p["body_base64"].as_str().unwrap_or_default())
                                 .unwrap();
-                            self.objects.lock().unwrap().insert(url, body);
+                            let mut objects = self.objects.lock().unwrap();
+                            let current = objects.get(&url).map(|body| tag(body));
+                            let headers = &p["headers"];
+                            let matches = if let Some(expected) = headers["If-Match"].as_str() {
+                                current.as_deref() == Some(expected)
+                            } else {
+                                headers["If-None-Match"] == "*" && current.is_none()
+                            };
+                            if !matches {
+                                return Ok(serde_json::json!({"status": 412, "body": ""}));
+                            }
+                            let new_tag = tag(&body);
+                            objects.insert(url, body);
+                            if self.omit_put_etag.load(Ordering::Relaxed) {
+                                return Ok(serde_json::json!({"status": 201, "body": ""}));
+                            }
                             Ok(
-                                serde_json::json!({"status": 201, "body": "", "body_encoding": "utf8"}),
+                                serde_json::json!({"status": 201, "body": "", "headers": {"etag": new_tag}}),
                             )
                         }
                         _ => Ok(match self.objects.lock().unwrap().get(&url) {
                             Some(b) => {
-                                serde_json::json!({"status": 200, "body": b64.encode(b), "body_encoding": "base64"})
+                                serde_json::json!({"status": 200, "body": b64.encode(b), "body_encoding": "base64", "headers": {"etag": tag(b)}})
                             }
                             None => {
                                 serde_json::json!({"status": 404, "body": "", "body_encoding": "utf8"})

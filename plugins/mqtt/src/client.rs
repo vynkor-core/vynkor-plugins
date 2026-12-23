@@ -18,6 +18,8 @@ pub struct MqttMessage {
     pub topic: String,
     pub payload: Vec<u8>,
     pub qos: QoS,
+    pub retained: bool,
+    pub received_at_ms: u64,
 }
 
 struct PendingRequest {
@@ -26,6 +28,16 @@ struct PendingRequest {
     /// earlier, already-timed-out command resolving a newer request.
     msg_id: Option<String>,
     reply_tx: oneshot::Sender<MqttMessage>,
+}
+
+impl PendingRequest {
+    fn matches(&self, message: &MqttMessage) -> bool {
+        !message.retained
+            && self.msg_id.as_ref().is_none_or(|expected| {
+                serde_json::from_slice::<serde_json::Value>(&message.payload)
+                    .is_ok_and(|value| value["msg_id"].as_str() == Some(expected))
+            })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -194,27 +206,13 @@ impl MqttClient {
                             topic: pub_msg.topic.clone(),
                             payload: pub_msg.payload.to_vec(),
                             qos: pub_msg.qos,
+                            retained: pub_msg.retain,
+                            received_at_ms: crate::unix_millis(),
                         };
 
                         let mut pending = pending_clone.lock().await;
-                        let should_resolve = match pending.get(&msg.topic) {
-                            None => false,
-                            Some(req) => match &req.msg_id {
-                                None => true,
-                                Some(expected) => {
-                                    match serde_json::from_slice::<serde_json::Value>(&msg.payload)
-                                    {
-                                        Ok(v) => v
-                                            .get("msg_id")
-                                            .and_then(|m| m.as_str())
-                                            .map(|got| got == expected)
-                                            // No msg_id in the payload: assume it is the reply.
-                                            .unwrap_or(true),
-                                        Err(_) => true,
-                                    }
-                                }
-                            },
-                        };
+                        let should_resolve =
+                            pending.get(&msg.topic).is_some_and(|req| req.matches(&msg));
 
                         if should_resolve {
                             if let Some(req) = pending.remove(&msg.topic) {
@@ -432,6 +430,26 @@ impl Drop for MqttClient {
 mod tests {
     use super::*;
     use crate::test_support::*;
+
+    #[test]
+    fn vdp_reply_requires_the_current_id_and_a_live_delivery() {
+        let (reply_tx, _) = oneshot::channel();
+        let pending = PendingRequest {
+            msg_id: Some("current".into()),
+            reply_tx,
+        };
+        let message = |payload: &[u8], retained| MqttMessage {
+            topic: "vynkor/device/response".into(),
+            payload: payload.to_vec(),
+            qos: QoS::AtLeastOnce,
+            retained,
+            received_at_ms: 0,
+        };
+        assert!(!pending.matches(&message(br#"{"error_code":0}"#, false)));
+        assert!(!pending.matches(&message(br#"{"msg_id":"previous","error_code":0}"#, false)));
+        assert!(!pending.matches(&message(br#"{"msg_id":"current","error_code":0}"#, true)));
+        assert!(pending.matches(&message(br#"{"msg_id":"current","error_code":0}"#, false)));
+    }
 
     #[test]
     fn connected_flag_starts_false() {

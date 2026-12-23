@@ -8,8 +8,8 @@ reached over the transport it speaks:
 |---|---|---|
 | `esphome` | Wi-Fi, direct | ESPHome [`web_server`](https://esphome.io/components/web_server) REST: `GET /<domain>/<id>`, `POST /<domain>/<id>/turn_on` … |
 | `tasmota` | Wi-Fi, direct | Tasmota HTTP console: `GET /cm?cmnd=Power1 On`, `Dimmer 40` |
-| `vdp` | Wi-Fi via MQTT | Vynkor Device Protocol firmware (e.g. `plugins/mqtt/firmware/vynkor-gpio`), through the `mqtt` plugin's `mqtt_device_command` |
-| `zigbee2mqtt` | Zigbee | a Zigbee coordinator running Zigbee2MQTT, through the `mqtt` plugin: `mqtt_publish` to `<base>/<friendly_name>/set` or `/get`, state read back from `plugin.mqtt.message` events, with `mqtt_last_message` as fallback (mqtt 0.2.0+) |
+| `vdp` | Wi-Fi via MQTT | Vynkor Device Protocol firmware (e.g. `plugins/mqtt/firmware/vynkor-gpio`), through the `mqtt` plugin's typed property actions |
+| `zigbee2mqtt` | Zigbee | a Zigbee coordinator running Zigbee2MQTT, through the `mqtt` plugin: `mqtt_publish` to `<base>/<friendly_name>/set` or `/get`, state read back from `plugin.mqtt.message` events, with `mqtt_last_message` as fallback (mqtt 0.2.3+) |
 
 Thread/Matter is not supported yet (see Roadmap).
 
@@ -17,8 +17,9 @@ Thread/Matter is not supported yet (see Roadmap).
 
 | Action | Risk | What it does |
 |---|---|---|
-| `home_devices` | low | list devices (optionally one `room`) with the commands each takes |
+| `home_devices` | low | list devices by `room` or `device_type`, with capabilities, last observed state and MQTT availability |
 | `home_state` | low | read one device from the device itself |
+| `home_telemetry` | low | read stored VDP measurements by home device name or alias, optionally filtering by room and time range |
 | `home_set` | medium | `on`/`off`/`toggle` (+ `brightness` 0–100), `open`/`close`/`stop`, `press` |
 | `home_set_confirmed` | high, confirmation | same, and also works on sensitive devices |
 | `home_status` | low | device file path, load error, count per kind |
@@ -52,7 +53,7 @@ unless only its owner can write it (`chmod 600`).
    "host": "192.168.1.51", "relay": 1, "sensitive": true,
    "password_secret": "HOME_PLUGIN_TASMOTA_HEATER"},
   {"id": "desk_led", "name": "Desk LED", "room": "office", "kind": "vdp",
-   "device_id": "uesp12e-001", "pin": "led_d1", "dimmable": true},
+   "device_id": "uesp12e-001", "property": "led_d1", "dimmable": true},
   {"id": "lamp", "name": "Lamp", "room": "living room", "kind": "zigbee2mqtt",
    "friendly_name": "living/lamp", "dimmable": true}
 ]}
@@ -69,11 +70,116 @@ Fields:
 - `tasmota`: `host`, optional `port`, `relay` (1–32, default 1), `user`
   (`admin`) and `password_secret`, the vault entry holding the web password
   (`HOME_PLUGIN_…`; store it with `secret_set`). `dimmable` uses `Dimmer`.
-- `vdp`: `device_id` and `pin` as the firmware names them. `mqtt` still
-  applies its own `MQTT_PLUGIN_COMMAND_ALLOWLIST`, so allow
-  `uesp12e-001:set_pin:led_d1`, `…:toggle_pin:…`, `…:get_pin:…` (and
-  `…:set_pwm:…` when dimmable) there.
+- `vdp`: `device_id` and `property` from the device descriptor. For
+  writes, allow `uesp12e-001:set_property:led_d1` in
+  `MQTT_PLUGIN_COMMAND_ALLOWLIST`. Boolean properties support on/off.
+  For dimming, declare an integer property with a minimum of 0 and a
+  positive maximum. Home scales its percentage to that maximum.
+  Toggle reads the current value before writing its replacement.
 - `zigbee2mqtt`: `friendly_name`, optional `base_topic` (`zigbee2mqtt`).
+
+## Import a VDP profile
+
+Run `home_discover_vdp` to list online profile bindings. The optional
+`profile` filter takes a full ID such as `vdp.light.1`. After selecting
+one device and prefix, call the confirmed `home_import_vdp` action.
+
+```json
+{"id":"desk_light","device_id":"desk-esp32","profile":"vdp.light.1",
+ "prefix":"ceiling","name":"Desk light","room":"office","aliases":["desk lamp"]}
+```
+
+Each import selects a single binding. Repeating the same request is
+idempotent. Import records are stored in `devices.json.imported` beside
+the configured device file. Keep this file private (mode 0600).
+Imported actuators require `home_set_confirmed`, and the MQTT allowlist
+still applies. For a light, allow writes to the profile's `power` and
+`brightness` properties. For a cover, allow the exact `<prefix>.open`,
+`<prefix>.close` and `<prefix>.stop` commands as needed. Home supports fan speed (`set_speed`, integer 0–100), fan mode
+(`set_mode`, `manual` or `auto`) and cover target position
+(`set_position`, integer 0–100). Pass the setting in `value`. Mode and
+target position are optional on the device, and Home checks the advertised
+descriptor before writing. For example:
+
+```json
+{"device":"office_fan","command":"set_speed","value":60}
+```
+
+Authorize the exact property in MQTT, such as
+`desk-esp32:set_property:fan.speed`. A position command returns the
+accepted target without replacing the live position. Home reports the
+advertised mode, speed and motion in `home_state` and publishes changes
+when the device supplies those properties as telemetry.
+
+When the device advertises `toggle_property`, Home sends one command.
+Allow it explicitly, such as `desk-esp32:toggle_property:lamp.power`.
+A timeout on that command is surfaced to the caller before further action.
+For imported devices with the earlier command set, Home can use a read
+followed by a write and returns `atomic_toggle: false`.
+
+See [VDP provisioning](../../docs/mqtt/vdp-v1/PROVISIONING.md) for the
+dedicated broker listener and client identity setup.
+
+## Device profiles
+
+`home_devices` includes a `capabilities` object with supported commands,
+brightness and position support, whether the device reports a sensor value,
+MQTT reports, and confirmation requirements. `last_state` is the latest
+observation and includes a separate `state_observed_at_ms` timestamp. Use
+`home_state` for an explicit read. Unknown values are `null`.
+For VDP device history, allow `home_telemetry` in the agent's
+`AGENT_PLUGIN_ALLOWED_ACTIONS`. It takes the same `device` and optional
+`room` as `home_state`, plus inclusive `since` and `until` bounds in
+Unix seconds and optional `limit`.
+
+ESPHome profiles follow the entity domain. The default for MQTT and
+Tasmota devices is `switch` (or `light` when `dimmable` is set). Set
+`device_type` to `sensor` or `binary_sensor` for read-only MQTT devices.
+Zigbee2MQTT sensors require a `state_property` matching their reported
+field. Some sensors only publish periodically, so read their latest value
+with `home_devices` when the device doesn't support `/get`.
+
+```json
+{"id":"office_temp","kind":"zigbee2mqtt","friendly_name":"office/thermometer",
+ "room":"office","device_type":"sensor","state_property":"temperature"}
+```
+
+For VDP sensors, use the full property name, such as
+`"property":"room.temperature"`. Home uses its telemetry binding for
+events and history. When migrating, rename the VDP config field `pin` to
+`property` and replace any sensor `state_property` with the full VDP name.
+Update the board firmware and MQTT command allowlist alongside Home.
+
+## Events for automations
+
+| Event | Fields specific to the event |
+|---|---|
+| `plugin.home.state_changed` | `state` and `changes`, keyed by changed field. Each change has `previous` and `value`. |
+| `plugin.home.availability_changed` | `previous` and `online` as booleans. |
+
+Both events include `device` (the configured ID), `name`, `room`,
+`device_type`, `source` and `observed_at_ms`. The first observation
+establishes a baseline. Duplicate reports and retained replays do not
+trigger rules. VDP and Zigbee2MQTT report passively. ESPHome and Tasmota
+are observed when actions read their state. For Zigbee availability
+reports, enable availability reporting in Zigbee2MQTT.
+
+On kernels that use an event allowlist, include these types in the
+`home` drop-in:
+
+```yaml
+allowed_events:
+  - plugin.mqtt.message
+  - plugin.mqtt.telemetry
+  - plugin.mqtt.device_status
+```
+
+Add the desired `plugin.home.*`
+events to `AUTOMATIONS_PLUGIN_EVENT_TYPES` and `allowed_events` for
+`automations`. A rule can match `/device` and compare
+`/changes/value/value` against a sensor threshold.
+If the `home` drop-in explicitly limits plugin permissions, include
+`event_publish`.
 
 ## Network
 
@@ -107,13 +213,15 @@ declares it.
 
 Zigbee state: `home_state` subscribes to `<base>/<friendly_name>`
 (`stream: true`), publishes `/get` and waits up to 3 s for a state report
-newer than the request; `home_set` reads the report the device sends after
-`/set` the same way. The report is taken from the `plugin.mqtt.message`
+received after the request; `home_set` reads the live report after
+`/set` the same way. Retained replays are ignored. A report for an explicit
+on/off request must match the requested state.
+The report is taken from the `plugin.mqtt.message`
 event `home` subscribes to on start; `mqtt_last_message` is polled as a
 fallback (every 600 ms, or 150 ms when no events arrive), so a report
-dropped by `mqtt`'s event rate limit is still found. With `mqtt` older
-than 0.2.0 the command still goes out and the reply carries a note instead
-of the state.
+dropped by `mqtt`'s event rate limit is still found. Install `mqtt` 0.2.3
+or newer for read-back. When a live report is unavailable, `home_set`
+returns `state: null` with a note and `home_state` returns an error.
 
 ## Errors
 
@@ -128,4 +236,5 @@ of the state.
 - ESPHome `web_server` basic auth.
 - Thread/Matter through a Matter controller (`python-matter-server`
   WebSocket API) once there is a border router.
-- Device events (`plugin.home.*`) so `automations` can react.
+- Import profiles from Zigbee2MQTT's device metadata and qualify passive
+  reports on physical devices.

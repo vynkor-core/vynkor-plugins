@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use home_plugin::engine::Home;
+use home_plugin::engine::{Home, MQTT_EVENTS};
 use home_plugin::kernel::{Event, Kernel};
 use home_plugin::registry;
 use serde_json::{json, Value};
@@ -19,10 +19,12 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "home";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const MQTT_MESSAGE_EVENT: &str = "plugin.mqtt.message";
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 8] = [
     "home_devices",
+    "home_discover_vdp",
+    "home_import_vdp",
     "home_state",
+    "home_telemetry",
     "home_set",
     "home_set_confirmed",
     "home_status",
@@ -36,6 +38,7 @@ fn manifest() -> PluginManifest {
             "PERMISSION_HOME".into(),
             "PERMISSION_NETWORK".into(),
             "PERMISSION_SECRETS".into(),
+            "PERMISSION_EVENT_PUBLISH".into(),
         ],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
@@ -53,6 +56,10 @@ impl Kernel for RpcKernel {
 
     fn events(&self) -> Option<broadcast::Receiver<Arc<Event>>> {
         Some(self.0.events())
+    }
+
+    fn publish(&self, kind: &str, payload: &Value) {
+        self.0.publish(kind, payload);
     }
 }
 
@@ -78,16 +85,44 @@ async fn serve(client: VynkorClient, path: Option<std::path::PathBuf>) -> Result
         version: PLUGIN_VERSION,
         manifest: manifest(),
     };
+    let mut tasks = Vec::new();
     let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
         println!("[{PLUGIN_ID}] registered with kernel");
-        // Zigbee state reports arrive as mqtt message events.
-        let k = kernel.clone();
-        tokio::spawn(async move { k.subscribe(vec![MQTT_MESSAGE_EVENT.into()]).await });
+        let mut events = kernel.events();
+        let subscription = kernel.clone();
+        tasks.push(tokio::spawn(async move {
+            subscription
+                .subscribe(MQTT_EVENTS.iter().map(|event| (*event).into()).collect())
+                .await;
+        }));
         let engine = Arc::new(Home::new(Arc::new(RpcKernel(kernel)), path));
+        let observer = engine.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(event) => observer.observe_mqtt(&event),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
+        let monitor = engine.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                monitor.refresh_mqtt_topics().await;
+            }
+        }));
         println!("[{PLUGIN_ID}] {}", engine.status());
         Arc::new(HomeHandler(engine))
     })
-    .await?;
+    .await;
+    for task in tasks {
+        task.abort();
+    }
+    let served = served?;
     println!("[{PLUGIN_ID}] shutting down");
     served.exit()
 }
@@ -128,7 +163,7 @@ mod tests {
         let file = dir.join("devices.json");
         std::fs::write(
             &file,
-            r#"{"devices":[{"id":"desk","kind":"vdp","device_id":"esp1","pin":"led"}]}"#,
+            r#"{"devices":[{"id":"desk","kind":"vdp","device_id":"esp1","property":"led"}]}"#,
         )
         .unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -142,19 +177,20 @@ mod tests {
                 |req| {
                     assert_eq!(req.action, "mqtt_device_command");
                     let p: Value = serde_json::from_slice(&req.params_json).unwrap();
-                    assert_eq!(p["params"], json!({"name": "led", "value": 1}));
-                    Some(Ok(json!({"success": true, "data": {"value": 1}})))
+                    assert_eq!(p["command"], "set_property");
+                    assert_eq!(p["params"], json!({"name": "led", "value": true}));
+                    Some(Ok(json!({"success": true, "data": {"value": true}})))
                 },
             )
             .await;
         // home subscribed to mqtt message events on start.
         let subscribed = kernel.take_other().into_iter().any(|e| {
             matches!(&e.payload, Some(vynkor_sdk::proto::envelope::Payload::Subscribe(s))
-                if s.event_types == vec![MQTT_MESSAGE_EVENT.to_string()])
+                if s.event_types == MQTT_EVENTS)
         });
         std::fs::remove_dir_all(&dir).unwrap();
         let r = r.unwrap();
-        assert!(subscribed, "no Subscribe for {MQTT_MESSAGE_EVENT}");
+        assert!(subscribed, "no Subscribe for MQTT observation events");
         assert_eq!(r["state"], "on");
         assert_eq!(r["device"], "desk");
     }

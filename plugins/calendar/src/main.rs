@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_plugin::google::GoogleCalendar;
 use calendar_plugin::{handle_action, scan_due, store, Config, Rpc};
 use serde_json::Value;
 use vynkor_plugin_runtime::{Kernel, Registration};
@@ -23,7 +24,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "calendar";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 9] = [
+const ACTIONS: [&str; 17] = [
     "event_create",
     "event_get",
     "event_list",
@@ -33,6 +34,14 @@ const ACTIONS: [&str; 9] = [
     "calendar_ics_import",
     "calendar_ics_export",
     "calendar_status",
+    "google_calendar_status",
+    "google_calendar_list",
+    "google_event_list",
+    "google_event_get",
+    "google_calendar_free_busy",
+    "google_event_create",
+    "google_event_update",
+    "google_event_delete",
 ];
 
 fn manifest() -> PluginManifest {
@@ -41,6 +50,8 @@ fn manifest() -> PluginManifest {
             "PERMISSION_STORAGE".into(),
             "PERMISSION_EVENT_PUBLISH".into(),
             "PERMISSION_NOTIFY".into(),
+            "PERMISSION_NETWORK".into(),
+            "PERMISSION_SECRETS".into(),
         ],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
@@ -51,12 +62,16 @@ fn manifest() -> PluginManifest {
 struct Handler {
     kernel: Kernel,
     config: Arc<Config>,
+    google: GoogleCalendar,
 }
 
 #[async_trait]
 impl vynkor_plugin_runtime::Handler for Handler {
     async fn handle(&self, action: &str, params: &[u8]) -> Result<Value, String> {
         let rpc = Rpc::new(self.kernel.clone());
+        if action.starts_with("google_") {
+            return self.google.handle(&rpc, action, params).await;
+        }
         let result = handle_action(rpc.clone(), &self.config, action, params).await?;
         if let Some(ev) = result.event {
             rpc.publish(ev.event_type, &ev.payload);
@@ -82,7 +97,11 @@ async fn scan_loop(kernel: Kernel, config: Arc<Config>) {
     }
 }
 
-async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> {
+async fn serve(
+    client: VynkorClient,
+    config: Config,
+    google: GoogleCalendar,
+) -> Result<(), VynkorError> {
     let reg = Registration {
         plugin_id: PLUGIN_ID,
         version: PLUGIN_VERSION,
@@ -98,6 +117,7 @@ async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> 
         Arc::new(Handler {
             kernel: kernel.clone(),
             config: Arc::clone(&config),
+            google,
         })
     })
     .await?;
@@ -109,7 +129,7 @@ async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> 
 async fn main() -> Result<(), VynkorError> {
     let config = Config::from_env();
     let client = VynkorClient::connect_from_env().await?;
-    serve(client, config).await
+    serve(client, config, GoogleCalendar::from_env()).await
 }
 
 #[cfg(test)]
@@ -250,7 +270,12 @@ mod tests {
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client, config).await;
+            let _ = serve(
+                plugin_client,
+                config,
+                GoogleCalendar::new(false, false, "primary".into()),
+            )
+            .await;
         });
 
         let (tx, rx) = mpsc::channel::<Cmd>(16);
@@ -1032,3 +1057,6 @@ mod manifest_specs_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod google_tests;

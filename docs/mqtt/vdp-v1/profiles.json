@@ -1,0 +1,137 @@
+{
+  "vdp.temperature.1": {
+    "properties": {
+      "temperature": {
+        "type": "number",
+        "access": "read",
+        "semantic": "temperature",
+        "unit": "Cel",
+        "telemetry_required": true
+      }
+    }
+  },
+  "vdp.humidity.1": {
+    "properties": {
+      "humidity": {
+        "type": "number",
+        "access": "read",
+        "semantic": "relative_humidity",
+        "unit": "%",
+        "minimum": 0,
+        "maximum": 100,
+        "telemetry_required": true
+      }
+    }
+  },
+  "vdp.illuminance.1": {
+    "properties": {
+      "illuminance": {
+        "type": "number",
+        "access": "read",
+        "semantic": "illuminance",
+        "unit": "lx",
+        "minimum": 0,
+        "telemetry_required": true
+      }
+    }
+  },
+  "vdp.contact.1": {
+    "properties": {
+      "contact": {
+        "type": "boolean",
+        "access": "read",
+        "semantic": "contact_open",
+        "telemetry_required": true
+      }
+    }
+  },
+  "vdp.switch.1": {
+    "properties": {
+      "power": {
+        "type": "boolean",
+        "access": "read_write",
+        "semantic": "power"
+      }
+    }
+  },
+  "vdp.light.1": {
+    "properties": {
+      "power": {
+        "type": "boolean",
+        "access": "read_write",
+        "semantic": "power"
+      },
+      "brightness": {
+        "type": "integer",
+        "access": "read_write",
+        "semantic": "brightness",
+        "unit": "%",
+        "minimum": 0,
+        "maximum": 100
+      }
+    }
+  },
+  "vdp.fan.1": {
+    "properties": {
+      "power": {
+        "type": "boolean",
+        "access": "read_write",
+        "semantic": "power"
+      },
+      "speed": {
+        "type": "integer",
+        "access": "read_write",
+        "semantic": "fan_speed",
+        "unit": "%",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "mode": {
+        "type": "enum",
+        "access": "read_write",
+        "semantic": "fan_mode",
+        "choices": [
+          "manual",
+          "auto"
+        ],
+        "optional": true
+      }
+    }
+  },
+  "vdp.cover.1": {
+    "properties": {
+      "position": {
+        "type": "integer",
+        "access": "read",
+        "semantic": "cover_position",
+        "unit": "%",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "motion": {
+        "type": "enum",
+        "access": "read",
+        "semantic": "cover_motion",
+        "choices": [
+          "opening",
+          "closing",
+          "stopped"
+        ]
+      },
+      "target_position": {
+        "type": "integer",
+        "access": "read_write",
+        "semantic": "cover_target_position",
+        "unit": "%",
+        "minimum": 0,
+        "maximum": 100,
+        "optional": true
+      }
+    },
+    "commands": [
+      "open",
+      "close",
+      "stop"
+    ]
+  }
+}

@@ -8,6 +8,7 @@
 //!   and staleness ticker go out as fire-and-forget `EventPublish`;
 //! - auto-connect on start, and the staleness / persistence ticker.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 use crate::events::{Event, EventSink};
 use crate::kernel::Rpc;
-use crate::{actions, credentials, manifest, unix_secs, MqttPlugin, PLUGIN_ID};
+use crate::{actions, credentials, history, manifest, unix_secs, MqttPlugin, Registry, PLUGIN_ID};
 
 pub const STALE_ENV: &str = "MQTT_PLUGIN_STALE_SECS";
 /// A device that sent nothing for this long is marked offline. VDP firmware
@@ -45,6 +46,25 @@ async fn auto_connect(plugin: Arc<Mutex<MqttPlugin>>, rpc: Rpc) {
     if let Ok(username) = std::env::var("MQTT_PLUGIN_USERNAME") {
         params["username"] = username.into();
     }
+    if let Ok(tls) = std::env::var("MQTT_PLUGIN_TLS") {
+        params["tls"] = match tls.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" => true.into(),
+            "0" | "false" | "off" => false.into(),
+            _ => {
+                tracing::warn!("MQTT auto-connect skipped: invalid MQTT_PLUGIN_TLS");
+                return;
+            }
+        };
+    }
+    for (key, env) in [
+        ("ca_cert_path", "MQTT_PLUGIN_CA_CERT_PATH"),
+        ("client_cert_path", "MQTT_PLUGIN_CLIENT_CERT_PATH"),
+        ("client_key_path", "MQTT_PLUGIN_CLIENT_KEY_PATH"),
+    ] {
+        if let Ok(path) = std::env::var(env) {
+            params[key] = path.into();
+        }
+    }
     if let Some((password, source)) = credentials::resolve_password_rpc(&rpc).await {
         tracing::info!(source, "MQTT broker password resolved");
         params["password"] = password.into();
@@ -58,26 +78,61 @@ async fn auto_connect(plugin: Arc<Mutex<MqttPlugin>>, rpc: Rpc) {
 
 /// Staleness and registry persistence.
 async fn maintenance(
-    registry: Arc<std::sync::Mutex<crate::Registry>>,
+    registry: Arc<std::sync::Mutex<Registry>>,
     events: EventSink,
-    path: Option<std::path::PathBuf>,
+    path: Option<PathBuf>,
+    history: Option<(PathBuf, u64)>,
 ) {
     let stale = stale_secs();
     let mut tick = tokio::time::interval(TICK);
     tick.tick().await;
     loop {
         tick.tick().await;
-        let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
-        if stale > 0 {
-            let out = reg.mark_stale(unix_secs(), stale);
-            events.emit_all(out);
-        }
-        if let (true, Some(p)) = (reg.dirty, &path) {
-            if let Err(e) = reg.save(p) {
-                tracing::warn!("saving device registry failed: {e}");
+        {
+            let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
+            if stale > 0 {
+                events.emit_all(reg.mark_stale(unix_secs(), stale));
+            }
+            if let (true, Some(p)) = (reg.dirty, &path) {
+                if let Err(e) = reg.save(p) {
+                    tracing::warn!("saving device registry failed: {e}");
+                }
             }
         }
+        flush_history(&registry, history.as_ref());
     }
+}
+
+fn flush_history(registry: &std::sync::Mutex<Registry>, storage: Option<&(PathBuf, u64)>) {
+    let Some((path, days)) = storage else { return };
+    let snapshot = registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .telemetry
+        .snapshot(*days);
+    if let Some(snapshot) = snapshot {
+        match snapshot.write(path) {
+            Ok(()) => {
+                registry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .telemetry
+                    .saved = snapshot.generation
+            }
+            Err(e) => tracing::warn!("saving telemetry history failed: {e}"),
+        }
+    }
+}
+
+fn history_storage(device_path: Option<&Path>) -> Option<(PathBuf, u64)> {
+    let days = std::env::var(history::RETENTION_ENV)
+        .ok()
+        .and_then(|days| days.trim().parse::<u64>().ok())
+        .filter(|days| *days <= 365)
+        .unwrap_or(history::DEFAULT_RETENTION_DAYS);
+    device_path
+        .filter(|_| days > 0)
+        .map(|path| (path.with_file_name("telemetry.json"), days))
 }
 
 /// Register, then serve until the kernel shuts us down or disconnects.
@@ -107,11 +162,19 @@ pub async fn serve(client: VynkorClient, mut plugin: MqttPlugin) -> Result<(), V
     plugin.events = EventSink::new(ev_tx, EventSink::rate_from_env());
 
     let path = crate::registry_path();
+    let history = history_storage(path.as_deref());
     if let Some(p) = &path {
         match plugin.registry().load(p) {
             Ok(n) if n > 0 => tracing::info!(devices = n, "device registry restored"),
             Ok(_) => {}
             Err(e) => tracing::warn!("device registry not restored: {e}"),
+        }
+    }
+    if let Some((path, days)) = &history {
+        match plugin.registry().telemetry.restore(path, *days) {
+            Ok(n) if n > 0 => tracing::info!(points = n, "telemetry history restored"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("telemetry history not restored: {e}"),
         }
     }
     let registry = plugin.registry.clone();
@@ -133,24 +196,29 @@ pub async fn serve(client: VynkorClient, mut plugin: MqttPlugin) -> Result<(), V
             registry.clone(),
             events,
             path.clone(),
+            history.clone(),
         )));
         Arc::new(MqttHandler(plugin))
     })
     .await?;
-    for t in tasks {
-        t.abort();
+    for task in &tasks {
+        task.abort();
     }
-    if let Some(p) = &path {
+    for task in tasks {
+        let _ = task.await;
+    }
+    if let Ok(mut plugin) =
+        tokio::time::timeout(Duration::from_secs(2), served.handler.0.lock()).await
+    {
+        plugin.disconnect().await;
+    }
+    if let Some(path) = &path {
         let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
         if reg.dirty {
-            let _ = reg.save(p);
+            let _ = reg.save(path);
         }
     }
-    if let Ok(mut p) = tokio::time::timeout(Duration::from_secs(2), served.handler.0.lock()).await {
-        if let Some(c) = p.client.take() {
-            c.disconnect().await;
-        }
-    }
+    flush_history(&registry, history.as_ref());
     tracing::info!("shutting down");
     served.exit()
 }

@@ -25,7 +25,7 @@
   "actions": [
     {
       "name": "cloud_sync_push",
-      "description": "Upload the current sync state snapshot to the configured WebDAV file or S3 object, encrypted with ChaCha20-Poly1305 unless plaintext was explicitly allowed. Skips when nothing changed since the last push unless force=true. Overwrites the previous remote snapshot.",
+      "description": "Upload the current sync state snapshot to the configured WebDAV file or S3 object, encrypted unless plaintext was explicitly allowed. Skips unchanged local state unless force=true. Replacing a remote snapshot requires its last observed strong ETag to match. On a remote conflict, pull and review local state before retrying.",
       "risk": "medium",
       "input": {
         "type": "object",

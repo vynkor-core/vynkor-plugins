@@ -8,6 +8,12 @@
 - Pull merge where the host wins on conflict and nothing is deleted.
 - Credentials and the key read vault-first.
 
+## Implemented (unreleased)
+
+- Conditional PUT rejects a stale or unknown remote revision. Verified
+  with two isolated kernels sharing a local WsgiDAV server, including
+  pull and retry after a rejected write.
+
 ## Open
 
 - **Event-driven push.** Subscribe to `sync.delta` and debounce, instead
@@ -15,10 +21,7 @@
 - **Versioned history.** Keep N timestamped objects next to the latest one
   so a bad push can be rolled back. Expose this as `cloud_sync_restore
   {version}`, which replaces local keys (high risk, confirmation).
-- **Concurrent writers.** Two hosts pushing to one object is
-  last-writer-wins today. Use ETag / `If-Match` on PUT to detect it.
 - **rsync.net / SFTP.** Needs a non-HTTP transport, which means a
   different plugin shape than one that only calls `network`.
-- **Live check against real S3.** The SigV4 signer is pinned to the
-  AWS-documented vector, and WebDAV was round-tripped against a local
-  server. No real S3 or R2 bucket was exercised.
+- **Live check against real S3.** Verify upload, pull, and concurrent
+  writes against an S3 or R2 bucket.

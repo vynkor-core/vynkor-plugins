@@ -1,348 +1,192 @@
-# Vynkor Device Protocol (VDP) — Спецификация
+# Vynkor Device Protocol 1
 
-**Версия:** 1.0  
-**Статус:** Draft  
-**Дата:** 2026-09-07
+**Статус — открытый проект спецификации.** По этому контракту сторонняя прошивка
+может объявить свои возможности и работать с контроллером Vynkor без отдельного
+драйвера для модели устройства. MQTT служит транспортом. VDP определяет
+идентификацию, модель свойств, команды и телеметрию.
 
-## Обзор
+В основной части «должен» обозначает требование совместимости. [Исторический
+черновик Protobuf](PROTOBUF_DRAFT.md) сохранён отдельно.
 
-Vynkor Device Protocol (VDP) — универсальный бинарный протокол для связи
-устройств (ESP8266/ESP32, Zigbee, Thread) с ядром Vynkor.
+## Транспорт и подключение
 
-**Цели:**
-- Один формат сообщений для всех транспортов
-- Бинарный (protobuf): компактный, быстрый парсинг
-- Расширяемый: добавление полей не ломает старые устройства
-- Multi-transport: WiFi/MQTT, Zigbee, Thread
+Профиль **VDP JSON 1 поверх MQTT 3.1.1** использует UTF‑8 и следующие топики.
+Идентификаторы состоят из 1–64 ASCII-символов `A–Z a–z 0–9 _ - .`.
+Точка разделяет непустые сегменты. Идентификатор устройства назначает оператор
+или производитель. В пределах брокера он стабилен и уникален.
 
-## Свойства протокола
+| Топик | Отправитель | QoS | Retain |
+|---|---|---|---|
+| `vynkor/{device_id}/capabilities` | устройство | 1 | да |
+| `vynkor/{device_id}/status` | устройство, включая MQTT Last Will | 0 или 1 | да |
+| `vynkor/{device_id}/command` | контроллер | 1 | нет |
+| `vynkor/{device_id}/response` | устройство | 1 | нет |
+| `vynkor/{device_id}/telemetry` | устройство | 0 или 1 | нет |
 
-| Свойство | Значение |
+После подключения устройство подписывается на свой `command` и ждёт SUBACK.
+Затем оно публикует описание и `status` с `online: true`. В Last Will
+передаётся `{"v":1,"online":false}`. Для штатного отключения устройство сначала
+публикует offline. При изменении возможностей, например при добавлении датчика,
+устройство публикует полное новое описание. Пустое retained-сообщение в
+`capabilities` удаляет описание из каталога. Невалидное описание контроллер
+игнорирует, сохраняя последнее корректное. Само описание не подтверждает, что
+устройство онлайн.
+
+Между брокером и устройством следует настроить отдельные учётные данные и
+права публикации только в собственные топики, а также право подписки на
+собственные команды. На недоверенной сети используют MQTT поверх TLS с
+проверкой брокера. Базовый ESP8266-пример предназначен для изолированной сети.
+Описание возможностей не даёт разрешений на запись: контроллер применяет
+политику оператора, а устройство проверяет типы и ограничения перед действием.
+
+Для защищённого подключения используйте отдельные сертификаты клиента,
+ACL по устройствам и проверку имени брокера. См.
+[настройку mTLS и ротацию](vdp-v1/PROVISIONING.md).
+
+## Описание возможностей
+
+Сообщение `capabilities` содержит `v: 1`, `device_id`, массив `properties`
+и опциональные `commands`, `streams` и `profiles`. `device_id` должен совпадать с
+сегментом топика. Размер описания не превышает 8 КиБ в UTF‑8. Контроллер
+принимает до 64 свойств, 32 команд и 16 потоков. Имена уникальны в пределах
+каждого массива.
+
+Свойство имеет стабильное `name`, тип `type` и режим доступа `access`
+(`read` или `read_write`). Поддерживаются следующие типы:
+
+| Тип | JSON |
 |---|---|
-| Кодировка | Protocol Buffers (proto3) |
-| Размер поля version | 4 байта (major << 16 \| minor) |
-| Макс. размер сообщения | 1024 байта (MQTT), 80 байт (Zigbee ZCL) |
-| Endianness | Big-endian (network byte order) |
-| Временные метки | Unix timestamp (UTC), секунды |
-| Уникальность msg_id | UUID v4 или MAC+sequence |
+| `boolean` | `true` или `false` |
+| `integer` | целое число в диапазоне от −(2⁵³−1) до 2⁵³−1 |
+| `number` | конечное JSON-число |
+| `string` | строка до 1024 байт |
+| `enum` | строка из непустого уникального массива `choices` (до 16 строк по 64 байта) |
+| `object`, `array` | JSON-объект или массив |
 
-## Структура сообщения
+Числовое свойство может объявить включительные `minimum` и `maximum`.
+`unit` задаёт единицу измерения, например `Cel`, `%` или `lx`.
+`semantic` сообщает назначение, например `temperature`, `relative_humidity`,
+`illuminance` или `fan_speed`. Неизвестную семантику клиент показывает как
+обычное типизированное значение.
 
-```
-┌─────────────────────────────────────────────────┐
-│                  Message                        │
-├─────────────────────────────────────────────────┤
-│ version: uint32       (4 bytes)                 │
-│ device_id: string     (variable)                │
-│ device_type: enum     (1 byte)                  │
-│ timestamp: uint64     (8 bytes)                 │
-│ uptime_s: uint32      (4 bytes)                 │
-│ msg_id: string        (variable)                │
-│ signal_strength: int32 (4 bytes)                │
-│ battery_pct: int32    (4 bytes)                 │
-│ payload_type: enum    (1 byte)                  │
-│ payload: oneof        (variable)                │
-└─────────────────────────────────────────────────┘
-```
+Опциональная привязка `telemetry: {"stream":"sensors","path":"/air/temperature"}`
+ссылается на объявленный поток и JSON Pointer **внутри `data`**. Значение по
+указателю должно соответствовать типу свойства. Если в конкретном сообщении
+показание отсутствует, его не считают нулём. `commands` перечисляет команды по
+`name` с необязательными `description` и `input_schema` (JSON Schema для
+объекта `params`). Описание и схема — данные устройства. Vynkor показывает
+их клиенту, а валидацию параметров нестандартной команды выполняет прошивка.
 
-## Транспортные адаптеры
+## Общие профили устройств
 
-### 1. WiFi/MQTT
+Поле `profiles` связывает функции устройства со стандартными именами свойств
+и команд. Например, профиль света задаёт `power` и `brightness`, а профиль
+привода — `position`, `motion` и действия `open`, `close`, `stop`.
+[Правила профилей и каталог](vdp-v1/PROFILES.md) используют тот же механизм
+типизированных свойств, команд и телеметрии.
 
-Основной транспорт. Полная поддержка всех возможностей протокола.
+## Стандартные операции
 
-**Топики:**
-```
-vynkor/{device_id}/telemetry    — телеметрия (device → Vynkor)
-vynkor/{device_id}/state        — состояние (retained)
-vynkor/{device_id}/command      — команды (Vynkor → device)
-vynkor/{device_id}/response     — ответы (device → Vynkor)
-vynkor/{device_id}/status       — online/offline (LWT)
-vynkor/{device_id}/ota          — OTA обновления
-vynkor/{device_id}/discovery    — автообнаружение
-```
+Устройство, реализующее универсальное чтение, объявляет `get_property`.
+Для доступных на запись свойств оно объявляет также `set_property`. Обе
+операции принимают `params.name`; запись дополнительно принимает
+`params.value` (не более 2 КиБ в JSON). Успешный ответ возвращает
+`data: {"name": "...", "value": ...}` с фактическим значением, также размером
+до 2 КиБ в JSON. Для неизвестного,
+недоступного или временно отсутствующего свойства устройство возвращает
+ненулевой `error_code`. Запись с неправильным типом или выходом за пределы
+диапазона не меняет устройство.
 
-**QoS:**
-- Command/Response: QoS 1 (at least once)
-- Telemetry: QoS 0 (at most once)
-- State: QoS 1 + retained
-- Status (LWT): QoS 1 + retained
-
-**LWT (Last Will and Testament):**
-```
-Topic:   vynkor/{device_id}/status
-Payload: {"online": false}
-QoS:     1
-Retain:  true
+```json
+{"v":1,"msg_id":"req-14","command":"set_property","params":{"name":"fan.speed","value":2}}
 ```
 
-**Плюсы:**
-- Полная поддержка protobuf
-- Retained messages для состояний
-- QoS для надёжной доставки
-- LWT для online/offline статуса
-
-### 2. Zigbee
-
-Адаптация для Zigbee 3.0. Использует кастомный кластер.
-
-**Кластер:** 0xFC00 (Vynkor Custom)
-
-**Endpoint:** 1 (primary)
-
-**Profile:** 0xFC00 (Vynkor)
-
-**Формат кадра:**
-```
-┌─────────────────────────────────────────┐
-│ ZCL Frame                               │
-├─────────────────────────────────────────┤
-│ Frame Control: 0x00 (cluster-specific)  │
-│ Sequence: uint8                         │
-│ Command ID: 0x01 (vynkor_message)       │
-│ Payload: length-prefix + protobuf       │
-└─────────────────────────────────────────┘
+```json
+{"v":1,"msg_id":"req-14","error_code":0,"data":{"name":"fan.speed","value":2}}
 ```
 
-**Length-prefix:** 2 байта (big-endian), максимальное значение 80 байт.
+Устройство с записываемым логическим свойством может объявить
+`toggle_property`. Команда принимает только `params.name` и возвращает
+`data.name` и новое логическое `data.value`. Чтение и инверсия выполняются
+на устройстве в одном обработчике. Прошивка, меняющая то же состояние из
+других потоков или обработчиков, сериализует изменения с операцией
+`toggle_property`. Повтор одного `msg_id` возвращает закэшированный ответ.
+Если результат неизвестен, контроллер читает состояние перед новой
+командой переключения.
 
-**Ограничения:**
-- Макс. размер payload: 80 байт (ZCL limitation)
-- Нет retained messages
-- Нет QoS ( delivery ack через ZCL)
-- Discovery через Zigbee Device Profile (ZDP)
+Для действий вроде нажатия кнопки, калибровки или запуска сценария используют
+отдельную команду с собственным `name`, а не притворяются, что это постоянное
+свойство. Любая команда, доступная через каталог Vynkor, должна быть
+объявлена в `capabilities.commands`. Контроллер Vynkor предоставляет `mqtt_device_info`
+для описания устройства и `mqtt_property_get` / `mqtt_property_set` для
+типизированного доступа.
 
-**Фрагментация:**
-Для сообщений > 80 байт используется фрагментация:
-```
-┌─────────────────────────────────────────┐
-│ Fragment Header                         │
-├─────────────────────────────────────────┤
-│ Total Size: uint16 (big-endian)         │
-│ Fragment Index: uint8                   │
-│ Fragment Count: uint8                   │
-│ Data: bytes (up to 76 bytes)            │
-└─────────────────────────────────────────┘
-```
+## Конверты и доставка
 
-**Mapping команд:**
-```yaml
-# Zigbee → Vynkor command mapping
-ZCL On/Off:      command: "set_relay", params: {"state": true/false}
-ZCL Level:       command: "set_pwm", params: {"value": 0-255}
-ZCL Temperature: command: "read_sensor", params: {"sensor": "temperature"}
-ZCL Occupancy:   command: "read_sensor", params: {"sensor": "motion"}
-```
+Все сообщения несут `v: 1`. Команда несёт непустой уникальный `msg_id`
+до 64 символов и опциональный `timeout_ms`. Ответ повторяет `msg_id`.
+`error_code: 0` означает успех. Ответ без совпадающего идентификатора не
+подтверждает команду. Ошибки полезно дополнять `error` и, при наличии,
+`execution_ms`. Контроллер различает сетевой таймаут и отказ устройства.
 
-### 3. Thread (Matter-compatible)
+Контроллер публикует команды с `retain=false`. Устройство игнорирует команды,
+полученные с установленным флагом RETAIN при подписке. Повторная доставка одного
+`msg_id` в заявленном окне дедупликации возвращает прежний результат без
+нового действия. QoS 1 сам по себе не исключает повторов. Эталонная прошивка
+хранит последние восемь ID в RAM через переподключение, до выключения или
+перезагрузки. При неизвестном результате контроллер перечитывает состояние
+перед повтором действия с новым ID.
 
-Адаптация для Thread mesh networks. Использует UDP.
+`telemetry` содержит `stream`, объект `data` и опциональный `timestamp`
+в секундах Unix. Без `timestamp` получатель ставит своё время приёма.
+`uptime_s` может дополнять сообщение, но не заменяет Unix-время.
 
-**Порт:** 7890 (configurable)
+## Общие коды результата
 
-**Формат кадра:**
-```
-┌─────────────────────────────────────────┐
-│ UDP Payload                             │
-├─────────────────────────────────────────┤
-│ Magic: 0x56 0x59 0x4E 0x4B ("VYNK")    │
-│ Version: uint8                          │
-│ Length: uint16 (big-endian)              │
-│ Protobuf: bytes                         │
-│ CRC16: uint16 (big-endian)              │
-└─────────────────────────────────────────┘
-```
+| `error_code` | Значение |
+|---|---|
+| 0 | Успех. Для длительного действия означает, что устройство приняло команду |
+| 1 | Повреждённый или несовместимый конверт запроса |
+| 2 | Неизвестная или неподдерживаемая команда |
+| 3 | Неизвестное свойство |
+| 4 | Недопустимые параметры, тип, диапазон или попытка записи в свойство только для чтения |
+| 5 | Устройство не получило показание или не смогло выполнить действие |
+| 6 | Внутренняя ошибка или результат предыдущей доставки недоступен для повторной выдачи |
 
-**Discovery:** mDNS/DNS-SD
-```
-Service Type: _vynkor._udp.local
-Instance: {device_id}
-Port: 7890
-TXT Records:
-  - type={device_type}
-  - fw={firmware_version}
-  - chip={chip_id}
-```
+Если из запроса нельзя извлечь корректный `msg_id`, контроллер не может
+сопоставить ответ. Таймаут транспорта сообщает контроллер отдельно.
+Неизвестные ненулевые коды считаются отказом устройства. Расширения
+производителя используют коды от 1000.
 
-**Matter Integration:**
-Для полной совместимости с Matter/CHIP используется:
-- Cluster: Vynkor Custom (0x131B)
-- Command: vynkor_message (0x00)
-- Payload: protobuf
+## Переход с ранних прошивок Vynkor
 
-## Версионирование
+Обновите прошивку до `vynkor-gpio 0.4.0` или реализуйте этот профиль.
+В командах обязательны `v: 1` и `msg_id`. Перенесите правила доступа
+и автоматизации на `get_property` / `set_property`. В Home используйте
+`property` из описания устройства. Например, цифровой выход `led` читает
+и принимает JSON boolean, а температура может называться `room.temperature`.
+Для ШИМ задайте режим `pwm` в конфигурации прошивки и объявите целый
+диапазон. Сама запись свойства сохраняет его объявленный тип.
 
-**Формат version:** `major << 16 | minor`
+## Реализация сторонней прошивки
 
-- **Major:** несовместимые изменения. Требуется обновление прошивки.
-- **Minor:** новые поля/сообщения. Старые устройства продолжают работать.
+1. Реализуйте подключение к MQTT и retained-описание.
+2. Объявите только реально поддерживаемые свойства, команды и потоки.
+3. Проверьте чтение, допустимую запись, отказ для некорректного значения,
+   повтор команды, переподключение и позднее подключение контроллера.
+   Для прогона через MQTT используйте [набор проверки совместимости](vdp-v1/CONFORMANCE.md).
+4. Проверьте JSON по [схеме описания](vdp-v1/descriptor.schema.json) и
+   [схеме конвертов](vdp-v1/messages.schema.json), выбрав определение из `$defs`
+   по последнему сегменту топика.
+   [Пример стороннего устройства](vdp-v1/examples/room-controller.json)
+   сочетает показания, регулируемое значение, перечисление и отдельную команду.
 
-**Примеры:**
-- v1.0 → v1.1: добавлено новое поле в StatePayload (обратно совместимо)
-- v1.0 → v2.0: изменён формат CommandPayload (потребуется прошивка)
+В рамках `v: 1` совместимые новые поля можно добавлять,
+а неизвестные поля получатель игнорирует. Для несовместимого изменения
+нужна новая версия. Для команд через каталог требуется корректное описание.
+`status` сообщает доступность и метаданные устройства. Источником списка
+свойств, команд и потоков служит `capabilities`. Телеметрия передаётся
+единым конвертом с полями `stream` и `data` на верхнем уровне.
 
-**Политика совместимости:**
-- Устройства с minor < текущего игнорируют новые поля
-- Устройства с major < текущего отвечают ERROR_NOT_SUPPORTED
-- Vynkor plugin поддерживает все major версии
-
-## Безопасность
-
-### Уровень 1: Транспорт
-
-- **MQTT:** TLS 1.2+ (рекомендуется), username/password или certificate
-- **Zigbee:** Network Key + Trust Center (стандарт Zigbee 3.0)
-- **Thread:** Matter security (CASE/PASE)
-
-### Уровень 2: Приложение
-
-- **Device Authentication:** device_id + pre-shared key (PSK) или certificate
-- **Message Integrity:** HMAC-SHA256 (опционально, для критических команд)
-- **Encryption:** AES-128-GCM (опционально, для чувствительных данных)
-
-### Уровень 3: Policy
-
-- **Command Allowlist:** whitelisting команд в плагине
-- **Rate Limiting:** ограничение частоты команд
-- **Audit Log:** журнал всех команд в database plugin
-
-## Discovery Protocol
-
-Устройства сообщают о себе при подключении:
-
-```
-Device → Vynkor:
-  Discovery {
-    mac: "A1B2C3D4E5F6"
-    supported_commands: ["set_relay", "read_sensor", "get_state"]
-    pins: [
-      {name: "GPIO5", type: DIGITAL, writable: true},
-      {name: "DHT22", type: DIGITAL, writable: false}
-    ]
-    description: "Kitchen temperature sensor + relay"
-  }
-
-Vynkor → Device:
-  (auto) registered in mqtt_device_list
-```
-
-## Примеры использования
-
-### Пример 1: Датчик температуры
-
-```
-# Устройство публикует телеметрию каждые 30 сек
-Topic:   vynkor/sensor-a1b2c3/telemetry
-Payload: Message {
-  version: 0x00010000,
-  device_id: "sensor-a1b2c3",
-  device_type: SENSOR,
-  timestamp: 1725705600,
-  payload_type: TELEMETRY,
-  telemetry: {
-    stream: "sensors",
-    data: {
-      "temperature": Value { float_val: 23.5 },
-      "humidity": Value { float_val: 45.2 }
-    }
-  }
-}
-```
-
-### Пример 2: Управление реле
-
-```
-# Vynkor отправляет команду
-Topic:   vynkor/relay-kitchen/command
-Payload: Message {
-  version: 0x00010000,
-  device_id: "relay-kitchen",
-  device_type: ACTUATOR,
-  timestamp: 1725705600,
-  msg_id: "cmd-abc-123",
-  payload_type: COMMAND,
-  command: {
-    command: "set_relay",
-    params: {
-      "pin": Value { int_val: 5 },
-      "state": Value { bool_val: true }
-    },
-    timeout_ms: 5000
-  }
-}
-
-# Устройство отвечает
-Topic:   vynkor/relay-kitchen/response
-Payload: Message {
-  version: 0x00010000,
-  device_id: "relay-kitchen",
-  msg_id: "cmd-abc-123",  // тот же ID!
-  payload_type: RESPONSE,
-  response: {
-    error_code: ERROR_OK,
-    data: {
-      "pin": Value { int_val: 5 },
-      "state": Value { bool_val: true }
-    },
-    execution_ms: 12
-  }
-}
-```
-
-### Пример 3: Zigbee датчик движения
-
-```
-# Zigbee кластер 0xFC00, attribute 0x0001
-ZCL Frame:
-  Frame Control: 0x00
-  Sequence: 0x42
-  Command ID: 0x01
-  Length: 0x002A (42 bytes)
-  Protobuf: Message {
-    version: 0x00010000,
-    device_id: "motion-001122",
-    device_type: SENSOR,
-    timestamp: 1725705600,
-    payload_type: TELEMETRY,
-    telemetry: {
-      stream: "motion",
-      data: {
-        "motion": Value { bool_val: true },
-        "lux": Value { int_val: 340 }
-      }
-    }
-  }
-```
-
-## Сравнение с альтернативами
-
-| Протокол | Размер | Скорость | Расширяемость | Multi-transport |
-|---|---|---|---|---|
-| **VDP (protobuf)** | ~30-100 байт | Быстрый | Отлично | ✅ WiFi/Zigbee/Thread |
-| JSON | ~100-500 байт | Медленный | Хорошо | ✅ WiFi |
-| MQTT (raw) | varies | varies | Плохо | ✅ WiFi |
-| ZCL (native) | ~20-50 байт | Быстрый | Плохо | ❌ Zigbee only |
-| Matter | ~50-200 байт | Быстрый | Хорошо | ✅ WiFi/Thread |
-
-**Почему protobuf:**
-1. **Компактность:** 30-100 байт vs 100-500 байт JSON
-2. **Скорость:** бинарный парсинг, без строковых операций
-3. **Расширяемость:** field numbers, обратная совместимость
-4. **Типизация:** строгая типизация, автогенерация кода
-5. **Уже в vynkor:** proto файл используется в vynkor-wire
-
-## Ограничения
-
-1. **MQTT:** максимальный размер取决于 брокера (обычно 256KB - 1MB)
-2. **Zigbee:** макс. 80 байт ZCL payload (фрагментация для больших сообщений)
-3. **Thread:** UDP, ненадёжный (нужна транспортная репликация)
-4. **ESP8266:** ограниченная память (~40KB free heap), protobuf解码占用 память
-
-## ROADMAP
-
-- [ ] v1.0: базовый протокол (telemetry, command, response, state)
-- [ ] v1.1: OTA support
-- [ ] v1.2: discovery protocol
-- [ ] v2.0: encryption (AES-128-GCM)
-- [ ] v2.1: group commands (multicast)
-- [ ] v3.0: Matter integration
+Связанные стандарты — [MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html)
+и [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901).

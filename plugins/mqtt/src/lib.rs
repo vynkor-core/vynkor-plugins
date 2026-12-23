@@ -3,12 +3,14 @@ pub mod client;
 pub mod credentials;
 pub mod error;
 pub mod events;
+mod history;
 pub mod kernel;
 pub mod policy;
 pub mod server;
 pub mod stream;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod vdp;
 
 use crate::client::{MqttClient, MqttMessage};
 use crate::events::{Event, EventSink};
@@ -36,6 +38,8 @@ pub const ACTIONS: &[&str] = &[
     "mqtt_last_message",
     "mqtt_device_list",
     "mqtt_device_info",
+    "mqtt_property_get",
+    "mqtt_property_set",
     "mqtt_device_command",
     "mqtt_device_command_confirmed",
     "mqtt_device_telemetry",
@@ -57,8 +61,9 @@ pub struct DeviceInfo {
     pub ip: Option<String>,
     pub wifi_rssi: Option<i32>,
     pub uptime_s: Option<u32>,
-    pub supported_commands: Vec<String>,
-    pub pins: Vec<PinInfo>,
+    /// Rediscovered from the current broker's retained descriptors.
+    #[serde(skip)]
+    pub capabilities: Option<vdp::Descriptor>,
 }
 
 impl DeviceInfo {
@@ -72,17 +77,9 @@ impl DeviceInfo {
             ip: None,
             wifi_rssi: None,
             uptime_s: None,
-            supported_commands: vec![],
-            pins: vec![],
+            capabilities: None,
         }
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PinInfo {
-    pub name: String,
-    pub pin_type: String,
-    pub writable: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -98,6 +95,7 @@ pub struct LastMessage {
     pub payload: Option<Vec<u8>>,
     pub size: usize,
     pub received_at_ms: u64,
+    pub retained: bool,
 }
 
 /// `utf8` when the payload is printable text, else `base64`.
@@ -136,7 +134,7 @@ pub(crate) fn unix_millis() -> u64 {
 #[derive(Default)]
 pub(crate) struct Registry {
     pub(crate) devices: HashMap<String, DeviceInfo>,
-    pub(crate) telemetry: Vec<TelemetryPoint>,
+    pub(crate) telemetry: history::History,
     pub(crate) messages_received: u64,
     pub(crate) last: HashMap<String, LastMessage>,
     /// Devices changed since the last save.
@@ -145,6 +143,7 @@ pub(crate) struct Registry {
 
 pub struct MqttPlugin {
     pub(crate) client: Option<MqttClient>,
+    consumer: Option<tokio::task::JoinHandle<()>>,
     pub(crate) stream_manager: StreamManager,
     pub(crate) start_instant: Instant,
     pub(crate) messages_sent: u64,
@@ -159,6 +158,7 @@ impl MqttPlugin {
     pub fn new() -> Self {
         Self {
             client: None,
+            consumer: None,
             stream_manager: StreamManager::new(),
             start_instant: Instant::now(),
             messages_sent: 0,
@@ -177,11 +177,11 @@ impl MqttPlugin {
     ///
     /// The task ends when the client's event loop does (disconnect, replace,
     /// permanent refusal), because that drops the sending side.
-    pub(crate) fn start_consumer(&self, mut messages: mpsc::Receiver<MqttMessage>) {
+    pub(crate) fn start_consumer(&mut self, mut messages: mpsc::Receiver<MqttMessage>) {
         let registry = self.registry.clone();
         let streams = self.stream_manager.clone();
         let events = self.events.clone();
-        tokio::spawn(async move {
+        self.consumer = Some(tokio::spawn(async move {
             while let Some(msg) = messages.recv().await {
                 let out = registry
                     .lock()
@@ -190,7 +190,22 @@ impl MqttPlugin {
                 events.emit_all(out);
                 streams.dispatch_sync(&msg);
             }
-        });
+        }));
+    }
+
+    async fn disconnect(&mut self) {
+        if let Some(client) = self.client.take() {
+            client.disconnect().await;
+        }
+        if let Some(mut consumer) = self.consumer.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut consumer)
+                .await
+                .is_err()
+            {
+                consumer.abort();
+                let _ = consumer.await;
+            }
+        }
     }
 }
 
@@ -204,12 +219,13 @@ pub fn registry_path() -> Option<PathBuf> {
 }
 
 impl Registry {
-    fn remember(&mut self, msg: &MqttMessage, now_ms: u64) {
+    fn remember(&mut self, msg: &MqttMessage) {
         let size = msg.payload.len();
         let entry = LastMessage {
             payload: (size <= MAX_LAST_PAYLOAD).then(|| msg.payload.clone()),
             size,
-            received_at_ms: now_ms,
+            received_at_ms: msg.received_at_ms,
+            retained: msg.retained,
         };
         if !self.last.contains_key(&msg.topic) && self.last.len() >= MAX_LAST_TOPICS {
             if let Some(oldest) = self
@@ -239,26 +255,41 @@ impl Registry {
     /// Update from one message; returns the events it causes.
     pub(crate) fn process(&mut self, msg: &MqttMessage) -> Vec<Event> {
         self.messages_received += 1;
-        self.remember(msg, unix_millis());
+        self.remember(msg);
         let mut out = Vec::new();
         let topic = &msg.topic;
         let parts: Vec<&str> = topic.split('/').collect();
-        if parts.len() < 3 || parts[0] != "vynkor" {
+        if parts.len() != 3 || parts[0] != "vynkor" || !vdp::valid_name(parts[1]) {
             return out;
         }
 
         let device_id = parts[1].to_string();
         let msg_type = parts[2];
+        if msg_type == "capabilities" {
+            if let Some(event) = self.update_descriptor(&device_id, &msg.payload) {
+                out.push(event);
+            }
+            return out;
+        }
 
         let json: serde_json::Value = match serde_json::from_slice(&msg.payload) {
             Ok(v) => v,
             Err(_) => return out,
         };
 
+        if json["v"].as_u64() != Some(1)
+            || json
+                .get("device_id")
+                .is_some_and(|id| id.as_str() != Some(&device_id))
+        {
+            return out;
+        }
         let now = unix_secs();
         match msg_type {
             "status" => {
-                let online = json["online"].as_bool().unwrap_or(false);
+                let Some(online) = json["online"].as_bool() else {
+                    return out;
+                };
                 let known = self.devices.get(&device_id).map(|d| d.online);
                 self.dirty = true;
 
@@ -272,10 +303,7 @@ impl Registry {
                 if let Some(kind) = json["device_type"].as_str() {
                     entry.device_type = kind.to_string();
                 }
-                // Firmware may be reported either pre-formatted or split.
-                if let Some(fw) = json["firmware"].as_str() {
-                    entry.firmware = Some(fw.to_string());
-                } else if let Some(name) = json["firmware_name"].as_str() {
+                if let Some(name) = json["firmware_name"].as_str() {
                     entry.firmware = Some(match json["firmware_version"].as_str() {
                         Some(version) => format!("{name} {version}"),
                         None => name.to_string(),
@@ -290,28 +318,9 @@ impl Registry {
                 if let Some(uptime) = json["uptime_s"].as_u64() {
                     entry.uptime_s = Some(uptime as u32);
                 }
-                if let Some(cmds) = json["supported_commands"].as_array() {
-                    entry.supported_commands = cmds
-                        .iter()
-                        .filter_map(|c| c.as_str().map(String::from))
-                        .collect();
-                }
-                if let Some(pins) = json["pins"].as_array() {
-                    entry.pins = pins
-                        .iter()
-                        .filter_map(|p| {
-                            Some(PinInfo {
-                                name: p["name"].as_str()?.to_string(),
-                                pin_type: p["pin_type"].as_str().unwrap_or("gpio").to_string(),
-                                writable: p["writable"].as_bool().unwrap_or(true),
-                            })
-                        })
-                        .collect();
-                }
                 tracing::info!(
                     device_id = %device_id,
                     online,
-                    pins = entry.pins.len(),
                     "device status observed"
                 );
                 if known != Some(online) {
@@ -319,18 +328,31 @@ impl Registry {
                 }
             }
             "telemetry" => {
-                // Flat form is what devices send; the nested one is kept for
-                // older firmware that wrapped payload in a "telemetry" object.
-                let stream = json["stream"]
-                    .as_str()
-                    .or_else(|| json["telemetry"]["stream"].as_str())
-                    .unwrap_or("default")
-                    .to_string();
-                let data = if json["data"].is_null() {
-                    json["telemetry"]["data"].clone()
-                } else {
-                    json["data"].clone()
+                let Some(stream) = json["stream"].as_str().filter(|s| vdp::valid_name(s)) else {
+                    return out;
                 };
+                let Some(data) = json.get("data").filter(|data| data.is_object()) else {
+                    return out;
+                };
+                let descriptor = self
+                    .devices
+                    .get(&device_id)
+                    .and_then(|dev| dev.capabilities.as_ref());
+                let properties = descriptor
+                    .into_iter()
+                    .flat_map(|d| &d.properties)
+                    .filter_map(|p| {
+                        p.sample(stream, data).map(|value| {
+                            (
+                                p.name.clone(),
+                                json!({
+                                    "value": value, "type": p.value_type,
+                                    "minimum": p.minimum, "maximum": p.maximum,
+                                }),
+                            )
+                        })
+                    })
+                    .collect::<serde_json::Map<_, _>>();
                 let timestamp = json["timestamp"].as_u64().unwrap_or(now);
 
                 out.push(Event {
@@ -339,19 +361,20 @@ impl Registry {
                         "device_id": device_id,
                         "stream": stream,
                         "data": data,
+                        "properties": properties,
                         "timestamp": timestamp,
+                        "received_at_ms": msg.received_at_ms,
                     }),
                 });
-                self.telemetry.push(TelemetryPoint {
-                    device_id: device_id.clone(),
-                    timestamp,
-                    stream,
-                    data,
-                });
-
-                if self.telemetry.len() > 10000 {
-                    self.telemetry.drain(..1000);
-                }
+                self.telemetry.push(
+                    TelemetryPoint {
+                        device_id: device_id.clone(),
+                        timestamp,
+                        stream: stream.to_owned(),
+                        data: data.clone(),
+                    },
+                    now,
+                );
 
                 let entry = self
                     .devices
@@ -370,6 +393,44 @@ impl Registry {
             _ => {}
         }
         out
+    }
+
+    fn update_descriptor(&mut self, device_id: &str, payload: &[u8]) -> Option<Event> {
+        let available = !payload.is_empty();
+        if available {
+            let descriptor = match vdp::Descriptor::parse(payload, device_id) {
+                Ok(descriptor) => descriptor,
+                Err(error) => {
+                    tracing::debug!(%device_id, %error, "ignored invalid VDP descriptor");
+                    return None;
+                }
+            };
+            let current = self
+                .devices
+                .get(device_id)
+                .and_then(|d| d.capabilities.as_ref());
+            if current == Some(&descriptor)
+                || (current.is_none()
+                    && self
+                        .devices
+                        .values()
+                        .filter(|d| d.capabilities.is_some())
+                        .count()
+                        >= vdp::MAX_DESCRIPTORS)
+            {
+                return None;
+            }
+            self.devices
+                .entry(device_id.into())
+                .or_insert_with(|| DeviceInfo::blank(device_id, "unknown"))
+                .capabilities = Some(descriptor);
+        } else {
+            self.devices.get_mut(device_id)?.capabilities.take()?;
+        }
+        Some(Event {
+            kind: "capabilities_changed",
+            payload: json!({"device_id":device_id,"available":available}),
+        })
     }
 
     /// Mark devices silent for longer than `stale_secs` offline.
@@ -465,6 +526,8 @@ pub(crate) async fn handle_action(
         "mqtt_last_message" => actions::handle_last_message(plugin, params_json).await,
         "mqtt_device_list" => actions::handle_device_list(plugin, params_json).await,
         "mqtt_device_info" => actions::handle_device_info(plugin, params_json).await,
+        "mqtt_property_get" => actions::handle_property(plugin, params_json, false).await,
+        "mqtt_property_set" => actions::handle_property(plugin, params_json, true).await,
         "mqtt_device_command" => actions::handle_device_command(plugin, params_json, true).await,
         "mqtt_device_command_confirmed" => {
             actions::handle_device_command(plugin, params_json, false).await
@@ -486,21 +549,43 @@ mod registry_tests {
             topic: topic.into(),
             payload: payload.as_bytes().to_vec(),
             qos: rumqttc::QoS::AtMostOnce,
+            retained: false,
+            received_at_ms: crate::unix_millis(),
         }
+    }
+
+    #[test]
+    fn retained_descriptor_discovery_update_and_removal() {
+        let mut registry = Registry::default();
+        let topic = "vynkor/room-controller-72/capabilities";
+        let fixture = include_str!("../../../docs/mqtt/vdp-v1/examples/room-controller.json");
+        let event = registry.process(&msg(topic, fixture));
+        assert_eq!(event[0].kind, "capabilities_changed");
+        assert!(!registry.devices["room-controller-72"].online);
+        assert!(registry.process(&msg(topic, fixture)).is_empty());
+        assert!(registry.process(&msg(topic, r#"{"v":2}"#)).is_empty());
+        assert!(registry.devices["room-controller-72"]
+            .capabilities
+            .is_some());
+        let event = registry.process(&msg(topic, ""));
+        assert_eq!(event[0].payload["available"], false);
+        assert!(registry.devices["room-controller-72"]
+            .capabilities
+            .is_none());
     }
 
     #[test]
     fn status_events_only_on_change() {
         let mut r = Registry::default();
-        let e = r.process(&msg("vynkor/esp1/status", r#"{"online":true}"#));
+        let e = r.process(&msg("vynkor/esp1/status", r#"{"v":1,"online":true}"#));
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].kind, "device_status");
         assert_eq!(e[0].payload["online"], true);
         assert_eq!(e[0].payload["reason"], "status");
         assert!(r
-            .process(&msg("vynkor/esp1/status", r#"{"online":true}"#))
+            .process(&msg("vynkor/esp1/status", r#"{"v":1,"online":true}"#))
             .is_empty());
-        let e = r.process(&msg("vynkor/esp1/status", r#"{"online":false}"#));
+        let e = r.process(&msg("vynkor/esp1/status", r#"{"v":1,"online":false}"#));
         assert_eq!(e[0].payload["online"], false);
         assert!(r.dirty);
     }
@@ -508,10 +593,10 @@ mod registry_tests {
     #[test]
     fn telemetry_event_and_back_online() {
         let mut r = Registry::default();
-        r.process(&msg("vynkor/esp1/status", r#"{"online":false}"#));
+        r.process(&msg("vynkor/esp1/status", r#"{"v":1,"online":false}"#));
         let e = r.process(&msg(
             "vynkor/esp1/telemetry",
-            r#"{"stream":"temp","data":{"c":21.5},"timestamp":10}"#,
+            r#"{"v":1,"stream":"temp","data":{"c":21.5},"timestamp":10}"#,
         ));
         let kinds: Vec<&str> = e.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, ["telemetry", "device_status"]);
@@ -522,7 +607,7 @@ mod registry_tests {
     #[test]
     fn stale_devices_go_offline_once() {
         let mut r = Registry::default();
-        r.process(&msg("vynkor/esp1/status", r#"{"online":true}"#));
+        r.process(&msg("vynkor/esp1/status", r#"{"v":1,"online":true}"#));
         let seen = r.devices["esp1"].last_seen;
         assert!(r.mark_stale(seen + 100, 180).is_empty());
         let e = r.mark_stale(seen + 181, 180);
@@ -559,7 +644,7 @@ mod registry_tests {
         let mut r = Registry::default();
         r.process(&msg(
             "vynkor/esp1/status",
-            r#"{"online":true,"firmware":"fw 1","pins":[{"name":"led"}]}"#,
+            r#"{"v":1,"online":true,"firmware_name":"fw","firmware_version":"1"}"#,
         ));
         r.save(&path).unwrap();
         assert!(!r.dirty);
@@ -570,7 +655,6 @@ mod registry_tests {
         let d = &back.devices["esp1"];
         assert!(!d.online, "restored devices start offline");
         assert_eq!(d.firmware.as_deref(), Some("fw 1"));
-        assert_eq!(d.pins[0].name, "led");
         assert_eq!(Registry::default().load(&dir.join("none.json")).unwrap(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -12,6 +12,7 @@
 //! loop is the single reader of the connection, so a reminder scan in
 //! flight never eats a user request or a ping.
 
+pub mod google;
 pub mod ics;
 pub mod recur;
 pub mod reminders;
