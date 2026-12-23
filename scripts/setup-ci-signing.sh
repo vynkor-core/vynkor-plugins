@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Let GitHub sign plugin releases: puts the signing key and the R2 credentials
 # into the environment `release` of this repository. Run it once, by hand, on the
-# machine that has the key; gpg asks for its passphrase.
+# machine that has the key; gpg asks for its passphrase, or VYNKOR_SIGN_PASSFILE
+# names a file with it.
 #
 #   scripts/setup-ci-signing.sh            set everything
 #   scripts/setup-ci-signing.sh --remove   take the secrets out again
@@ -32,7 +33,9 @@ set -a; source "$env_file"; set +a
 for n in "${names[@]:1}"; do [[ -n "${!n:-}" ]] || { echo "$n is not in $env_file" >&2; exit 1; }; done
 
 export GPG_TTY="${GPG_TTY:-$(tty || true)}"
-seed="$(gpg --quiet --decrypt "$key_gpg" | tr -d '[:space:]')"
+gpg_args=(--quiet --decrypt)
+[[ -n "${VYNKOR_SIGN_PASSFILE:-}" ]] && gpg_args=(--batch --pinentry-mode loopback --passphrase-file "$VYNKOR_SIGN_PASSFILE" "${gpg_args[@]}")
+seed="$(gpg "${gpg_args[@]}" "$key_gpg" | tr -d '[:space:]')"
 public="$(printf '%s' "$seed" | python3 -c '
 import sys
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
