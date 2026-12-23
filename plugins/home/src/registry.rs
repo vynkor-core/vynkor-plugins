@@ -11,7 +11,7 @@
 //!    "host": "heater.local", "relay": 1, "sensitive": true,
 //!    "password_secret": "HOME_PLUGIN_TASMOTA_HEATER"},
 //!   {"id": "desk_led", "name": "Desk LED", "kind": "vdp",
-//!    "device_id": "uesp12e-001", "pin": "led_d1"},
+//!    "device_id": "uesp12e-001", "property": "led_d1"},
 //!   {"id": "lamp", "name": "Lamp", "kind": "zigbee2mqtt",
 //!    "friendly_name": "living/lamp", "dimmable": true}
 //! ]}
@@ -59,8 +59,8 @@ pub enum Kind {
         user: String,
         password_secret: Option<String>,
     },
-    /// Vynkor Device Protocol firmware, through `mqtt_device_command`.
-    Vdp { device_id: String, pin: String },
+    /// Vynkor Device Protocol firmware, through the MQTT capability descriptor.
+    Vdp { device_id: String, property: String },
     /// A Zigbee device behind Zigbee2MQTT, through `mqtt_publish`.
     Zigbee2mqtt {
         base_topic: String,
@@ -86,10 +86,40 @@ impl Kind {
             Kind::Zigbee2mqtt { .. } => "zigbee",
         }
     }
+}
 
-    /// Whether the device can only be read (sensors).
-    pub fn read_only(&self) -> bool {
-        matches!(self, Kind::Esphome { domain, .. } if domain == "sensor" || domain == "binary_sensor")
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VdpProfile {
+    pub id: String,
+    pub prefix: String,
+}
+
+impl VdpProfile {
+    pub(crate) fn home_mapping(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.id.as_str() {
+            "vdp.temperature.1" => ("sensor", "temperature"),
+            "vdp.humidity.1" => ("sensor", "humidity"),
+            "vdp.illuminance.1" => ("sensor", "illuminance"),
+            "vdp.contact.1" => ("binary_sensor", "contact"),
+            "vdp.switch.1" => ("switch", "power"),
+            "vdp.light.1" => ("light", "power"),
+            "vdp.fan.1" => ("fan", "power"),
+            "vdp.cover.1" => ("cover", "position"),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn extra_members(&self) -> &'static [&'static str] {
+        match self.id.as_str() {
+            "vdp.light.1" => &["brightness"],
+            "vdp.fan.1" => &["speed", "mode"],
+            "vdp.cover.1" => &["motion", "target_position"],
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn member(&self, member: &str) -> String {
+        format!("{}.{member}", self.prefix)
     }
 }
 
@@ -101,11 +131,38 @@ pub struct Device {
     pub aliases: Vec<String>,
     pub kind: Kind,
     pub dimmable: bool,
+    pub device_type: String,
+    pub state_property: Option<String>,
+    pub(crate) vdp_profile: Option<VdpProfile>,
     /// Changing it needs `home_set_confirmed` (locks always are).
     pub sensitive: bool,
 }
 
 impl Device {
+    pub fn read_only(&self) -> bool {
+        matches!(self.device_type.as_str(), "sensor" | "binary_sensor")
+    }
+
+    pub fn zigbee_topic(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Zigbee2mqtt {
+                base_topic,
+                friendly_name,
+            } => Some(format!("{base_topic}/{friendly_name}")),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn vdp_property(&self) -> Option<(&str, &str)> {
+        match &self.kind {
+            Kind::Vdp {
+                device_id,
+                property,
+            } => Some((device_id, property)),
+            _ => None,
+        }
+    }
+
     pub fn summary(&self) -> Value {
         json!({
             "id": self.id,
@@ -113,10 +170,12 @@ impl Device {
             "room": self.room,
             "aliases": self.aliases,
             "kind": self.kind.name(),
+            "device_type": self.device_type,
             "transport": self.kind.transport(),
             "dimmable": self.dimmable,
             "sensitive": self.sensitive,
-            "read_only": self.kind.read_only(),
+            "read_only": self.read_only(),
+            "profile": self.vdp_profile.as_ref().map(|p| json!({"id":p.id,"prefix":p.prefix})),
         })
     }
 }
@@ -145,9 +204,16 @@ pub fn default_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
 impl Registry {
     /// Read and validate the file. A missing file is an empty registry.
     pub fn load(path: &Path) -> Result<Self, String> {
+        let Some(text) = Self::read_file(path)? else {
+            return Ok(Self::default());
+        };
+        Self::parse(&text)
+    }
+
+    pub(crate) fn read_file(path: &Path) -> Result<Option<String>, String> {
         let meta = match std::fs::metadata(path) {
             Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         #[cfg(unix)]
@@ -163,8 +229,9 @@ impl Registry {
         if meta.len() > MAX_FILE_BYTES {
             return Err(format!("{} is larger than 256 KiB", path.display()));
         }
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(&text)
+        std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -291,7 +358,7 @@ fn label(s: &str, what: &str) -> Result<String, String> {
     Ok(t.to_string())
 }
 
-fn parse_device(v: &Value) -> Result<Device, String> {
+pub(crate) fn parse_device(v: &Value) -> Result<Device, String> {
     let o = v.as_object().ok_or("must be an object")?;
     let id = need(o, "id")?;
     if !is_ident(id, "", 64) || id.chars().any(|c| c.is_ascii_uppercase()) {
@@ -380,16 +447,17 @@ fn parse_device(v: &Value) -> Result<Device, String> {
         }
         "vdp" => {
             let device_id = need(o, "device_id")?;
-            if !is_ident(device_id, ".", 64) {
-                return Err("device_id must be [A-Za-z0-9_.-]".into());
-            }
-            let pin = need(o, "pin")?;
-            if !is_ident(pin, "", 32) {
-                return Err("pin must be [A-Za-z0-9_-]".into());
+            let property = need(o, "property")?;
+            for (field, value) in [("device_id", device_id), ("property", property)] {
+                if value.len() > 64 || !value.split('.').all(|part| is_ident(part, "", 64)) {
+                    return Err(format!(
+                        "{field} must be a VDP identifier with nonempty dot-separated segments"
+                    ));
+                }
             }
             Kind::Vdp {
                 device_id: device_id.into(),
-                pin: pin.into(),
+                property: property.into(),
             }
         }
         "zigbee2mqtt" => {
@@ -413,6 +481,70 @@ fn parse_device(v: &Value) -> Result<Device, String> {
             ))
         }
     };
+    let vdp_profile = match o.get("profile") {
+        None => None,
+        Some(value) => {
+            let profile = value.as_object().ok_or("profile must be an object")?;
+            let binding = VdpProfile {
+                id: need(profile, "id")?.into(),
+                prefix: need(profile, "prefix")?.into(),
+            };
+            let (domain, slot) = binding.home_mapping().ok_or("unknown Home VDP profile")?;
+            let Kind::Vdp { property, .. } = &kind else {
+                return Err("profile requires kind vdp".into());
+            };
+            if *property != binding.member(slot) || dimmable != (domain == "light") {
+                return Err("profile property or dimmable flag does not match the profile".into());
+            }
+            sensitive |= !matches!(domain, "sensor" | "binary_sensor");
+            Some(binding)
+        }
+    };
+    let mqtt = matches!(kind, Kind::Vdp { .. } | Kind::Zigbee2mqtt { .. });
+    let default_type = match &kind {
+        Kind::Vdp { .. } if vdp_profile.is_some() => {
+            vdp_profile
+                .as_ref()
+                .and_then(VdpProfile::home_mapping)
+                .unwrap()
+                .0
+        }
+        Kind::Esphome { domain, .. } => domain,
+        _ if dimmable => "light",
+        _ => "switch",
+    };
+    let device_type = str_field(o, "device_type")?.unwrap_or(default_type);
+    if device_type != default_type
+        && !(vdp_profile.is_none()
+            && mqtt
+            && matches!(device_type, "switch" | "light" | "sensor" | "binary_sensor"))
+    {
+        return Err(
+            "device_type must match the backend domain or name a supported MQTT profile".into(),
+        );
+    }
+    let state_property = str_field(o, "state_property")?.map(str::to_owned);
+    if state_property.is_some()
+        && (!matches!(kind, Kind::Zigbee2mqtt { .. })
+            || !matches!(device_type, "sensor" | "binary_sensor"))
+    {
+        return Err(
+            "state_property is only supported for Zigbee2MQTT sensors; VDP uses property".into(),
+        );
+    }
+    if state_property
+        .as_deref()
+        .is_some_and(|field| !is_ident(field, ".", 64))
+    {
+        return Err("state_property must be a field name of up to 64 characters".into());
+    }
+    if matches!(kind, Kind::Zigbee2mqtt { .. })
+        && matches!(device_type, "sensor" | "binary_sensor")
+        && state_property.is_none()
+    {
+        return Err("Zigbee2MQTT sensors require a state_property".into());
+    }
+    let device_type = device_type.to_owned();
     Ok(Device {
         id: id.into(),
         name,
@@ -420,6 +552,9 @@ fn parse_device(v: &Value) -> Result<Device, String> {
         aliases,
         kind,
         dimmable,
+        device_type,
+        state_property,
+        vdp_profile,
         sensitive,
     })
 }
@@ -450,7 +585,7 @@ mod tests {
          "host": "hall.local", "relay": 2},
         {"id": "front_lock", "name": "Front door", "kind": "esphome",
          "host": "10.0.0.9", "port": 8080, "entity": "lock/front"},
-        {"id": "desk_led", "kind": "vdp", "device_id": "uesp12e-001", "pin": "led_d1"},
+        {"id": "desk_led", "kind": "vdp", "device_id": "uesp12e-001", "property": "led_d1"},
         {"id": "lamp", "name": "Lamp", "room": "kitchen", "kind": "zigbee2mqtt",
          "friendly_name": "living/lamp"}
     ]}"#;
@@ -506,8 +641,8 @@ mod tests {
     #[test]
     fn exact_name_beats_substring() {
         let r = Registry::parse(
-            r#"{"devices":[{"id":"a","name":"Lamp","kind":"vdp","device_id":"d","pin":"p"},
-                          {"id":"b","name":"Lamp two","kind":"vdp","device_id":"d","pin":"q"}]}"#,
+            r#"{"devices":[{"id":"a","name":"Lamp","kind":"vdp","device_id":"d","property":"p"},
+                          {"id":"b","name":"Lamp two","kind":"vdp","device_id":"d","property":"q"}]}"#,
         )
         .unwrap();
         assert_eq!(r.resolve("lamp", None).unwrap().id, "a");
@@ -516,7 +651,10 @@ mod tests {
     #[test]
     fn rejects_bad_entries() {
         let bad = [
-            (r#"{"id":"A","kind":"vdp","device_id":"d","pin":"p"}"#, "id"),
+            (
+                r#"{"id":"A","kind":"vdp","device_id":"d","property":"p"}"#,
+                "id",
+            ),
             (
                 r#"{"id":"x","kind":"esphome","host":"8.8.8.8","entity":"light/a"}"#,
                 "LAN",
@@ -559,8 +697,8 @@ mod tests {
             let e = Registry::parse(&format!(r#"{{"devices":[{dev}]}}"#)).unwrap_err();
             assert!(e.contains(want), "{dev}: {e}");
         }
-        let dup = r#"{"devices":[{"id":"a","kind":"vdp","device_id":"d","pin":"p"},
-                                 {"id":"a","kind":"vdp","device_id":"d","pin":"q"}]}"#;
+        let dup = r#"{"devices":[{"id":"a","kind":"vdp","device_id":"d","property":"p"},
+                                 {"id":"a","kind":"vdp","device_id":"d","property":"q"}]}"#;
         assert!(Registry::parse(dup).unwrap_err().contains("duplicate"));
     }
 

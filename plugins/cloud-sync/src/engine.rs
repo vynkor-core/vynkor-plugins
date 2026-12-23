@@ -24,7 +24,14 @@ struct Status {
     last_pull_ms: Option<u64>,
     last_pull_added: Option<u64>,
     remote_version: Option<i64>,
+    remote_etag: Option<String>,
     last_error: Option<String>,
+}
+
+struct HttpReply {
+    status: u64,
+    body: Vec<u8>,
+    etag: Option<String>,
 }
 
 pub struct CloudSync {
@@ -111,8 +118,9 @@ impl CloudSync {
         backend: &Backend,
         method: &str,
         body: Option<&[u8]>,
-    ) -> Result<(u64, Vec<u8>), String> {
-        let req = remote::request(
+        etag: Option<&str>,
+    ) -> Result<HttpReply, String> {
+        let mut req = remote::request(
             backend,
             method,
             body,
@@ -120,6 +128,12 @@ impl CloudSync {
             (self.clock)() / 1000,
         )
         .map_err(|e| format!("ERR_CLOUD_SYNC_NOT_CONFIGURED: {e}"))?;
+        if method == "PUT" {
+            match etag {
+                Some(tag) => req["headers"]["If-Match"] = json!(tag),
+                None => req["headers"]["If-None-Match"] = json!("*"),
+            }
+        }
         let resp = self
             .kernel
             .call("http_request", req, remote::TIMEOUT_MS + 5_000)
@@ -134,7 +148,23 @@ impl CloudSync {
         } else {
             text.as_bytes().to_vec()
         };
-        Ok((status, bytes))
+        let etag = resp["headers"]["etag"]
+            .as_str()
+            .filter(|tag| {
+                tag.strip_prefix('"')
+                    .and_then(|tag| tag.strip_suffix('"'))
+                    .is_some_and(|opaque| {
+                        opaque
+                            .bytes()
+                            .all(|b| b == b'!' || (b'#'..=b'~').contains(&b))
+                    })
+            })
+            .map(str::to_owned);
+        Ok(HttpReply {
+            status,
+            body: bytes,
+            etag,
+        })
     }
 
     fn record_error<T>(&self, r: Result<T, String>) -> Result<T, String> {
@@ -181,17 +211,36 @@ impl CloudSync {
             },
             key.as_ref(),
         )?;
-        let (status, body) = self.http(&backend, "PUT", Some(&raw)).await?;
+        let etag = self.status.lock().unwrap().remote_etag.clone();
+        let HttpReply {
+            status,
+            body,
+            mut etag,
+        } = self
+            .http(&backend, "PUT", Some(&raw), etag.as_deref())
+            .await?;
+        if status == 412 || (status == 409 && matches!(backend, Backend::S3 { .. })) {
+            return Err("ERR_CLOUD_SYNC_CONFLICT: remote snapshot exists or changed; pull it before pushing again (remote must provide a strong ETag)".into());
+        }
         if !(200..300).contains(&status) {
             return Err(format!(
                 "ERR_CLOUD_SYNC_REMOTE: upload failed, {}",
                 remote::status_error(&backend, status, &String::from_utf8_lossy(&body))
             ));
         }
+        // Some WebDAV servers omit the ETag on PUT. Only adopt the GET's tag
+        // when the object still contains the exact bytes we uploaded.
+        if etag.is_none() {
+            etag = match self.http(&backend, "GET", None, None).await {
+                Ok(current) if current.status == 200 && current.body == raw => current.etag,
+                _ => None,
+            };
+        }
         let mut st = self.status.lock().unwrap();
         st.last_push_ms = Some(pushed_at_ms);
         st.last_push_version = Some(version);
         st.remote_version = Some(version);
+        st.remote_etag = etag;
         st.last_error = None;
         Ok(json!({
             "pushed": true,
@@ -212,8 +261,12 @@ impl CloudSync {
 
     async fn pull_inner(&self) -> Result<Value, String> {
         let backend = self.backend()?.clone();
-        let (status, body) = self.http(&backend, "GET", None).await?;
+        let HttpReply { status, body, etag } = self.http(&backend, "GET", None, None).await?;
         if status == 404 {
+            let mut st = self.status.lock().unwrap();
+            st.remote_etag = None;
+            st.remote_version = None;
+            st.last_error = None;
             return Ok(json!({"pulled": false, "reason": "no remote snapshot yet", "added": 0}));
         }
         if !(200..300).contains(&status) {
@@ -242,6 +295,7 @@ impl CloudSync {
         st.last_pull_ms = Some((self.clock)());
         st.last_pull_added = Some(added.len() as u64);
         st.remote_version = Some(remote_snap.host_version);
+        st.remote_etag = etag;
         st.last_error = None;
         Ok(json!({
             "pulled": true,
@@ -380,6 +434,47 @@ mod tests {
             .unwrap();
         let req = k.requests.lock().unwrap()[0].clone();
         assert_eq!(req["headers"]["Authorization"], "Basic dTpwdw==");
+    }
+
+    #[tokio::test]
+    async fn concurrent_writers_must_pull_before_retrying() {
+        let kernel = kernel_with(&[("local", json!(1))], false);
+        let first = CloudSync::with_clock(kernel.clone(), cfg(true), || 1_000);
+        let second = CloudSync::with_clock(kernel.clone(), cfg(true), || 2_000);
+        first.push(false).await.unwrap();
+        assert!(second
+            .push(true)
+            .await
+            .unwrap_err()
+            .contains("ERR_CLOUD_SYNC_CONFLICT"));
+
+        second.pull().await.unwrap();
+        second.push(true).await.unwrap();
+        let stored = kernel.objects.lock().unwrap().clone();
+        assert!(first
+            .push(true)
+            .await
+            .unwrap_err()
+            .contains("ERR_CLOUD_SYNC_CONFLICT"));
+        assert_eq!(*kernel.objects.lock().unwrap(), stored);
+        assert_eq!(first.status()["last_push_ms"], 1_000);
+
+        first.pull().await.unwrap();
+        assert_eq!(first.push(true).await.unwrap()["pushed"], true);
+    }
+
+    #[tokio::test]
+    async fn webdav_put_without_etag_can_use_the_verified_get_etag() {
+        let kernel = kernel_with(&[("local", json!(1))], false);
+        kernel
+            .omit_put_etag
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let sync = CloudSync::with_clock(kernel.clone(), cfg(true), || 1_000);
+        sync.push(false).await.unwrap();
+        sync.push(true).await.unwrap();
+        let requests = kernel.requests.lock().unwrap();
+        assert_eq!(requests[1]["method"], "GET");
+        assert!(requests[2]["headers"]["If-Match"].is_string());
     }
 
     #[tokio::test]

@@ -29,9 +29,14 @@ BASE_CONFIG = {
 class FakeClient:
     def __init__(self):
         self.sent = []
+        self.deliveries = []
 
-    def publish(self, topic, payload, retain=False):
+    def publish(self, topic, payload, retain=False, qos=0):
         self.sent.append((topic, json.loads(payload)))
+        self.deliveries.append(('publish', topic, qos))
+
+    def acknowledge(self, packet_id):
+        self.deliveries.append(('acknowledge', packet_id))
 
     def streams(self, name):
         return [m['data'] for t, m in self.sent
@@ -54,20 +59,115 @@ class AgentTest(unittest.TestCase):
         self.agent = app.Agent(app.load_config())
         self.agent.setup()
         self.agent.client = FakeClient()
+        self.command_id = 0
 
     def tearDown(self):
         os.chdir(self.cwd)
         shutil.rmtree(self.dir)
 
     def command(self, command, **params):
+        self.command_id += 1
         self.agent.on_command(json.dumps(
-            {'msg_id': 'm', 'command': command, 'params': params}))
+            {'v': 1, 'msg_id': 'm%d' % self.command_id, 'command': command, 'params': params}))
         return self.agent.client.responses()[-1]
 
     def tick(self, ms):
         clock[0] += ms
         self.agent.poll_inputs(clock[0])
         self.agent.poll_sensors(clock[0])
+
+
+class Commands(AgentTest):
+    def write_led(self, msg_id='write-1'):
+        return json.dumps({
+            'v': 1, 'msg_id': msg_id, 'command': 'set_property', 'params': {'name': 'led', 'value': True}
+        })
+
+    def test_duplicate_write_replays_the_original_reply(self):
+        payload = self.write_led()
+        self.agent.on_command(payload)
+        reply = self.agent.client.responses()[-1]
+        clock[0] += 20
+        self.agent.write_pin('led', False)
+        self.agent.on_command(payload)
+        self.assertEqual(self.agent.read_pin('led'), 0)
+        self.assertEqual(self.agent.client.responses(), [reply, reply])
+        self.assertEqual(self.agent.client.deliveries[-1], ('publish', 'vynkor/dev/response', 1))
+
+    def test_failed_publish_preserves_reply_and_deduplication_across_connections(self):
+        old = self.agent.client
+        def lost(*args, **kwargs):
+            raise OSError('broker disconnected')
+        old.publish = lost
+        payload = self.write_led()
+        with self.assertRaises(OSError):
+            self.agent.on_command(payload)
+        self.assertEqual(self.agent.read_pin('led'), 1)
+        self.agent.client = FakeClient()
+        self.agent.send_pending_response()
+        self.assertIsNone(self.agent.pending_response)
+        self.agent.on_command(payload)
+        self.assertEqual(self.agent.read_pin('led'), 1)
+        first, replay = self.agent.client.responses()
+        self.assertEqual(first, replay)
+
+    def test_command_delivery_is_acked_after_reply_and_retained_command_is_ignored(self):
+        topic = 'vynkor/dev/command'
+        self.agent.receive_command((topic, self.write_led(), b'\x00\x01', True))
+        self.assertEqual(self.agent.read_pin('led'), 0)
+        self.agent.receive_command((topic, self.write_led(), b'\x00\x02', False))
+        self.assertEqual(self.agent.read_pin('led'), 1)
+        self.assertEqual(self.agent.client.deliveries, [
+            ('acknowledge', b'\x00\x01'),
+            ('publish', 'vynkor/dev/response', 1),
+            ('acknowledge', b'\x00\x02'),
+        ])
+
+    def test_missing_id_cannot_change_output(self):
+        self.agent.on_command(json.dumps({'v': 1, 'request_id': 'legacy', 'command': 'set_property',
+                                          'params': {'name': 'led', 'value': True}}))
+        self.assertEqual(self.agent.read_pin('led'), 0)
+        self.assertEqual(self.agent.client.responses()[-1]['error_code'], 4)
+
+    def test_large_replies_keep_a_bounded_duplicate_marker(self):
+        self.agent.dispatch = lambda *_: {'detail': 'x' * 1500}
+        for index in range(app.RECENT_COMMANDS + 1):
+            self.agent.on_command(self.write_led(str(index)))
+        self.assertEqual(len(self.agent.recent_responses), app.RECENT_COMMANDS)
+        self.assertTrue(all(len(reply) <= app.MAX_CACHED_RESPONSE_BYTES
+                            for _, reply in self.agent.recent_responses))
+        self.agent.dispatch = lambda *_: self.fail('large command executed again')
+        self.agent.on_command(self.write_led(str(app.RECENT_COMMANDS)))
+        self.assertIn('previous response too large', self.agent.client.responses()[-1]['error'])
+
+    def test_generic_properties_publish_types(self):
+        self.agent.setup_sensor('room', {'pin': 4, 'driver': 'dht22'})
+        self.agent.sensors['room'].store({'temperature': 23.5, 'humidity': 52})
+        self.agent.setup_pin('button', {'pin': 5, 'mode': 'in'})
+        self.agent.publish_capabilities()
+        topic, descriptor = self.agent.client.sent[-1]
+        self.assertEqual(topic, 'vynkor/dev/capabilities')
+        self.assertEqual(descriptor['v'], 1)
+        self.assertEqual(descriptor['profiles'], [
+            {'id': 'vdp.temperature.1', 'prefix': 'room'},
+            {'id': 'vdp.humidity.1', 'prefix': 'room'},
+        ])
+        props = {p['name']: p for p in descriptor['properties']}
+        self.assertEqual(props['led']['type'], 'boolean')
+        self.assertEqual(props['button']['access'], 'read')
+        self.assertEqual(props['room.temperature']['telemetry']['path'], '/room/value/temperature')
+        self.assertEqual(self.command('get_property', name='room.temperature')['data']['value'], 23.5)
+        self.assertNotEqual(self.command('set_property', name='room.temperature', value=30)['error_code'], 0)
+        self.assertNotEqual(self.command('set_property', name='led', value=2)['error_code'], 0)
+        self.assertEqual(self.command('set_property', name='led', value=True)['data']['value'], True)
+        for old_command in ('get_state', 'get_pin', 'set_pin', 'toggle_pin', 'set_pwm', 'read_sensor'):
+            self.assertEqual(self.command(old_command, name='led')['error_code'], 2)
+        self.command('config_set', pins={'led': {'pin': 2, 'mode': 'pwm', 'default': 60}})
+        self.assertTrue(self.agent.capabilities_dirty)
+        self.agent.publish_capabilities()
+        props = {p['name']: p for p in self.agent.client.sent[-1][1]['properties']}
+        self.assertEqual(props['led']['maximum'], 1023)
+        self.assertEqual(self.command('get_property', name='led')['data']['value'], 60)
 
 
 class Inputs(AgentTest):
@@ -103,26 +203,24 @@ class Inputs(AgentTest):
         for _ in range(5):
             self.tick(20)
         self.assertEqual(self.agent.client.streams('input'),
-                         [{'button': 1}, {'button': 0}])
+                         [{'button': True}, {'button': False}])
 
     def test_input_is_read_only(self):
-        reply = self.command('set_pin', name='button', value=1)
+        reply = self.command('set_property', name='button', value=True)
         self.assertEqual(reply['error_code'], 4)
         self.assertIn('read-only', reply['error'])
 
-    def test_status_marks_input_not_writable(self):
+    def test_status_only_reports_availability_and_identity(self):
         self.agent.publish_status(True)
         status = [m for t, m in self.agent.client.sent if t.endswith('/status')][-1]
-        pins = {p['name']: p for p in status['pins']}
-        self.assertFalse(pins['button']['writable'])
-        self.assertTrue(pins['led']['writable'])
+        self.assertNotIn('pins', status)
+        self.assertNotIn('supported_commands', status)
+        self.assertTrue(status['online'])
         self.assertEqual(status['firmware_version'], app.VERSION)
 
 
 class Gpio(AgentTest):
     def test_flash_pins_are_refused(self):
-        reply = self.command('set_pin', pin=6, value=1)
-        self.assertEqual(reply['error_code'], 4)
         reply = self.command('config_set', pins={'bad': {'pin': 9, 'mode': 'out'}})
         self.assertEqual(reply['error_code'], 4)
         self.assertFalse(os.path.exists(app.OVERRIDE_PATH))
@@ -135,7 +233,7 @@ class Gpio(AgentTest):
     def test_adc_reads_u16(self):
         machine.ADC.reading = 31000
         self.agent.setup_pin('light', {'pin': 32, 'mode': 'adc'})
-        self.assertEqual(self.command('get_pin', name='light')['data']['value'], 31000)
+        self.assertEqual(self.command('get_property', name='light')['data']['value'], 31000)
 
     def test_esp8266_adc_is_a0_only(self):
         real = app.sys
@@ -152,13 +250,13 @@ class Sensors(AgentTest):
     def test_dht_reading_and_failure(self):
         self.command('config_set', sensors={'room': {'driver': 'dht22', 'pin': 5}})
         self.tick(0)
-        data = self.command('read_sensor', name='room')['data']
-        self.assertEqual(data['value'], {'temperature': 21.5, 'humidity': 40.0})
+        self.assertEqual(self.command('get_property', name='room.temperature')['data']['value'], 21.5)
+        self.assertEqual(self.command('get_property', name='room.humidity')['data']['value'], 40.0)
         dht.FAIL = True
         self.tick(15000)
-        data = self.command('read_sensor', name='room')['data']
-        self.assertIsNone(data['value'])
-        self.assertIn('read failed', data['error'])
+        reply = self.command('get_property', name='room.temperature')
+        self.assertNotEqual(reply['error_code'], 0)
+        self.assertIn('read failed', reply['error'])
 
     def test_ds18b20_does_not_block_the_loop(self):
         self.agent.setup_sensor('water', {'driver': 'ds18b20', 'pin': 13})

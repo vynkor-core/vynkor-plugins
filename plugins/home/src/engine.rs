@@ -10,16 +10,21 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::backend::{self, Backends, Command, SetRequest};
-use crate::kernel::Kernel;
+use crate::backend::{self, Backends, Command, ProfileValue, SetRequest};
+use crate::kernel::{Event, Kernel};
 use crate::lan::{self, AddrPolicy};
+use crate::observations::{self, Observations};
+use crate::onboarding;
 use crate::registry::{Device, Registry};
+
+pub const MQTT_EVENTS: [&str; 3] = observations::MQTT_EVENTS;
 
 pub struct Home {
     kernel: Arc<dyn Kernel>,
     path: Option<PathBuf>,
     policy: AddrPolicy,
     timeout: Duration,
+    observations: Observations,
 }
 
 impl Home {
@@ -29,6 +34,7 @@ impl Home {
             path,
             policy: lan::is_lan_ip,
             timeout: lan::DEFAULT_TIMEOUT,
+            observations: Observations::default(),
         }
     }
 
@@ -43,7 +49,7 @@ impl Home {
             .path
             .as_ref()
             .ok_or("ERR_HOME_NOT_CONFIGURED: no device file path (set HOME_PLUGIN_DEVICES_FILE)")?;
-        Registry::load(path).map_err(|e| format!("ERR_HOME_DEVICES_FILE: {e}"))
+        onboarding::load(path).map_err(|e| format!("ERR_HOME_DEVICES_FILE: {e}"))
     }
 
     fn backends(&self) -> Backends<'_> {
@@ -57,7 +63,16 @@ impl Home {
     pub async fn handle(&self, action: &str, params: &Value) -> Result<Value, String> {
         match action {
             "home_devices" => self.devices(params),
+            "home_discover_vdp" => onboarding::discover(self.kernel.as_ref(), params).await,
+            "home_import_vdp" => {
+                let file = self
+                    .path
+                    .as_deref()
+                    .ok_or("ERR_HOME_NOT_CONFIGURED: no device file path")?;
+                onboarding::import(self.kernel.as_ref(), file, params).await
+            }
             "home_state" => self.state(params).await,
+            "home_telemetry" => self.telemetry(params).await,
             "home_set" => self.set(params, false).await,
             "home_set_confirmed" => self.set(params, true).await,
             "home_status" => Ok(self.status()),
@@ -67,10 +82,12 @@ impl Home {
 
     fn devices(&self, p: &Value) -> Result<Value, String> {
         let room = opt_str(p, "room")?;
+        let device_type = opt_str(p, "device_type")?;
         let reg = self.registry()?;
         let list: Vec<Value> = reg
             .devices
             .iter()
+            .filter(|d| device_type.is_none_or(|kind| d.device_type.eq_ignore_ascii_case(kind.trim())))
             .filter(|d| match room {
                 None => true,
                 Some(r) => {
@@ -80,10 +97,23 @@ impl Home {
             .map(|d| {
                 let mut s = d.summary();
                 s["dimmable"] = json!(backend::dimmable(d));
-                s["commands"] = json!(backend::supported(d)
-                    .iter()
-                    .map(|c| format!("{c:?}").to_lowercase())
-                    .collect::<Vec<_>>());
+                let (optional, commands): (Vec<_>, Vec<_>) = backend::supported(d)
+                    .into_iter().partition(|cmd| matches!(cmd, Command::SetMode | Command::SetPosition));
+                let commands: Vec<_> = commands.into_iter().map(Command::as_str).collect();
+                let optional: Vec<_> = optional.into_iter().map(Command::as_str).collect();
+                s["commands"] = json!(commands);
+                s["capabilities"] = json!({
+                    "commands": commands,
+                    "optional_commands": optional,
+                    "brightness": backend::dimmable(d),
+                    "position_read": d.device_type == "cover",
+                    "sensor_value": d.read_only(),
+                    "telemetry_history": d.vdp_property().is_some(),
+                    "state_property": d.state_property,
+                    "confirmation_required": d.sensitive,
+                    "live_mqtt_reports": matches!(d.kind, crate::registry::Kind::Vdp { .. } | crate::registry::Kind::Zigbee2mqtt { .. }),
+                });
+                self.observations.info(d, &mut s);
                 s
             })
             .collect();
@@ -101,7 +131,53 @@ impl Home {
         let reg = self.registry()?;
         let dev = resolve(&reg, p)?;
         let st = self.backends().state(dev).await?;
+        self.observations.state(
+            self.kernel.as_ref(),
+            dev,
+            &st,
+            "read",
+            observations::now_ms(),
+            false,
+        );
         Ok(tagged(dev, st))
+    }
+
+    async fn telemetry(&self, p: &Value) -> Result<Value, String> {
+        let registry = self.registry()?;
+        let device = resolve(&registry, p)?;
+        let (device_id, property) = device
+            .vdp_property()
+            .ok_or("ERR_HOME_UNSUPPORTED: telemetry history is available for VDP devices")?;
+        let mut params = json!({"device_id": device_id, "property": property});
+        for name in ["since", "until", "limit"] {
+            if let Some(value) = p.get(name) {
+                params[name] = json!(value.as_u64().ok_or_else(|| format!(
+                    "ERR_HOME_BAD_PARAMS: {name} must be an unsigned integer"
+                ))?);
+            }
+        }
+        let history = self
+            .kernel
+            .call("mqtt_device_telemetry", params, backend::MQTT_TIMEOUT_MS)
+            .await
+            .map_err(|e| format!("ERR_HOME_MQTT: {e}"))?;
+        let scale = backend::dimmable(device)
+            .then(|| backend::vdp_scale(&history["property"]).ok())
+            .flatten();
+        let samples = history["telemetry"]
+            .as_array()
+            .ok_or("ERR_HOME_MQTT: invalid telemetry response")?
+            .iter()
+            .filter_map(|sample| {
+                let value = sample.get("value")?;
+                let state = backend::vdp_state(device, value, scale);
+                Some(json!({"timestamp":sample["timestamp"], "state":state}))
+            })
+            .collect::<Vec<_>>();
+        Ok(tagged(
+            device,
+            json!({"samples":samples, "truncated":history["truncated"] == true}),
+        ))
     }
 
     async fn set(&self, p: &Value, confirmed: bool) -> Result<Value, String> {
@@ -128,10 +204,19 @@ impl Home {
         let req = SetRequest {
             command,
             brightness,
+            setting: ProfileValue::parse(command, &p["value"])?,
         };
         let st = self.backends().set(dev, req).await?;
+        self.observations.state(
+            self.kernel.as_ref(),
+            dev,
+            &st,
+            "command",
+            observations::now_ms(),
+            false,
+        );
         let mut out = tagged(dev, st);
-        out["command"] = json!(format!("{command:?}").to_lowercase());
+        out["command"] = json!(command.as_str());
         Ok(out)
     }
 
@@ -147,6 +232,52 @@ impl Home {
                 json!({ "devices_file": file, "ok": true, "devices": reg.devices.len(), "kinds": kinds })
             }
             Err(e) => json!({ "devices_file": file, "ok": false, "devices": 0, "error": e }),
+        }
+    }
+
+    pub fn observe_mqtt(&self, event: &Event) {
+        if MQTT_EVENTS.contains(&event.event_type.as_str()) {
+            if let Ok(registry) = self.registry() {
+                self.observations
+                    .mqtt_event(self.kernel.as_ref(), &registry, event);
+            }
+        }
+    }
+
+    pub async fn refresh_mqtt_topics(&self) {
+        let registry = self.registry().unwrap_or_default();
+        self.observations.sync_devices(&registry);
+        let topics = observations::zigbee_topics(&registry);
+        if topics.is_empty() {
+            return;
+        }
+        let Ok(status) = self.kernel.call("mqtt_status", json!({}), 1_500).await else {
+            return;
+        };
+        if status["connected"] != true {
+            return;
+        }
+        let Some(current) = status["streaming_topics"]
+            .as_array()
+            .or_else(|| status["subscriptions"].as_array())
+        else {
+            return;
+        };
+        for topic in &topics {
+            if current.iter().any(|item| item.as_str() == Some(topic)) {
+                continue;
+            }
+            let result = self
+                .kernel
+                .call(
+                    "mqtt_subscribe",
+                    json!({"topic":topic,"qos":0,"stream":true}),
+                    1_500,
+                )
+                .await;
+            if !result.is_ok_and(|reply| reply["subscribed"] == true) {
+                break;
+            }
         }
     }
 }
@@ -228,22 +359,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn import_selects_an_online_profile_and_keeps_operator_registry() {
+        let original =
+            r#"{"devices":[{"id":"desk","kind":"vdp","device_id":"esp","property":"old"}]}"#;
+        let (home, kernel, dir) = home_with(original);
+        let binding = json!({"id":"vdp.light.1","prefix":"light"});
+        kernel.reply(
+            "mqtt_device_list",
+            Ok(json!({"devices":[
+                {"device_id":"esp","online":true,"profiles":[binding.clone()]},
+                {"device_id":"offline","online":false,"profiles":[binding.clone()]}
+            ]})),
+        );
+        let info = json!({"device_id":"esp","online":true,"capabilities":{"profiles":[binding]}});
+        kernel.reply("mqtt_device_info", Ok(info.clone()));
+        let discovered = home.handle("home_discover_vdp", &json!({})).await.unwrap();
+        assert_eq!(discovered["candidates"].as_array().unwrap().len(), 1);
+
+        let mut import =
+            json!({"id":"desk","device_id":"esp","profile":"vdp.light.1","prefix":"light"});
+        let err = home.handle("home_import_vdp", &import).await.unwrap_err();
+        assert!(err.contains("operator's registry"));
+        import["id"] = json!("new_light");
+        assert_eq!(
+            home.handle("home_import_vdp", &import).await.unwrap()["created"],
+            true
+        );
+        assert_eq!(
+            home.handle("home_import_vdp", &import).await.unwrap()["created"],
+            false
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("devices.json")).unwrap(),
+            original
+        );
+        let err = home
+            .handle("home_set", &json!({"device":"new_light","command":"on"}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ERR_HOME_NEEDS_CONFIRMATION"));
+
+        kernel.reply(
+            "mqtt_device_info",
+            Ok(json!({"device_id":"esp","online":true,"capabilities":{"profiles":[]}})),
+        );
+        let err = home
+            .handle(
+                "home_set_confirmed",
+                &json!({"device":"new_light","command":"on"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("no longer advertised"));
+        assert!(kernel
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(action, _)| action != "mqtt_device_command"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn set_and_state_through_the_registry() {
         let (h, k, dir) = home_with(
             r#"{"devices":[
-              {"id":"desk","name":"Desk LED","room":"office","kind":"vdp","device_id":"esp1","pin":"led"},
+              {"id":"desk","name":"Desk LED","room":"office","kind":"vdp","device_id":"esp1","property":"led"},
               {"id":"lamp","name":"Lamp","room":"office","kind":"zigbee2mqtt","friendly_name":"lamp","sensitive":true}
             ]}"#,
         );
         k.reply(
             "mqtt_device_command",
-            Ok(json!({"success": true, "data": {"value": 1}})),
+            Ok(json!({"success": true, "data": {"value": true}})),
+        );
+        k.reply(
+            "mqtt_property_get",
+            Ok(json!({"success":true,"data":{"value":true}})),
         );
         k.reply("mqtt_publish", Ok(json!({"published": true})));
         k.reply("mqtt_subscribe", Ok(json!({"subscribed": true})));
         k.reply(
             "mqtt_last_message",
-            Ok(json!({"found": true, "encoding": "utf8", "payload": r#"{"state":"OFF"}"#})),
+            Ok(
+                json!({"found": true, "retained": false, "received_at_ms": u64::MAX,
+                "encoding": "utf8", "payload": r#"{"state":"OFF"}"#}),
+            ),
         );
         let out = h
             .handle("home_set", &json!({"device": "desk led", "command": "ON"}))
@@ -291,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn param_errors() {
         let (h, _k, dir) =
-            home_with(r#"{"devices":[{"id":"d","kind":"vdp","device_id":"e","pin":"p"}]}"#);
+            home_with(r#"{"devices":[{"id":"d","kind":"vdp","device_id":"e","property":"p"}]}"#);
         for (p, want) in [
             (json!({"device": "d"}), "command is required"),
             (

@@ -4,8 +4,7 @@
 //!   `POST /<domain>/<id>/<verb>` to act (Wi-Fi, direct).
 //! - Tasmota: `GET /cm?cmnd=Power<n> <On|Off|Toggle>` / `Dimmer <pct>`
 //!   (Wi-Fi, direct; web password from the vault).
-//! - VDP firmware: `mqtt_device_command` `set_pin`/`toggle_pin`/`get_pin`/
-//!   `set_pwm` — still subject to `mqtt`'s own command allowlist.
+//! - VDP firmware: typed property reads and allowlisted writes via MQTT.
 //! - Zigbee2MQTT: `mqtt_publish` to `<base>/<friendly_name>/set` or `/get`,
 //!   then the device's report on `<base>/<friendly_name>`: taken from the
 //!   `plugin.mqtt.message` event, with `mqtt_last_message` polled as a
@@ -20,7 +19,7 @@ use crate::kernel::Kernel;
 use crate::lan::{self, AddrPolicy};
 use crate::registry::{Device, Kind};
 
-const MQTT_TIMEOUT_MS: u32 = 8_000;
+pub(crate) const MQTT_TIMEOUT_MS: u32 = 8_000;
 /// How long a Zigbee device gets to report its state after a get/set.
 const Z2M_WAIT: Duration = Duration::from_secs(3);
 /// Poll interval without events, and the slower fallback poll with them.
@@ -28,8 +27,6 @@ const Z2M_POLL: Duration = Duration::from_millis(150);
 const Z2M_POLL_WITH_EVENTS: Duration = Duration::from_millis(600);
 const MQTT_MESSAGE_EVENT: &str = "plugin.mqtt.message";
 const SECRET_TIMEOUT_MS: u32 = 5_000;
-/// ESP8266 PWM full scale (VDP firmware `set_pwm`).
-const VDP_PWM_MAX: u32 = 1023;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -42,11 +39,25 @@ pub enum Command {
     Lock,
     Unlock,
     Press,
+    SetSpeed,
+    SetMode,
+    SetPosition,
 }
 
 impl Command {
-    pub const ALL: [&'static str; 9] = [
-        "on", "off", "toggle", "open", "close", "stop", "lock", "unlock", "press",
+    pub const ALL: [&'static str; 12] = [
+        "on",
+        "off",
+        "toggle",
+        "open",
+        "close",
+        "stop",
+        "lock",
+        "unlock",
+        "press",
+        "set_speed",
+        "set_mode",
+        "set_position",
     ];
 
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -60,6 +71,9 @@ impl Command {
             "lock" => Self::Lock,
             "unlock" => Self::Unlock,
             "press" => Self::Press,
+            "set_speed" => Self::SetSpeed,
+            "set_mode" => Self::SetMode,
+            "set_position" => Self::SetPosition,
             other => {
                 return Err(format!(
                     "ERR_HOME_BAD_PARAMS: command '{other}' is not one of {}",
@@ -69,7 +83,16 @@ impl Command {
         })
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn profile_slot(self) -> Option<&'static str> {
+        match self {
+            Self::SetSpeed => Some("speed"),
+            Self::SetMode => Some("mode"),
+            Self::SetPosition => Some("target_position"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
         Self::ALL[self as usize]
     }
 }
@@ -80,27 +103,73 @@ pub struct SetRequest {
     pub command: Command,
     /// 0..=100; only with `on` on a dimmable device.
     pub brightness: Option<u8>,
+    pub setting: Option<ProfileValue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileValue {
+    Percent(u8),
+    Manual,
+    Auto,
+}
+
+impl ProfileValue {
+    pub(crate) fn parse(command: Command, value: &Value) -> Result<Option<Self>, String> {
+        let setting = match command {
+            Command::SetSpeed | Command::SetPosition => {
+                let percent = value
+                    .as_u64()
+                    .filter(|value| *value <= 100)
+                    .ok_or("ERR_HOME_BAD_PARAMS: value must be an integer from 0 to 100")?;
+                Self::Percent(percent as u8)
+            }
+            Command::SetMode => match value.as_str() {
+                Some("manual") => Self::Manual,
+                Some("auto") => Self::Auto,
+                _ => return Err("ERR_HOME_BAD_PARAMS: value must be manual or auto".into()),
+            },
+            _ if value.is_null() => return Ok(None),
+            _ => return Err("ERR_HOME_BAD_PARAMS: this command does not take value".into()),
+        };
+        Ok(Some(setting))
+    }
+
+    fn json(self) -> Value {
+        match self {
+            Self::Percent(value) => json!(value),
+            Self::Manual => json!("manual"),
+            Self::Auto => json!("auto"),
+        }
+    }
 }
 
 /// Commands each device accepts.
 pub fn supported(dev: &Device) -> Vec<Command> {
     use Command::*;
-    match &dev.kind {
-        Kind::Esphome { domain, .. } => match domain.as_str() {
-            "switch" | "light" | "fan" => vec![On, Off, Toggle],
-            "cover" => vec![Open, Close, Stop],
-            "lock" => vec![Lock, Unlock],
-            "button" => vec![Press],
-            _ => vec![],
-        },
-        _ => vec![On, Off, Toggle],
+    if matches!(dev.kind, Kind::Vdp { .. })
+        && dev.vdp_profile.is_none()
+        && !matches!(dev.device_type.as_str(), "switch" | "light" | "fan")
+    {
+        return vec![];
+    }
+    match dev.vdp_profile.as_ref().map(|profile| profile.id.as_str()) {
+        Some("vdp.fan.1") => return vec![On, Off, Toggle, SetSpeed, SetMode],
+        Some("vdp.cover.1") => return vec![Open, Close, Stop, SetPosition],
+        _ => {}
+    }
+    match dev.device_type.as_str() {
+        "switch" | "light" | "fan" => vec![On, Off, Toggle],
+        "cover" => vec![Open, Close, Stop],
+        "lock" => vec![Lock, Unlock],
+        "button" => vec![Press],
+        _ => vec![],
     }
 }
 
 pub fn dimmable(dev: &Device) -> bool {
     match &dev.kind {
         Kind::Esphome { domain, .. } => domain == "light",
-        _ => dev.dimmable,
+        _ => !dev.read_only() && dev.dimmable,
     }
 }
 
@@ -118,6 +187,9 @@ pub fn check(dev: &Device, req: &SetRequest) -> Result<(), String> {
                 ok.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")
             }
         ));
+    }
+    if req.command.profile_slot().is_some() != req.setting.is_some() {
+        return Err("ERR_HOME_BAD_PARAMS: a profile setting requires a value".into());
     }
     if req.brightness.is_some() && (req.command != Command::On || !dimmable(dev)) {
         return Err(format!(
@@ -162,22 +234,50 @@ impl Backends<'_> {
                 }
                 Ok(out)
             }
-            Kind::Vdp { device_id, pin } => {
-                let data = self
-                    .vdp(device_id, "get_pin", json!({ "name": pin }))
-                    .await?;
-                Ok(vdp_state(dev, &data))
+            Kind::Vdp {
+                device_id,
+                property,
+            } => {
+                if let Some(profile) = &dev.vdp_profile {
+                    let capabilities = self.check_vdp_profile(device_id, profile).await?;
+                    let value = self.vdp_get(device_id, property).await?;
+                    let mut state = vdp_state(dev, &value, None);
+                    for slot in profile.extra_members() {
+                        let member = profile.member(slot);
+                        if advertises_property(&capabilities, &member) {
+                            state[*slot] = self.vdp_get(device_id, &member).await?;
+                        }
+                    }
+                    if matches!(dev.device_type.as_str(), "switch" | "light" | "fan") {
+                        state["atomic_toggle"] =
+                            json!(advertises_command(&capabilities, "toggle_property"));
+                    }
+                    return Ok(state);
+                }
+                let scale = if dimmable(dev) {
+                    let descriptor = self.vdp_property_descriptor(device_id, property).await?;
+                    Some(vdp_scale(&descriptor)?)
+                } else {
+                    None
+                };
+                let value = self.vdp_get(device_id, property).await?;
+                Ok(vdp_state(dev, &value, scale))
             }
             Kind::Zigbee2mqtt {
                 base_topic,
                 friendly_name,
             } => {
-                self.z2m_exchange(base_topic, friendly_name, "get", json!({ "state": "" }))
+                let property = dev.state_property.as_deref().unwrap_or("state");
+                let result = self.z2m_exchange(base_topic, friendly_name, "get", json!({ (property): "" }))
                     .await??
-                    .map(|v| z2m_state(&v))
+                    .map(|v| z2m_state(dev, &v))
                     .ok_or_else(|| {
                         format!("ERR_HOME_UNREACHABLE: {friendly_name} did not answer zigbee2mqtt /get within 3 s")
-                    })
+                    })?;
+                if dev.read_only() && result["value"].is_null() {
+                    return Err("ERR_HOME_DEVICE: sensor has no reading yet".into());
+                }
+                Ok(result)
             }
         }
     }
@@ -201,6 +301,11 @@ impl Backends<'_> {
                     Command::Lock => "lock",
                     Command::Unlock => "unlock",
                     Command::Press => "press",
+                    _ => {
+                        return Err(
+                            "ERR_HOME_UNSUPPORTED: this command requires a VDP profile".into()
+                        )
+                    }
                 };
                 let mut path = format!("/{domain}/{}/{verb}", lan::encode(object_id));
                 if let Some(b) = req.brightness {
@@ -228,24 +333,127 @@ impl Backends<'_> {
                 };
                 self.tasmota(dev, &format!("Power{relay} {verb}")).await
             }
-            Kind::Vdp { device_id, pin } => {
-                let data = match (req.command, req.brightness) {
-                    (Command::On, Some(b)) => {
-                        let v = pct_to(b, VDP_PWM_MAX);
-                        self.vdp(device_id, "set_pwm", json!({ "name": pin, "value": v }))
-                            .await?
+            Kind::Vdp {
+                device_id,
+                property,
+            } => {
+                if let Some(profile) = &dev.vdp_profile {
+                    let capabilities = self.check_vdp_profile(device_id, profile).await?;
+                    if let (Some(slot), Some(setting)) = (req.command.profile_slot(), req.setting) {
+                        let member = profile.member(slot);
+                        if !advertises_property(&capabilities, &member) {
+                            return Err(format!(
+                                "ERR_HOME_UNSUPPORTED: the device does not advertise {member}"
+                            ));
+                        }
+                        let actual = self.vdp_write(device_id, &member, setting.json()).await?;
+                        let mut result = json!({"state":null});
+                        result[slot] = actual;
+                        if req.command == Command::SetPosition {
+                            result["accepted"] = json!(true);
+                        }
+                        return Ok(result);
                     }
-                    (Command::Toggle, _) => {
-                        self.vdp(device_id, "toggle_pin", json!({ "name": pin }))
-                            .await?
+                    if req.command == Command::Toggle
+                        && advertises_command(&capabilities, "toggle_property")
+                    {
+                        let reply = self
+                            .vdp_command(device_id, "toggle_property", json!({"name":property}))
+                            .await?;
+                        let mut state =
+                            vdp_state(dev, vdp_result(device_id, property, &reply)?, None);
+                        state["atomic_toggle"] = json!(true);
+                        return Ok(state);
                     }
-                    (c, _) => {
-                        let v = u32::from(c == Command::On);
-                        self.vdp(device_id, "set_pin", json!({ "name": pin, "value": v }))
+                    if profile.id == "vdp.cover.1" {
+                        let response = self
+                            .vdp_command(
+                                device_id,
+                                &profile.member(req.command.as_str()),
+                                json!({}),
+                            )
+                            .await?;
+                        vdp_data(device_id, req.command.as_str(), &response)?;
+                        return Ok(
+                            json!({"state":null,"accepted":true,"note":"command accepted; query state for the current position"}),
+                        );
+                    }
+                    let on = match req.command {
+                        Command::On => true,
+                        Command::Off => false,
+                        Command::Toggle => !self
+                            .vdp_get(device_id, property)
                             .await?
+                            .as_bool()
+                            .ok_or("ERR_HOME_DEVICE: invalid power state")?,
+                        _ => {
+                            return Err(
+                                "ERR_HOME_UNSUPPORTED: this profile requires on, off or toggle"
+                                    .into(),
+                            )
+                        }
+                    };
+                    let mut brightness = None;
+                    if let Some(level) = req.brightness {
+                        brightness = Some(
+                            self.vdp_write(device_id, &profile.member("brightness"), json!(level))
+                                .await?,
+                        );
+                    }
+                    let value = self
+                        .vdp_write(device_id, property, json!(on))
+                        .await
+                        .map_err(|err| {
+                            if brightness.is_some() {
+                                format!("brightness was set, but power update failed: {err}")
+                            } else {
+                                err
+                            }
+                        })?;
+                    let mut state = vdp_state(dev, &value, None);
+                    if req.command == Command::Toggle {
+                        state["atomic_toggle"] = json!(false);
+                    }
+                    if let Some(value) = brightness {
+                        state["brightness"] = value;
+                    }
+                    return Ok(state);
+                }
+                let scale = if dimmable(dev) {
+                    let descriptor = self.vdp_property_descriptor(device_id, property).await?;
+                    Some(vdp_scale(&descriptor)?)
+                } else {
+                    None
+                };
+                let on = match req.command {
+                    Command::On => true,
+                    Command::Off => false,
+                    Command::Toggle => {
+                        let current = self.vdp_get(device_id, property).await?;
+                        match scale {
+                            Some(_) => current.as_f64().map(|value| value == 0.0),
+                            None => current.as_bool().map(|value| !value),
+                        }
+                        .ok_or("ERR_HOME_DEVICE: VDP property cannot be toggled")?
+                    }
+                    _ => {
+                        return Err(
+                            "ERR_HOME_UNSUPPORTED: VDP property expects on, off or toggle".into(),
+                        )
                     }
                 };
-                Ok(vdp_state(dev, &data))
+                let value = match scale {
+                    Some(max) if on => json!(pct_to(req.brightness.unwrap_or(100), max)),
+                    Some(_) => json!(0),
+                    None => json!(on),
+                };
+                let response = self.kernel.call(
+                    "mqtt_device_command",
+                    json!({"device_id": device_id, "command":"set_property", "params":{"name":property,"value":value}}),
+                    MQTT_TIMEOUT_MS,
+                ).await.map_err(mqtt_err)?;
+                let value = vdp_result(device_id, property, &response)?;
+                Ok(vdp_state(dev, value, scale))
             }
             Kind::Zigbee2mqtt {
                 base_topic,
@@ -262,14 +470,14 @@ impl Backends<'_> {
                     .await?
                 {
                     Ok(Some(v)) => {
-                        let mut out = z2m_state(&v);
+                        let mut out = z2m_state(dev, &v);
                         out["sent"] = payload;
                         Ok(out)
                     }
                     Ok(None) => Ok(json!({
                         "state": null,
                         "sent": payload,
-                        "note": "sent to zigbee2mqtt; no state report within 3 s",
+                        "note": "sent to zigbee2mqtt; no matching live state report within 3 s",
                     })),
                     // The command went out; only the read-back failed.
                     Err(e) => Ok(json!({ "state": null, "sent": payload, "note": e })),
@@ -301,7 +509,17 @@ impl Backends<'_> {
             .map_err(mqtt_err)?;
         // Listen before publishing so a fast report is not missed.
         let mut events = self.kernel.events();
-        let since = unix_millis().saturating_sub(1);
+        let since = unix_millis();
+        let expected_state = payload["state"]
+            .as_str()
+            .filter(|state| matches!(*state, "ON" | "OFF") && payload["brightness"] != 0);
+        let read_property = (suffix == "get")
+            .then(|| payload.as_object().and_then(|fields| fields.keys().next()))
+            .flatten();
+        let accept = |msg: &Value| {
+            fresh_z2m_state(msg, since, expected_state)
+                .filter(|state| read_property.is_none_or(|property| !state[property].is_null()))
+        };
         let r = self
             .kernel
             .call(
@@ -330,7 +548,7 @@ impl Backends<'_> {
             // Drain what already arrived, then the cache.
             if let Some(rx) = events.as_mut() {
                 while let Ok(e) = rx.try_recv() {
-                    if let Some(v) = report(&e, &state_topic) {
+                    if let Some(v) = z2m_report(&e, &state_topic).and_then(&accept) {
                         return Ok(Ok(Some(v)));
                     }
                 }
@@ -339,7 +557,7 @@ impl Backends<'_> {
                 .kernel
                 .call(
                     "mqtt_last_message",
-                    json!({ "topic": state_topic, "newer_than_ms": since }),
+                    json!({ "topic": state_topic, "newer_than_ms": since.saturating_sub(1) }),
                     MQTT_TIMEOUT_MS,
                 )
                 .await
@@ -347,12 +565,12 @@ impl Backends<'_> {
                 Ok(m) => m,
                 Err(e) => {
                     return Ok(Err(format!(
-                    "ERR_HOME_MQTT: reading state back needs mqtt 0.2.0+ (mqtt_last_message): {e}"
+                    "ERR_HOME_MQTT: reading live state needs mqtt 0.2.3+ (mqtt_last_message): {e}"
                 )))
                 }
             };
             if m["found"] == true {
-                if let Some(v) = utf8_json(&m) {
+                if let Some(v) = accept(&m) {
                     return Ok(Ok(Some(v)));
                 }
             }
@@ -369,7 +587,7 @@ impl Backends<'_> {
                         tokio::select! {
                             _ = &mut until => break,
                             e = rx.recv() => match e {
-                                Ok(e) => if let Some(v) = report(&e, &state_topic) {
+                                Ok(e) => if let Some(v) = z2m_report(&e, &state_topic).and_then(&accept) {
                                     return Ok(Ok(Some(v)));
                                 },
                                 // Fell behind: the next poll covers it.
@@ -455,23 +673,100 @@ impl Backends<'_> {
         Ok(out)
     }
 
-    async fn vdp(&self, device_id: &str, command: &str, params: Value) -> Result<Value, String> {
-        let r = self
+    async fn check_vdp_profile(
+        &self,
+        device_id: &str,
+        profile: &crate::registry::VdpProfile,
+    ) -> Result<Value, String> {
+        let info = self
             .kernel
             .call(
-                "mqtt_device_command",
-                json!({ "device_id": device_id, "command": command, "params": params, "timeout_ms": 5000 }),
+                "mqtt_device_info",
+                json!({"device_id": device_id}),
                 MQTT_TIMEOUT_MS,
             )
             .await
             .map_err(mqtt_err)?;
-        if r["success"] != true {
-            return Err(format!(
-                "ERR_HOME_DEVICE: {device_id} {command}: {}",
-                r["error_message"].as_str().unwrap_or("failed")
-            ));
+        if info["device_id"] == device_id
+            && info["online"] == true
+            && info["capabilities"]["profiles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|binding| binding["id"] == profile.id && binding["prefix"] == profile.prefix)
+        {
+            Ok(info["capabilities"].clone())
+        } else {
+            Err("ERR_HOME_DEVICE: selected VDP profile is offline or no longer advertised".into())
         }
-        Ok(r["data"].clone())
+    }
+
+    async fn vdp_command(
+        &self,
+        device_id: &str,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, String> {
+        self.kernel
+            .call(
+                "mqtt_device_command",
+                json!({"device_id":device_id,"command":command,"params":params}),
+                MQTT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(mqtt_err)
+    }
+
+    async fn vdp_write(
+        &self,
+        device_id: &str,
+        property: &str,
+        value: Value,
+    ) -> Result<Value, String> {
+        let reply = self
+            .vdp_command(
+                device_id,
+                "set_property",
+                json!({"name":property,"value":value}),
+            )
+            .await?;
+        Ok(vdp_result(device_id, property, &reply)?.clone())
+    }
+
+    async fn vdp_get(&self, device_id: &str, property: &str) -> Result<Value, String> {
+        let response = self
+            .kernel
+            .call(
+                "mqtt_property_get",
+                json!({"device_id": device_id, "name": property}),
+                MQTT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(mqtt_err)?;
+        Ok(vdp_result(device_id, property, &response)?.clone())
+    }
+
+    async fn vdp_property_descriptor(
+        &self,
+        device_id: &str,
+        property: &str,
+    ) -> Result<Value, String> {
+        let info = self
+            .kernel
+            .call(
+                "mqtt_device_info",
+                json!({"device_id":device_id}),
+                MQTT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(mqtt_err)?;
+        info["capabilities"]["properties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["name"] == property)
+            .cloned()
+            .ok_or_else(|| format!("ERR_HOME_DEVICE: {device_id} has no VDP property {property}"))
     }
 
     async fn secret(&self, name: &str) -> Result<String, String> {
@@ -485,6 +780,22 @@ impl Backends<'_> {
             _ => Err(format!("ERR_HOME_AUTH: vault has no {name}")),
         }
     }
+}
+
+fn advertises_property(capabilities: &Value, name: &str) -> bool {
+    capabilities["properties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|property| property["name"] == name)
+}
+
+fn advertises_command(capabilities: &Value, name: &str) -> bool {
+    capabilities["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|command| command["name"] == name)
 }
 
 fn mqtt_err(e: String) -> String {
@@ -538,7 +849,7 @@ fn unix_millis() -> u64 {
 /// Zigbee2MQTT state JSON → `{state, brightness?}` (plus sensor-ish
 /// fields some devices report, kept under `attributes`).
 /// A `{payload, encoding: "utf8"}` message whose payload is JSON.
-fn utf8_json(m: &Value) -> Option<Value> {
+pub(crate) fn utf8_json(m: &Value) -> Option<Value> {
     m["payload"]
         .as_str()
         .filter(|_| m["encoding"] == "utf8")
@@ -546,13 +857,31 @@ fn utf8_json(m: &Value) -> Option<Value> {
 }
 
 /// The device report in an mqtt `message` event for exactly `topic`.
-fn report(e: &crate::kernel::Event, topic: &str) -> Option<Value> {
-    (e.event_type == MQTT_MESSAGE_EVENT && e.payload["topic"] == topic)
-        .then(|| utf8_json(&e.payload))
-        .flatten()
+fn z2m_report<'a>(e: &'a crate::kernel::Event, topic: &str) -> Option<&'a Value> {
+    (e.event_type == MQTT_MESSAGE_EVENT && e.payload["topic"] == topic).then_some(&e.payload)
 }
 
-fn z2m_state(v: &Value) -> Value {
+fn fresh_z2m_state(msg: &Value, since: u64, expected_state: Option<&str>) -> Option<Value> {
+    if msg["retained"] != false || msg["received_at_ms"].as_u64()? < since {
+        return None;
+    }
+    let report = utf8_json(msg)?;
+    if !report.is_object()
+        || !expected_state.is_none_or(|expected| {
+            report["state"]
+                .as_str()
+                .is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+        })
+    {
+        return None;
+    }
+    Some(report)
+}
+
+pub(crate) fn z2m_state(dev: &Device, v: &Value) -> Value {
+    if let Some(property) = &dev.state_property {
+        return json!({ "state": null, "value": v[property] });
+    }
     let mut out = json!({ "state": v["state"].as_str().map(|s| s.to_ascii_lowercase()) });
     if let Some(b) = v["brightness"].as_f64() {
         out["brightness"] = json!(to_pct(b, 254.0));
@@ -572,13 +901,64 @@ fn z2m_state(v: &Value) -> Value {
     out
 }
 
-fn vdp_state(dev: &Device, data: &Value) -> Value {
-    let raw = data["value"].as_f64().unwrap_or(0.0);
-    let mut out = json!({ "state": if raw > 0.0 { "on" } else { "off" }, "raw": data["value"] });
-    if dev.dimmable && raw > 1.0 {
-        out["brightness"] = json!(to_pct(raw, f64::from(VDP_PWM_MAX)));
+fn vdp_result<'a>(
+    device_id: &str,
+    property: &str,
+    response: &'a Value,
+) -> Result<&'a Value, String> {
+    vdp_data(device_id, property, response)?
+        .get("value")
+        .ok_or_else(|| format!("ERR_HOME_DEVICE: {device_id} returned no value for {property}"))
+}
+
+fn vdp_data<'a>(
+    device_id: &str,
+    operation: &str,
+    response: &'a Value,
+) -> Result<&'a Value, String> {
+    if response["success"] == true {
+        return Ok(&response["data"]);
     }
-    out
+    Err(format!(
+        "ERR_HOME_DEVICE: {device_id} {operation}: {}",
+        response["error_message"]
+            .as_str()
+            .or_else(|| response["error"].as_str())
+            .unwrap_or("failed")
+    ))
+}
+
+pub(crate) fn vdp_scale(descriptor: &Value) -> Result<u32, String> {
+    use serde_json::Value::Number;
+    let maximum = match &descriptor["maximum"] {
+        Number(value) => value
+            .as_f64()
+            .filter(|value| (1.0..=f64::from(u32::MAX)).contains(value) && value.fract() == 0.0)
+            .map(|value| value as u32),
+        _ => None,
+    };
+    maximum.filter(|_| descriptor["type"] == "integer" && descriptor["minimum"].as_f64() == Some(0.0))
+        .ok_or_else(|| "ERR_HOME_UNSUPPORTED: a dimmable VDP entity requires integer bounds from 0 to its maximum".into())
+}
+
+pub(crate) fn vdp_state(dev: &Device, value: &Value, scale: Option<u32>) -> Value {
+    if dev.device_type == "cover" {
+        return json!({"state":null,"position":value});
+    }
+    if dev.read_only() || !value.is_boolean() && !dev.dimmable {
+        return json!({"state": null, "value": value});
+    }
+    let level = value
+        .as_f64()
+        .or_else(|| value.as_bool().map(|on| f64::from(u8::from(on))));
+    let Some(level) = level else {
+        return json!({"state": null, "value": value});
+    };
+    let mut result = json!({"state": if level > 0.0 {"on"} else {"off"}, "raw": value});
+    if let Some(max) = scale {
+        result["brightness"] = json!(to_pct(level, f64::from(max)));
+    }
+    result
 }
 
 #[cfg(test)]
@@ -617,7 +997,66 @@ mod tests {
     const ON: SetRequest = SetRequest {
         command: Command::On,
         brightness: None,
+        setting: None,
     };
+
+    #[tokio::test]
+    async fn atomic_toggle_errors_do_not_trigger_a_second_write() {
+        let k = FakeKernel::default();
+        k.reply(
+            "mqtt_device_info",
+            Ok(json!({
+                "device_id":"esp","online":true,"capabilities":{
+                    "profiles":[{"id":"vdp.switch.1","prefix":"relay"}],
+                    "commands":[{"name":"toggle_property"}]
+                }
+            })),
+        );
+        k.reply(
+            "mqtt_device_command",
+            Ok(json!({"success":false,"error":"timeout"})),
+        );
+        let device = dev(
+            r#"{"id":"relay","kind":"vdp","device_id":"esp","property":"relay.power",
+            "profile":{"id":"vdp.switch.1","prefix":"relay"}}"#,
+        );
+        let request = SetRequest {
+            command: Command::Toggle,
+            ..ON
+        };
+        let error = be(&k).set(&device, request).await.unwrap_err();
+        assert!(error.contains("timeout"));
+        let calls = k.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].0, "mqtt_device_command");
+        assert_eq!(calls[1].1["command"], "toggle_property");
+    }
+
+    #[tokio::test]
+    async fn absent_optional_vdp_setting_is_not_written() {
+        let k = FakeKernel::default();
+        k.reply(
+            "mqtt_device_info",
+            Ok(json!({
+                "device_id":"esp","online":true,"capabilities":{
+                    "profiles":[{"id":"vdp.fan.1","prefix":"fan"}],
+                    "properties":[{"name":"fan.power"},{"name":"fan.speed"}]
+                }
+            })),
+        );
+        let device = dev(
+            r#"{"id":"fan","kind":"vdp","device_id":"esp","property":"fan.power",
+            "profile":{"id":"vdp.fan.1","prefix":"fan"}}"#,
+        );
+        let request = SetRequest {
+            command: Command::SetMode,
+            setting: Some(ProfileValue::Auto),
+            ..ON
+        };
+        let error = be(&k).set(&device, request).await.unwrap_err();
+        assert!(error.contains("does not advertise fan.mode"));
+        assert_eq!(k.calls.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn command_checks() {
@@ -628,6 +1067,7 @@ mod tests {
         let dim = |c| SetRequest {
             command: c,
             brightness: Some(40),
+            setting: None,
         };
         assert!(check(&light, &dim(Command::On)).is_ok());
         assert!(check(&light, &dim(Command::Toggle))
@@ -666,6 +1106,7 @@ mod tests {
                 SetRequest {
                     command: Command::On,
                     brightness: Some(40),
+                    setting: None,
                 },
             )
             .await
@@ -734,6 +1175,7 @@ mod tests {
                 SetRequest {
                     command: Command::On,
                     brightness: Some(30),
+                    setting: None,
                 },
             )
             .await
@@ -765,14 +1207,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn vdp_goes_through_mqtt_device_command() {
+    async fn vdp_uses_property_and_advertised_dimming_scale() {
         let k = FakeKernel::default();
         k.reply(
+            "mqtt_device_info",
+            Ok(json!({"capabilities":{"properties":[
+                {"name":"led_d1","type":"integer","minimum":0,"maximum":200}
+            ]}})),
+        );
+        k.reply(
             "mqtt_device_command",
-            Ok(json!({"success": true, "data": {"name": "led_d1", "value": 512}})),
+            Ok(json!({"success":true,"data":{"value":100}})),
         );
         let d = dev(
-            r#"{"id":"v","kind":"vdp","device_id":"uesp12e-001","pin":"led_d1","dimmable":true}"#,
+            r#"{"id":"v","kind":"vdp","device_id":"uesp12e-001","property":"led_d1","dimmable":true}"#,
         );
         let out = be(&k)
             .set(
@@ -780,47 +1228,40 @@ mod tests {
                 SetRequest {
                     command: Command::On,
                     brightness: Some(50),
+                    setting: None,
                 },
             )
             .await
             .unwrap();
         assert_eq!(out["state"], "on");
         assert_eq!(out["brightness"], 50);
-        be(&k)
-            .set(
-                &d,
-                SetRequest {
-                    command: Command::Off,
-                    brightness: None,
-                },
-            )
-            .await
-            .unwrap();
-        {
-            let calls = k.calls.lock().unwrap();
-            assert_eq!(calls[0].1["command"], "set_pwm");
-            assert_eq!(
-                calls[0].1["params"],
-                json!({"name": "led_d1", "value": 512})
-            );
-            assert_eq!(calls[1].1["command"], "set_pin");
-            assert_eq!(calls[1].1["params"], json!({"name": "led_d1", "value": 0}));
-        }
         k.reply(
             "mqtt_device_command",
-            Ok(json!({"success": false, "error_message": "command not allowed"})),
+            Ok(json!({"success":true,"data":{"value":0}})),
         );
-        let e = be(&k).set(&d, ON).await.unwrap_err();
-        assert!(e.contains("command not allowed"), "{e}");
-        k.reply(
-            "mqtt_device_command",
-            Err("no plugin handles mqtt_device_command".into()),
+        assert_eq!(
+            be(&k)
+                .set(
+                    &d,
+                    SetRequest {
+                        command: Command::Off,
+                        brightness: None,
+                        setting: None,
+                    }
+                )
+                .await
+                .unwrap()["brightness"],
+            0
         );
-        assert!(be(&k)
-            .state(&d)
-            .await
-            .unwrap_err()
-            .starts_with("ERR_HOME_MQTT"));
+        let calls = k.calls.lock().unwrap();
+        let writes: Vec<_> = calls
+            .iter()
+            .filter(|(name, _)| name == "mqtt_device_command")
+            .map(|(_, args)| args)
+            .collect();
+        assert_eq!(writes[0]["command"], "set_property");
+        assert_eq!(writes[0]["params"], json!({"name":"led_d1","value":100}));
+        assert_eq!(writes[1]["params"], json!({"name":"led_d1","value":0}));
     }
 
     #[tokio::test]
@@ -830,7 +1271,7 @@ mod tests {
         k.reply("mqtt_publish", Ok(json!({"published": true})));
         k.reply(
             "mqtt_last_message",
-            Ok(json!({"found": true, "encoding": "utf8",
+            Ok(json!({"found": true, "retained": false, "received_at_ms": unix_millis() + 5000, "encoding": "utf8",
                       "payload": r#"{"state":"ON","brightness":127,"linkquality":80}"#})),
         );
         let d =
@@ -841,6 +1282,7 @@ mod tests {
                 SetRequest {
                     command: Command::On,
                     brightness: Some(100),
+                    setting: None,
                 },
             )
             .await
@@ -886,6 +1328,7 @@ mod tests {
             Event {
                 event_type: "plugin.mqtt.message".into(),
                 payload: json!({"topic": "zigbee2mqtt/other", "encoding": "utf8",
+                                "retained": false, "received_at_ms": unix_millis() + 5000,
                                 "payload": r#"{"state":"OFF"}"#}),
             },
         );
@@ -897,6 +1340,7 @@ mod tests {
                 let _ = bus.send(std::sync::Arc::new(Event {
                     event_type: "plugin.mqtt.message".into(),
                     payload: json!({"topic": "zigbee2mqtt/lamp", "encoding": "utf8",
+                                    "retained": false, "received_at_ms": unix_millis(),
                                     "payload": r#"{"state":"ON"}"#}),
                 }));
             })
@@ -920,6 +1364,25 @@ mod tests {
         assert_eq!(polls, 1, "one cache check, then the event");
     }
 
+    #[test]
+    fn zigbee_state_checks_freshness_on_both_paths() {
+        let payload = |retained, received_at, state| {
+            json!({
+                "retained": retained,
+                "received_at_ms": received_at,
+                "encoding": "utf8",
+                "payload": json!({"state": state}).to_string(),
+            })
+        };
+        assert!(fresh_z2m_state(&payload(true, 20, "OFF"), 10, None).is_none());
+        assert!(fresh_z2m_state(&payload(false, 9, "ON"), 10, None).is_none());
+        assert!(fresh_z2m_state(&payload(false, 20, "OFF"), 10, Some("ON")).is_none());
+        assert_eq!(
+            fresh_z2m_state(&payload(false, 20, "ON"), 10, Some("ON")),
+            Some(json!({"state":"ON"}))
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn zigbee2mqtt_silence_is_a_note_on_set_and_an_error_on_get() {
         let k = FakeKernel::default();
@@ -929,7 +1392,10 @@ mod tests {
         let d = dev(r#"{"id":"z","kind":"zigbee2mqtt","friendly_name":"lamp"}"#);
         let out = be(&k).set(&d, ON).await.unwrap();
         assert!(out["state"].is_null());
-        assert!(out["note"].as_str().unwrap().contains("no state report"));
+        assert!(out["note"]
+            .as_str()
+            .unwrap()
+            .contains("no matching live state report"));
         let e = be(&k).state(&d).await.unwrap_err();
         assert!(e.starts_with("ERR_HOME_UNREACHABLE"), "{e}");
         k.reply(

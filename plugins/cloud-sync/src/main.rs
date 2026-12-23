@@ -184,8 +184,9 @@ mod tests {
                     "secret_get" => json!({"found": false}),
                     "http_request" => {
                         assert_eq!(p["method"], "PUT");
+                        assert_eq!(p["headers"]["If-None-Match"], "*");
                         put_seen = true;
-                        json!({"status": 201, "body": ""})
+                        json!({"status": 201, "body": "", "headers": {"etag": "\"first\""}})
                     }
                     other => panic!("unexpected {other}"),
                 }))

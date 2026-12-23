@@ -12,4 +12,6 @@ pub mod backend;
 pub mod engine;
 pub mod kernel;
 pub mod lan;
+mod observations;
+mod onboarding;
 pub mod registry;

@@ -47,7 +47,7 @@
 | EXI-05 | `filesystem`: delete/rename/move/trash | Существующие | **P1** | M | — | ✅ |
 | CLI-01 | `vyn ask` — терминальный клиент агенту | Клиенты | P2 | S | WS API | ✅ |
 | CLI-02 | vynkor-web: чат + inbox + графики | Клиенты | P2 | L | metrics | — |
-| INT-03 | Google Calendar полная синхронизация | Интеграции | P2 | L | EXI-01 | — |
+| INT-03 | Google Calendar: прямой доступ и фоновая синхронизация | Интеграции | P2 | L | EXI-01 | 🟡 OAuth, просмотр, свободные окна и запись напрямую; фоновый sync открыт |
 | INT-04 | CalDAV (Nextcloud/iCloud/Fastmail) | Интеграции | P2 | L | EXI-01 | — |
 | INT-05 | `rss` читалка + «что нового» | Интеграции | P2 | M | vector-db | ✅ |
 | INT-06 | `github` — issues/CI/PR голосом | Интеграции | P2 | M | network | ✅ |
@@ -452,12 +452,14 @@ Persona-pack агента: разговорная практика голосо�
   notes/calendar. Строится по мере появления зависимостей; WS-обёртку для
   браузера ядро уже имеет (TLS + JWT).
 
-### INT-03 · Google Calendar полная синхронизация
+### INT-03 · Google Calendar
 
-- После EXI-01: OAuth device-flow через `http_request` (refresh-токен в
-  `secrets`), incremental sync (`syncToken`), watch-push опционально.
-  Маппинг gcal id ↔ `cal:<id>` через `ics_uid`. Конфликт-политика:
-  last-writer-wins + журнал расхождений в events.
+- Прямой доступ реализован в `calendar`: Desktop OAuth, refresh-токен
+  в `secrets`, просмотр событий и доступности, создание, изменение и
+  удаление через Google Calendar API.
+- Для фоновой синхронизации остаются incremental sync (`syncToken`),
+  маппинг идентификаторов Google на локальные события, обработка удалений
+  и конфликтов, опционально watch-push.
 
 ### INT-04 · CalDAV
 

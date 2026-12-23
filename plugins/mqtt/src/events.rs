@@ -11,7 +11,7 @@
 //! - `device_status` — `{device_id, online, reason}`, only on a change
 //!   (`reason`: `status`, `telemetry` or `stale`);
 //! - `telemetry` — `{device_id, stream, data, timestamp}`;
-//! - `message` — `{topic, payload, encoding, subscription}` for messages
+//! - `message` — `{topic, payload, encoding, subscription, retained, received_at_ms}` for messages
 //!   on topics subscribed with `stream: true`.
 
 use std::sync::atomic::{AtomicU64, Ordering};

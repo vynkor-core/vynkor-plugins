@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "notify-plugin"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "base64",
  "serde",

@@ -12,6 +12,8 @@ pub use vynkor_plugin_runtime::Event;
 pub trait Kernel: Send + Sync {
     async fn call(&self, action: &str, params: Value, timeout_ms: u32) -> Result<Value, String>;
 
+    fn publish(&self, _kind: &str, _payload: &Value) {}
+
     /// Events delivered to the plugin from now on (`plugin.mqtt.message`
     /// among them), or `None` when this kernel delivers none.
     fn events(&self) -> Option<broadcast::Receiver<Arc<Event>>> {
@@ -34,6 +36,7 @@ pub mod fake {
         pub bus: Option<broadcast::Sender<Arc<Event>>>,
         /// Event sent on the bus right after a call to this action.
         pub on_call: Mutex<HashMap<String, Event>>,
+        pub published: Mutex<Vec<(String, Value)>>,
     }
 
     impl FakeKernel {
@@ -72,6 +75,13 @@ pub mod fake {
 
         fn events(&self) -> Option<broadcast::Receiver<Arc<Event>>> {
             self.bus.as_ref().map(|b| b.subscribe())
+        }
+
+        fn publish(&self, kind: &str, payload: &Value) {
+            self.published
+                .lock()
+                .unwrap()
+                .push((kind.to_owned(), payload.clone()));
         }
     }
 }

@@ -27,6 +27,13 @@ deferred and what comes next.
 - `CALENDAR_PLUGIN_MAX_LATE_MS` lateness cutoff.
 - Reminder scans never overlap and re-read each event before marking it.
 
+## Implemented (v0.3, unreleased)
+
+- Live Google Calendar queries, cross-calendar availability, Google event
+  CRUD with version checks, and desktop OAuth setup.
+- Background two-way sync into the local calendar and local reminders
+  for Google events remain open.
+
 ## Non-goals (v1)
 
 - **No timezone conversion helpers.** Times are UTC unix-ms only; rendering

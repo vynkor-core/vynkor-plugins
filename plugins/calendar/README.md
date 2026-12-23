@@ -27,6 +27,82 @@ delivery through the [`notify`](../notify/) plugin's gated `notify_send`).
 | `calendar_ics_export` | `{}` | `{ics_base64}` |
 | `calendar_status` | `{}` | `{ok, version}` — health check for `vyn status` |
 
+## Google Calendar
+
+The optional Google tools read and write the selected calendar live through
+Google Calendar API v3. They use Google event IDs, including IDs for
+individual occurrences in a recurring series. Google events stay in Google
+Calendar. The local `event_*` actions and local reminder scanner continue
+to use the local database.
+
+| Action | What it does |
+|---|---|
+| `google_calendar_status` | Report enabled mode and the default calendar |
+| `google_calendar_list` | List calendar IDs, names, time zones and access roles |
+| `google_event_list` | Find events overlapping a requested range with optional text search, paging and recurring occurrences |
+| `google_event_get` | Read an event and its current ETag |
+| `google_calendar_free_busy` | Find common free slots across up to 10 calendars in a window of up to 31 days |
+| `google_event_create` | Create an event with confirmation |
+| `google_event_update` | Edit or move an event with confirmation and a matching ETag |
+| `google_event_delete` | Delete an event with confirmation and a matching ETag |
+
+### Connect the account
+
+1. Enable **Google Calendar API** in a Google Cloud project, set up the
+   OAuth consent screen, and download the OAuth client JSON for a
+   **Desktop app**. Add the Google account as a test user if the project
+   is in testing mode.
+2. With the credentials and data directory of your `secrets` plugin
+   configured for `secrets-provision`, run this from the repository and
+   approve the account in your browser. Add `--write` to request permission
+   to edit events. The setup command puts the credentials in the calendar
+   vault via stdin.
+
+   ```sh
+   python3 scripts/calendar-google-connect.py --client-json /path/to/google-client.json
+   ```
+
+3. Enable the integration in the `calendar` drop-in with
+   `CALENDAR_PLUGIN_GOOGLE_ENABLED=1`. Use
+   `CALENDAR_PLUGIN_GOOGLE_WRITE=1` only if write access was granted.
+   `CALENDAR_PLUGIN_GOOGLE_DEFAULT_CALENDAR` defaults to `primary`.
+   If the network plugin uses a host allowlist, include
+   `www.googleapis.com` and `oauth2.googleapis.com`.
+   Restart `secrets` after provisioning and restart `calendar` after
+   editing its drop-in.
+4. Append `google_calendar_list,google_event_list,google_event_get,google_calendar_free_busy`
+   to the agent's existing `AGENT_PLUGIN_ALLOWED_ACTIONS`. For editing,
+   also append `google_event_create,google_event_update,google_event_delete`.
+   Restart `agent` to apply the drop-in. Google event details returned
+   by these tools can appear in the agent's conversation and model context.
+   For availability alone, allow only `google_calendar_free_busy`.
+
+For example, ask the agent to find a 45-minute window tomorrow from
+09:00 to 18:00 in Asia/Tashkent. The equivalent action is
+`google_calendar_free_busy` with the following parameters:
+
+```json
+{
+  "range": {
+    "from": "2026-12-23T09:00:00+05:00",
+    "to": "2026-12-23T18:00:00+05:00"
+  },
+  "min_minutes": 45
+}
+```
+
+Pass `calendar_ids` to intersect availability across calendars. A
+permission or lookup error for any selected calendar fails the action
+instead of treating it as free. Return times are UTC. Use a timestamp
+with an explicit offset for timed events and an exclusive end date for
+all-day events. Read the event again if Google rejects an outdated ETag.
+
+See [Google Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app),
+[FreeBusy](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query)
+and [conditional Calendar writes](https://developers.google.com/workspace/calendar/api/guides/version-resources).
+
+## Local event format
+
 An event document:
 
 ```json

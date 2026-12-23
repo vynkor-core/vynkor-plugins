@@ -1,0 +1,200 @@
+{
+  "v": 1,
+  "device_id": "room-controller-72",
+  "properties": [
+    {
+      "name": "air.temperature",
+      "type": "number",
+      "access": "read",
+      "semantic": "temperature",
+      "unit": "Cel",
+      "telemetry": {
+        "stream": "air",
+        "path": "/temperature"
+      }
+    },
+    {
+      "name": "air.humidity",
+      "type": "number",
+      "access": "read",
+      "semantic": "relative_humidity",
+      "unit": "%",
+      "minimum": 0,
+      "maximum": 100,
+      "telemetry": {
+        "stream": "air",
+        "path": "/humidity"
+      }
+    },
+    {
+      "name": "fan.speed",
+      "type": "integer",
+      "access": "read_write",
+      "semantic": "fan_speed",
+      "minimum": 0,
+      "maximum": 100,
+      "unit": "%"
+    },
+    {
+      "name": "fan.mode",
+      "type": "enum",
+      "access": "read_write",
+      "choices": [
+        "manual",
+        "auto"
+      ],
+      "semantic": "fan_mode"
+    },
+    {
+      "name": "window.contact",
+      "type": "boolean",
+      "access": "read",
+      "telemetry": {
+        "stream": "contacts",
+        "path": "/window"
+      },
+      "semantic": "contact_open"
+    },
+    {
+      "name": "air.illuminance",
+      "type": "number",
+      "access": "read",
+      "semantic": "illuminance",
+      "unit": "lx",
+      "minimum": 0,
+      "telemetry": {
+        "stream": "air",
+        "path": "/illuminance"
+      }
+    },
+    {
+      "name": "outlet.power",
+      "type": "boolean",
+      "access": "read_write",
+      "semantic": "power"
+    },
+    {
+      "name": "light.power",
+      "type": "boolean",
+      "access": "read_write",
+      "semantic": "power"
+    },
+    {
+      "name": "light.brightness",
+      "type": "integer",
+      "access": "read_write",
+      "semantic": "brightness",
+      "unit": "%",
+      "minimum": 0,
+      "maximum": 100
+    },
+    {
+      "name": "fan.power",
+      "type": "boolean",
+      "access": "read_write",
+      "semantic": "power"
+    },
+    {
+      "name": "shade.position",
+      "type": "integer",
+      "access": "read",
+      "semantic": "cover_position",
+      "unit": "%",
+      "minimum": 0,
+      "maximum": 100
+    },
+    {
+      "name": "shade.motion",
+      "type": "enum",
+      "access": "read",
+      "semantic": "cover_motion",
+      "choices": [
+        "opening",
+        "closing",
+        "stopped"
+      ]
+    },
+    {
+      "name": "shade.target_position",
+      "type": "integer",
+      "access": "read_write",
+      "semantic": "cover_target_position",
+      "unit": "%",
+      "minimum": 0,
+      "maximum": 100
+    }
+  ],
+  "commands": [
+    {
+      "name": "get_property"
+    },
+    {
+      "name": "set_property"
+    },
+    {
+      "name": "identify",
+      "description": "Flash the device indicator briefly",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 2000
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "shade.open"
+    },
+    {
+      "name": "shade.close"
+    },
+    {
+      "name": "shade.stop"
+    },
+    {
+      "name": "toggle_property"
+    }
+  ],
+  "streams": [
+    "air",
+    "contacts"
+  ],
+  "profiles": [
+    {
+      "id": "vdp.temperature.1",
+      "prefix": "air"
+    },
+    {
+      "id": "vdp.humidity.1",
+      "prefix": "air"
+    },
+    {
+      "id": "vdp.illuminance.1",
+      "prefix": "air"
+    },
+    {
+      "id": "vdp.contact.1",
+      "prefix": "window"
+    },
+    {
+      "id": "vdp.switch.1",
+      "prefix": "outlet"
+    },
+    {
+      "id": "vdp.light.1",
+      "prefix": "light"
+    },
+    {
+      "id": "vdp.fan.1",
+      "prefix": "fan"
+    },
+    {
+      "id": "vdp.cover.1",
+      "prefix": "shade"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "plugin_id": "mqtt",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": ["PERMISSION_NETWORK", "PERMISSION_SECRETS", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -109,7 +109,7 @@
     },
     {
       "name": "mqtt_publish",
-      "description": "Publish a payload to an MQTT topic (qos, retain, encoding for base64 protobuf). Reaches whatever hardware listens on that topic, so a wrong topic actuates a real device; retain=true leaves the message on the broker for future subscribers. Bypasses the device-command allowlist, so it always asks first; prefer mqtt_device_command.",
+      "description": "Publish text or base64-encoded bytes to an MQTT topic with the requested QoS and retain flag. Use mqtt_device_command for VDP devices so the plugin applies its command policy and checks the device reply.",
       "risk": "high",
       "requires_confirmation": true,
       "permission": "network",
@@ -179,7 +179,7 @@
           "stream": {
             "type": "boolean",
             "default": true,
-            "description": "Publish every message on this filter as a plugin.mqtt.message event ({topic, payload, encoding, subscription}). false: only keep the last message per topic for mqtt_last_message."
+            "description": "Publish each message on this filter as a plugin.mqtt.message event, including retained and received_at_ms. false: only keep the last message per topic for mqtt_last_message."
           }
         },
         "required": ["topic"],
@@ -256,6 +256,11 @@
               "type": "string"
             }
           },
+          "streaming_topics": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Subscribed filters that emit MQTT message events."
+          },
           "messages_sent": {
             "type": "integer"
           },
@@ -279,7 +284,7 @@
     {
       "name": "mqtt_last_message",
       "permission": "network",
-      "description": "Return the last message the plugin received on one exact topic it is subscribed to (payload as utf8 or base64, received_at_ms). With newer_than_ms, only a message received after that time counts, so a caller can publish a request and wait for the fresh answer (e.g. Zigbee2MQTT <device>/get).",
+      "description": "Return the last received message on an exact MQTT topic, including the broker's retained flag and receive time. newer_than_ms filters by local receive time; a replayed retained message may have a recent receive time.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -315,6 +320,10 @@
           "received_at_ms": {
             "type": "integer"
           },
+          "retained": {
+            "type": "boolean",
+            "description": "Broker delivered this message as a retained replay."
+          },
           "size": {
             "type": "integer"
           },
@@ -329,11 +338,16 @@
     },
     {
       "name": "mqtt_device_list",
-      "description": "List IoT devices discovered over the Vynkor Device Protocol (WiFi/ESP, Zigbee2MQTT, Thread border router) with their ids and last-seen state. Read-only.",
+      "description": "List VDP devices with their online state, last-seen time and announced profile bindings. Optionally filter by VDP profile ID.",
       "risk": "low",
       "input": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "profile": {
+            "type": "string",
+            "description": "Only devices announcing this profile ID, for example vdp.fan.1."
+          }
+        }
       },
       "output": {
         "type": "object",
@@ -354,6 +368,20 @@
                 },
                 "last_seen": {
                   "type": "integer"
+                },
+                "has_descriptor": {
+                  "type": "boolean"
+                },
+                "profiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {"type": "string"},
+                      "prefix": {"type": "string"}
+                    },
+                    "required": ["id", "prefix"]
+                  }
                 },
                 "firmware": {
                   "type": "string"
@@ -404,25 +432,104 @@
           "uptime_s": {
             "type": "integer"
           },
-          "supported_commands": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "pins": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
+          "capabilities": {
+            "type": ["object", "null"],
+            "description": "Validated VDP JSON 1 device descriptor, when advertised by the device."
           }
         },
         "required": ["device_id"]
       }
     },
     {
+      "name": "mqtt_property_get",
+      "description": "Read a typed property advertised by a VDP device, such as temperature, humidity, contact state, speed or operating mode.",
+      "risk": "low",
+      "permission": "network",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Device ID found with mqtt_device_list."
+          },
+          "name": {
+            "type": "string",
+            "description": "Property name from mqtt_device_info capabilities."
+          }
+        },
+        "required": [
+          "device_id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object"
+          },
+          "error_code": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "success"
+        ]
+      }
+    },
+    {
+      "name": "mqtt_property_set",
+      "description": "Write an advertised VDP property, such as a fan speed or operating mode, with confirmation. Returns the value reported by the device.",
+      "risk": "high",
+      "permission": "network",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Device ID found with mqtt_device_list."
+          },
+          "name": {
+            "type": "string",
+            "description": "Property name from mqtt_device_info capabilities."
+          },
+          "value": {
+            "description": "JSON value matching the property type, access and constraints advertised by the device."
+          }
+        },
+        "required": [
+          "device_id",
+          "name",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object"
+          },
+          "error_code": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "success"
+        ]
+      },
+      "requires_confirmation": true
+    },
+    {
       "name": "mqtt_device_command",
-      "description": "Send a VDP command to a device by device_id (command name plus a params object, e.g. set_pin {name, value}) without asking the user. Only commands on the operator's allowlist (MQTT_PLUGIN_COMMAND_ALLOWLIST, default: get_state and ping) run; anything else is refused with NotAllowed and must go through mqtt_device_command_confirmed.",
+      "description": "Send an advertised VDP command when it is allowed by MQTT_PLUGIN_COMMAND_ALLOWLIST. The default permits ping and get_property. Other advertised commands require an explicit rule or mqtt_device_command_confirmed.",
       "risk": "low",
       "permission": "network",
       "input": {
@@ -517,7 +624,7 @@
     },
     {
       "name": "mqtt_device_telemetry",
-      "description": "Read buffered telemetry for a device: optional stream name, since (unix seconds) and limit. Read-only.",
+      "description": "Read a VDP device's telemetry history, including samples restored after restart. Filter by stream and Unix time range, returning the newest matching samples in chronological order.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -529,9 +636,19 @@
             "type": "string",
             "description": "Only points from this stream"
           },
+          "property": {
+            "type": "string",
+            "description": "Return typed values via the advertised telemetry binding for this property."
+          },
           "since": {
             "type": "integer",
-            "description": "Unix timestamp (return data since this time)"
+            "minimum": 0,
+            "description": "Inclusive lower bound in Unix seconds."
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Inclusive upper bound in Unix seconds."
           },
           "limit": {
             "type": "integer",
@@ -550,6 +667,10 @@
           "device_id": {
             "type": "string"
           },
+          "truncated": {
+            "type": "boolean",
+            "description": "The byte limit omitted some older matching samples. Narrow the time range."
+          },
           "telemetry": {
             "type": "array",
             "items": {
@@ -560,6 +681,9 @@
                 },
                 "stream": {
                   "type": "string"
+                },
+                "value": {
+                  "description": "Typed property value when the property filter is set."
                 },
                 "data": {
                   "type": "object"
@@ -598,13 +722,19 @@
         "type": "object",
         "properties": {
           "started": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The device acknowledged the request with error_code 0."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["accepted", "rejected", "unknown"],
+            "description": "unknown means the acknowledgement timed out; check the device before retrying."
           },
           "ota_id": {
             "type": "string"
           }
         },
-        "required": ["started"]
+        "required": ["started", "status"]
       }
     }
   ],
@@ -621,6 +751,22 @@
         "type": "string",
         "description": "Broker port for auto-connect (default 1883)."
       },
+      "MQTT_PLUGIN_TLS": {
+        "type": "boolean",
+        "description": "Enable TLS for broker auto-connect. Also implied by any configured TLS certificate path."
+      },
+      "MQTT_PLUGIN_CA_CERT_PATH": {
+        "type": "string",
+        "description": "PEM CA certificate bundle for broker auto-connect."
+      },
+      "MQTT_PLUGIN_CLIENT_CERT_PATH": {
+        "type": "string",
+        "description": "PEM client certificate chain for broker auto-connect. Set the matching key path too."
+      },
+      "MQTT_PLUGIN_CLIENT_KEY_PATH": {
+        "type": "string",
+        "description": "PEM client private key path for broker auto-connect. Set the matching certificate path too."
+      },
       "MQTT_PLUGIN_USERNAME": {
         "type": "string",
         "description": "Broker username for auto-connect."
@@ -631,7 +777,7 @@
       },
       "MQTT_PLUGIN_COMMAND_ALLOWLIST": {
         "type": "string",
-        "description": "Comma-separated device:command[:target] rules that mqtt_device_command may run without confirmation; * matches any device or command, target matches params.name or params.pin. Default: *:get_state,*:ping."
+        "description": "Comma-separated device:command[:target] rules that mqtt_device_command may run without confirmation; * matches any device or command, target matches a string params.name. Default: *:ping,*:get_property."
       },
       "MQTT_PLUGIN_EVENTS_PER_SEC": {
         "type": "string",
@@ -640,6 +786,13 @@
       "MQTT_PLUGIN_STALE_SECS": {
         "type": "string",
         "description": "Mark a device offline (and emit device_status) after this many seconds without status or telemetry. Default 180; 0 disables."
+      },
+      "MQTT_PLUGIN_TELEMETRY_RETENTION_DAYS": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 365,
+        "default": 7,
+        "description": "Days of received VDP telemetry retained on disk. Set 0 for in-memory history only."
       }
     },
     "additionalProperties": true,

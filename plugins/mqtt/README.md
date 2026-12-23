@@ -38,7 +38,7 @@ The MQTT plugin provides a bridge between Vynkor and IoT devices using the [Vynk
 | `mqtt_device_command` | Send an allowlisted command to device (no confirmation) |
 | `mqtt_device_command_confirmed` | Send any command to device (asks the user first) |
 | `mqtt_device_telemetry` | Get device telemetry |
-| `mqtt_ota_update` | Start OTA update |
+| `mqtt_ota_update` | Request OTA and report whether the device accepted, rejected or timed out |
 
 ## Configuration
 
@@ -51,11 +51,16 @@ the plugin waits for an explicit `mqtt_connect`):
 | `MQTT_PLUGIN_BROKER_PORT` | Broker port (default 1883) |
 | `MQTT_PLUGIN_USERNAME` | Broker username |
 | `MQTT_PLUGIN_PASSWORD` | Broker password — only as a fallback, see below |
+| `MQTT_PLUGIN_TLS` | Enable TLS on auto-connect (`true` or `1`) |
+| `MQTT_PLUGIN_CA_CERT_PATH` | PEM CA bundle for auto-connect |
+| `MQTT_PLUGIN_CLIENT_CERT_PATH` | PEM client certificate chain for mTLS auto-connect |
+| `MQTT_PLUGIN_CLIENT_KEY_PATH` | Matching PEM private key for mTLS auto-connect |
 | `MQTT_PLUGIN_COMMAND_ALLOWLIST` | Commands `mqtt_device_command` may run unconfirmed |
 | `MQTT_PLUGIN_EVENTS_PER_SEC` | Sustained event rate (burst 100); default 20, `0` = no events |
 | `MQTT_PLUGIN_STALE_SECS` | Silence before a device is marked offline; default 180, `0` = never |
+| `MQTT_PLUGIN_TELEMETRY_RETENTION_DAYS` | VDP telemetry retention on disk; default 7 days, `0` = memory only |
 
-`mqtt_connect` takes the same settings per call, plus TLS:
+`mqtt_connect` takes the same connection settings per call:
 
 ```json
 {
@@ -100,17 +105,16 @@ split in two:
 - `mqtt_device_command` (risk low, no confirmation) runs only what
   `MQTT_PLUGIN_COMMAND_ALLOWLIST` admits and refuses the rest with
   `not allowed`, before anything is published;
-- `mqtt_device_command_confirmed` (risk high) runs anything, after the
+- `mqtt_device_command_confirmed` (risk high) runs any advertised command, after the
   user confirms. `mqtt_publish` is gated the same way, since it can reach
   `vynkor/*/command` directly.
 
 Rules are `device:command[:target]`, comma-separated. `*` matches any
-device or command; `target` pins a rule to one pin, matched against
-`params.name` or `params.pin` (a call setting both, or a non-scalar
-value, never matches a target rule). Default: `*:get_state,*:ping` (read-only).
+device or command. A target matches a string `params.name`. The
+default allows `*:ping,*:get_property`.
 
 ```
-MQTT_PLUGIN_COMMAND_ALLOWLIST=uesp12e-001:set_pin:led_d1,uesp12e-001:toggle_pin:led_d1,*:get_state,*:ping
+MQTT_PLUGIN_COMMAND_ALLOWLIST=uesp12e-001:set_property:led_d1,*:get_property,*:ping
 ```
 
 ## Events
@@ -122,7 +126,8 @@ With `PERMISSION_EVENT_PUBLISH` the plugin publishes to the kernel bus, so
 | Event | Payload | When |
 |---|---|---|
 | `plugin.mqtt.device_status` | `{device_id, online, device_type, reason}` | a VDP device goes online/offline: `status` message, first `telemetry` after being offline, or `stale` (silent for `MQTT_PLUGIN_STALE_SECS`) |
-| `plugin.mqtt.telemetry` | `{device_id, stream, data, timestamp}` | every VDP telemetry message |
+| `plugin.mqtt.telemetry` | `{device_id, stream, data, properties, timestamp}` | every VDP telemetry message |
+| `plugin.mqtt.capabilities_changed` | `{device_id, available}` | a valid descriptor is discovered, updated or removed |
 | `plugin.mqtt.message` | `{topic, subscription, payload, encoding, size}` | a message on a filter subscribed with `stream: true` (default); payloads over 16 KiB carry `truncated: true` instead |
 
 `stream: false` subscriptions emit nothing but still fill the
@@ -136,6 +141,21 @@ publish time.
 VDP devices seen on `vynkor/+/status` and `vynkor/+/telemetry` are saved to
 `$VYN_DATA_DIR/devices.json` (0600) and restored on start, offline until
 they report again.
+
+## VDP telemetry history
+
+`mqtt_device_telemetry` accepts `device_id`, optional `stream`, inclusive
+`since` and `until` in Unix seconds, and `limit`. The newest matching
+points are returned in chronological order. `truncated: true` means the
+response byte budget omitted older matching points.
+
+The history is saved atomically to `$VYN_DATA_DIR/telemetry.json` every
+15 seconds when it changes and is flushed during normal shutdown.
+The global budget is 10,000 points or 8 MiB of encoded records, whichever
+is reached first. Records over 16 KiB are skipped. Retention uses when
+the broker message was received. Recent samples may be lost if the process
+terminates before a successful flush. The history covers VDP telemetry;
+arbitrary MQTT topics use only the last-message cache.
 
 ## Quick Start
 
@@ -167,14 +187,30 @@ they report again.
 // mqtt_device_command
 {
   "device_id": "esp-kitchen",
-  "command": "set_relay",
-  "params": {"pin": 5, "state": true}
+  "command": "set_property",
+  "params": {"name": "relay", "value": true}
 }
 ```
 
 ## Protocol
 
-Uses [Vynkor Device Protocol (VDP)](../../docs/mqtt/PROTOCOL.md) — a protobuf-based protocol for IoT communication.
+Uses the [VDP JSON 1 specification](../../docs/mqtt/PROTOCOL.md)
+for device communication. A device advertises its typed properties,
+commands and telemetry streams on a retained `capabilities` topic.
+Discover it with `mqtt_device_list`, inspect the descriptor with
+`mqtt_device_info`, and read or update a property with
+`mqtt_property_get` and `mqtt_property_set`. Writes require confirmation
+and must match the descriptor. For agent use, allow the selected actions
+in `AGENT_PLUGIN_ALLOWED_ACTIONS` and grant the agent network permission
+for property access. The controller validates declared
+[common device profiles](../../docs/mqtt/vdp-v1/PROFILES.md) against the
+shared catalog.
+
+Command replies carry `v: 1`, echo `msg_id` and include an integer
+result code. `mqtt_device_telemetry` accepts a `property` filter to read
+values through the advertised stream and JSON Pointer. An OTA response with `status: "unknown"`
+means that the device has not acknowledged the request. Check device state
+before retrying.
 
 **Topic structure:**
 ```
@@ -183,6 +219,7 @@ vynkor/{device_id}/command      — commands to device
 vynkor/{device_id}/response     — device responses
 vynkor/{device_id}/state        — device state (retained)
 vynkor/{device_id}/status       — online/offline (LWT)
+vynkor/{device_id}/capabilities — retained device descriptor
 ```
 
 ## Permissions
@@ -197,8 +234,7 @@ The broker connection is the plugin's own socket, so run it with
 
 ## Status
 
-**Version:** 0.2.0  
-**Actions:** 13 registered
+Version 0.2.3 registers 15 actions.
 
 ## See Also
 

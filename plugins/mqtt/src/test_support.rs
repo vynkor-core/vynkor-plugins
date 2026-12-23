@@ -105,6 +105,8 @@ pub fn spawn_echo_device(port: u16, id: &str) -> (AsyncClient, mpsc::UnboundedRe
     let handle = device.clone();
     let command_topic = format!("vynkor/{id}/command");
     let response_topic = format!("vynkor/{id}/response");
+    let descriptor_topic = format!("vynkor/{id}/capabilities");
+    let descriptor = serde_json::json!({"v":1,"device_id":id,"properties":[],"commands":[{"name":"ping"},{"name":"select_channel"}]});
     let (ready_tx, ready_rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         loop {
@@ -113,6 +115,12 @@ pub fn spawn_echo_device(port: u16, id: &str) -> (AsyncClient, mpsc::UnboundedRe
                     let _ = device.try_subscribe(command_topic.clone(), QoS::AtLeastOnce);
                 }
                 Ok(Event::Incoming(Packet::SubAck(_))) => {
+                    let _ = device.try_publish(
+                        descriptor_topic.clone(),
+                        QoS::AtLeastOnce,
+                        true,
+                        descriptor.to_string(),
+                    );
                     let _ = ready_tx.send(());
                 }
                 Ok(Event::Incoming(Packet::Publish(published)))
@@ -121,6 +129,7 @@ pub fn spawn_echo_device(port: u16, id: &str) -> (AsyncClient, mpsc::UnboundedRe
                     let request: serde_json::Value =
                         serde_json::from_slice(&published.payload).unwrap_or_default();
                     let reply = serde_json::json!({
+                        "v": 1,
                         "msg_id": request.get("msg_id").cloned().unwrap_or_default(),
                         "error_code": 0,
                     });

@@ -38,12 +38,46 @@
   actions on `permission: network` and requires the provider to hold it
   too, so dropping it would deny them to every caller.
 
-## Next
+## Implemented in 0.2.3
 
-- **Firmware** — OTA for `.py`/`.mpy` with rollback (`mqtt_ota_update`
-  is declared, firmware answers "not supported"); provisioning AP instead
-  of Wi-Fi credentials in `config.json`; only ~17 KB RAM left on ESP8266,
-  so freeze modules into a custom build before adding drivers.
-- **Protobuf payloads** — VDP spec allows them; only JSON is parsed.
-- **Telemetry history** — in memory only (10k points); persist via
-  `database` if anyone needs history across restarts.
+- Stream events and the last-message cache carry the MQTT retained flag
+  and receive time for Zigbee read-back.
+- Command replies require a matching message ID and an integer result
+  code. OTA reports accepted, rejected or unknown.
+- TLS and mTLS configuration work for startup auto-connect.
+- VDP telemetry history survives a restart, with retention and disk caps.
+
+## Implemented in firmware 0.3.1
+
+- QoS 1 command subscriptions wait for SUBACK; command replies wait for
+  PUBACK and retry after reconnect. Recent command IDs are deduplicated
+  in bounded RAM, and retained commands are ignored.
+
+## VDP JSON 1 interoperability
+
+- Retained descriptors advertise typed properties, commands and telemetry
+  bindings. Firmware 0.4.0 and Home use the VDP JSON 1 contract.
+  Home resolves live values and history through descriptor bindings.
+- The specification, schemas and interoperability fixture live under
+  [docs/mqtt](../../docs/mqtt/PROTOCOL.md).
+
+## Release priorities for VDP JSON 1
+
+1. Run the [conformance suite](../../docs/mqtt/vdp-v1/CONFORMANCE.md)
+   on physical ESP8266 and ESP32. Measure heap and watchdog behavior
+   during reconnects and repeated deliveries. The suite already covers
+   catalog discovery, validation, typed commands, duplicates, telemetry
+   and reconnection over MQTT.
+2. Exercise the [shared profiles](../../docs/mqtt/vdp-v1/PROFILES.md)
+   on physical hardware. The catalog and conformance checks cover
+   sensors, switches, lights, fans and covers.
+   The common VDP response codes are documented in the protocol.
+3. Validate [mTLS provisioning](../../docs/mqtt/vdp-v1/PROVISIONING.md)
+   on deployed hardware, including certificate renewal and recovery.
+4. Validate the Home profile import and the
+   [ESP32 MicroPython SDK](../../sdk/micropython/README.md) on physical
+   devices. Home now supports fan speed and mode, cover targets and
+   device-side toggle where advertised.
+5. Implement and test the [signed ESP32 OTA design](../../docs/mqtt/vdp-v1/OTA-DRAFT.md)
+   with staged activation, rollback and recovery. Add telemetry rollups
+   as usage warrants.

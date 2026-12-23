@@ -17,9 +17,15 @@ its host in `NETWORK_PLUGIN_ALLOWED_HOSTS`.
 
 ## Semantics
 
-- **Push** (`cloud_sync_push`): reads `sync_get_snapshot`, seals it and
-  overwrites the remote object. Without `force` it is skipped when the
-  local version hasn't changed since the last push.
+- **Push** (`cloud_sync_push`): reads `sync_get_snapshot` and uploads the
+  sealed snapshot. The first push creates the object only if absent.
+  Replacing an existing object requires a matching strong ETag from a
+  successful pull or push. On conflict, pull to merge missing keys and
+  review the local state before retrying. `force` only skips the local
+  unchanged-version check. With startup pull disabled, pull explicitly
+  after restarting before replacing an existing object.
+  The server must enforce conditional PUTs and return a strong ETag for
+  existing objects.
 - **Pull** (`cloud_sync_pull`): downloads the object and `sync_set`s every
   key the host does **not** have. Keys the host already has stay as they
   are, so the host wins on conflict. Nothing is ever deleted. On an empty
@@ -59,6 +65,7 @@ so rotating a vault entry needs no restart.
 | `cloud_sync_status` | low | configuration and the last push/pull times, versions and error; no network access |
 
 Errors: `ERR_CLOUD_SYNC_NOT_CONFIGURED`, `ERR_CLOUD_SYNC_KEY`,
+`ERR_CLOUD_SYNC_CONFLICT` (conditional upload rejected),
 `ERR_CLOUD_SYNC_REMOTE` (HTTP status plus a hint: credentials, missing
 folder, SSRF block), `ERR_CLOUD_SYNC_BLOB`, `ERR_CLOUD_SYNC_LOCAL`.
 

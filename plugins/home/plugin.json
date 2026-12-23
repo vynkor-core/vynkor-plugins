@@ -1,10 +1,11 @@
 {
   "plugin_id": "home",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "permissions": [
     "PERMISSION_HOME",
     "PERMISSION_NETWORK",
-    "PERMISSION_SECRETS"
+    "PERMISSION_SECRETS",
+    "PERMISSION_EVENT_PUBLISH"
   ],
   "kernel_compatibility_range": {
     "min": "0.1.3",
@@ -12,7 +13,9 @@
   },
   "binary": "home",
   "events": [
-    "plugin.mqtt.message"
+    "plugin.mqtt.message",
+    "plugin.mqtt.device_status",
+    "plugin.mqtt.telemetry"
   ],
   "files": [
     "home",
@@ -25,7 +28,7 @@
   "actions": [
     {
       "name": "home_devices",
-      "description": "List the home devices from the operator's device file: id, name, room, aliases, kind (esphome/tasmota/vdp/zigbee2mqtt), transport, which commands each takes, and whether it is dimmable, sensitive or read-only.",
+      "description": "List home devices by room or device type, including their supported commands, measurement properties, confirmation requirements, last observed state and reported MQTT availability.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -33,6 +36,10 @@
           "room": {
             "type": "string",
             "description": "Only devices in this room (case-insensitive)."
+          },
+          "device_type": {
+            "type": "string",
+            "description": "Only devices of this type, such as light, switch, sensor, binary_sensor, cover, lock, fan or button."
           }
         },
         "additionalProperties": false
@@ -65,8 +72,95 @@
       }
     },
     {
+      "name": "home_discover_vdp",
+      "description": "List online VDP profile bindings that can be imported into Home.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "string",
+            "description": "Full profile ID from home_discover_vdp, such as vdp.light.1."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "candidates"
+        ]
+      }
+    },
+    {
+      "name": "home_import_vdp",
+      "description": "Enroll one selected online VDP profile binding into Home with an operator-chosen ID, name and room. Imported actuators require confirmed Home commands and the MQTT operator allowlist.",
+      "risk": "high",
+      "requires_confirmation": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string",
+            "description": "Full profile ID from home_discover_vdp, such as vdp.light.1."
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "room": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "device_id",
+          "profile",
+          "prefix"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "boolean"
+          },
+          "device": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "created",
+          "device"
+        ]
+      }
+    },
+    {
       "name": "home_state",
-      "description": "Read one device's current state from the device itself: on/off, brightness, cover position, lock state or a sensor value. Zigbee2MQTT devices are asked with <device>/get and read back through mqtt (needs mqtt 0.2.0+).",
+      "description": "Read one device's current state from the device itself, including its configured measurement for sensors. Zigbee2MQTT devices are asked with <device>/get and read back through mqtt 0.2.3 or newer.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -101,6 +195,12 @@
             ],
             "description": "on/off, open/closed, locked/unlocked…; null when the transport can't read it back or for sensors."
           },
+          "speed": {"type": "integer", "minimum": 0, "maximum": 100},
+          "mode": {"type": "string", "enum": ["manual", "auto"]},
+          "motion": {"type": "string", "enum": ["opening", "closing", "stopped"]},
+          "target_position": {"type": "integer", "minimum": 0, "maximum": 100},
+          "accepted": {"type": "boolean"},
+          "atomic_toggle": {"type": "boolean"},
           "brightness": {
             "type": [
               "integer",
@@ -138,6 +238,82 @@
       }
     },
     {
+      "name": "home_telemetry",
+      "description": "Read historical VDP measurements or pin states by home device name or alias, with optional room and Unix-second time window. Useful for past temperatures, sensor readings and whether a device was on.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Home device ID, name or alias."
+          },
+          "room": {
+            "type": "string",
+            "description": "Optional room to disambiguate the device."
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Inclusive start in Unix seconds."
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Inclusive end in Unix seconds."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 100
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "timestamp": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "timestamp",
+                "state"
+              ]
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "samples",
+          "truncated"
+        ]
+      }
+    },
+    {
       "name": "home_set",
       "description": "Switch a home device: lights, plugs and relays on/off/toggle (with optional brightness), covers open/close/stop, buttons press. Refuses devices the operator marked sensitive and every lock (ERR_HOME_NEEDS_CONFIRMATION); use home_set_confirmed for those. Returns the state read back where the transport allows.",
       "risk": "medium",
@@ -163,9 +339,16 @@
               "stop",
               "lock",
               "unlock",
-              "press"
+              "press",
+              "set_speed",
+              "set_mode",
+              "set_position"
             ],
-            "description": "What to do. Switches/lights/plugs: on/off/toggle; covers: open/close/stop; locks: lock/unlock; buttons: press. home_devices lists each device's commands."
+            "description": "What to do. Switches/lights/plugs: on/off/toggle; covers: open/close/stop; locks: lock/unlock; buttons: press; VDP fans: set_speed/set_mode; VDP covers: set_position when advertised. home_devices lists each device's commands."
+          },
+          "value": {
+            "type": ["integer", "string"],
+            "description": "Required for set_speed and set_position (integer 0..100), or set_mode (manual or auto)."
           },
           "brightness": {
             "type": "integer",
@@ -196,6 +379,12 @@
             ],
             "description": "on/off, open/closed, locked/unlocked…; null when the transport can't read it back or for sensors."
           },
+          "speed": {"type": "integer", "minimum": 0, "maximum": 100},
+          "mode": {"type": "string", "enum": ["manual", "auto"]},
+          "motion": {"type": "string", "enum": ["opening", "closing", "stopped"]},
+          "target_position": {"type": "integer", "minimum": 0, "maximum": 100},
+          "accepted": {"type": "boolean"},
+          "atomic_toggle": {"type": "boolean"},
           "brightness": {
             "type": [
               "integer",
@@ -263,9 +452,16 @@
               "stop",
               "lock",
               "unlock",
-              "press"
+              "press",
+              "set_speed",
+              "set_mode",
+              "set_position"
             ],
-            "description": "What to do. Switches/lights/plugs: on/off/toggle; covers: open/close/stop; locks: lock/unlock; buttons: press. home_devices lists each device's commands."
+            "description": "What to do. Switches/lights/plugs: on/off/toggle; covers: open/close/stop; locks: lock/unlock; buttons: press; VDP fans: set_speed/set_mode; VDP covers: set_position when advertised. home_devices lists each device's commands."
+          },
+          "value": {
+            "type": ["integer", "string"],
+            "description": "Required for set_speed and set_position (integer 0..100), or set_mode (manual or auto)."
           },
           "brightness": {
             "type": "integer",
@@ -296,6 +492,12 @@
             ],
             "description": "on/off, open/closed, locked/unlocked…; null when the transport can't read it back or for sensors."
           },
+          "speed": {"type": "integer", "minimum": 0, "maximum": 100},
+          "mode": {"type": "string", "enum": ["manual", "auto"]},
+          "motion": {"type": "string", "enum": ["opening", "closing", "stopped"]},
+          "target_position": {"type": "integer", "minimum": 0, "maximum": 100},
+          "accepted": {"type": "boolean"},
+          "atomic_toggle": {"type": "boolean"},
           "brightness": {
             "type": [
               "integer",
