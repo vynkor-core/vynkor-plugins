@@ -745,6 +745,7 @@ mod tests {
                     timeout_ms: 5000,
                     streaming,
                     caller_plugin_id: "friends-phone".to_string(),
+                    target_plugin: String::new(),
                 })),
                 ..Default::default()
             };
