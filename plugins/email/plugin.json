@@ -1,7 +1,7 @@
 {
   "plugin_id": "email",
-  "version": "0.2.3",
-  "permissions": ["secrets"],
+  "version": "0.2.4",
+  "permissions": ["secrets", "network"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
     "max": "*"

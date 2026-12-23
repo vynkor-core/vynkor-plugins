@@ -7,14 +7,14 @@ plugin's `secret_get` action). See `ROADMAP.md` for the design rationale.
 
 ## Operator note
 
-`email` declares one kernel permission — `secrets` (`plugin.json`:
-`"permissions": ["secrets"]`) — because it invokes the `secrets` plugin's
+`email` declares two kernel permissions, `secrets` and `network`. `secrets`
+is there because it invokes the `secrets` plugin's
 gated `secret_get` action, and the kernel's anti-laundering check (T-19)
 requires callers of a gated action to hold its permission too (Manifest v2:
-per-action `permission` on `secret_get`). It declares **no**
-`PERMISSION_NETWORK`: unlike `search`/`ai`/`tts`/`stt`, `email` opens its own
-SMTP socket (lettre) rather than routing through `network`'s `http_request`,
-so it must be run with `sandbox: false` (real egress). `secrets` must also be
+per-action `permission` on `secret_get`). `network`: unlike
+`search`/`ai`/`tts`/`stt`, `email` opens its own SMTP and IMAP connections
+rather than routing through `network`'s `http_request`, so its drop-in needs
+`sandbox_network: true` (`vynm` 0.1.7 and newer writes it). `secrets` must also be
 registered and running for vault-first credentials.
 
 ## Action: `email_send`
@@ -187,7 +187,8 @@ clearly-marked success). `EMAIL_PLUGIN_IMAP_STUB=true` does the same for
 plugins:
   - id: email
     binary: /opt/plugins/email
-    sandbox: false               # email opens its own SMTP socket
+    sandbox: true
+    sandbox_network: true        # email opens its own SMTP and IMAP connections
     env:
       - EMAIL_PLUGIN_ALLOWED_CRED_ENVS=EMAIL_SMTP_PASS
       - EMAIL_SMTP_PASS=<smtp password>   # or store it in the secrets vault instead
