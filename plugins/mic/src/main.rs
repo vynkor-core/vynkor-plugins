@@ -15,6 +15,8 @@
 
 mod capture;
 mod handler;
+#[cfg(target_os = "macos")]
+mod macos;
 mod recorders;
 
 use std::sync::Arc;
@@ -329,6 +331,7 @@ mod tests {
             default_rate_hz: 16_000,
             default_channels: 1,
             default_chunk_ms: 100,
+            macos: false,
         }
     }
 

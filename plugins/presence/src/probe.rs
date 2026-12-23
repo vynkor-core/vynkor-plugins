@@ -57,10 +57,19 @@ impl Lan for RealLan {
                 }
             }
         });
-        let results = futures_join(probes).await;
-        results.into_iter().any(|b| b)
+        let answered = futures_join(probes).await.into_iter().any(|b| b);
+        // macOS keeps no REACHABLE state in its ARP table, so a phone with
+        // every port closed is asked with a ping instead
+        answered || (cfg!(target_os = "macos") && ping(ip).await)
     }
 
+    #[cfg(target_os = "macos")]
+    async fn neighbors(&self) -> Result<Vec<Neigh>, String> {
+        let out = command("/usr/sbin/arp", &["-an"]).await?;
+        Ok(parse_arp(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    #[cfg(not(target_os = "macos"))]
     async fn neighbors(&self) -> Result<Vec<Neigh>, String> {
         let out = tokio::time::timeout(
             Duration::from_secs(3),
@@ -79,6 +88,50 @@ impl Lan for RealLan {
         }
         parse_neigh(&out.stdout)
     }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+async fn command(bin: &str, args: &[&str]) -> Result<std::process::Output, String> {
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new(bin)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("{bin} timed out"))?
+    .map_err(|e| format!("{bin}: {e}"))
+}
+
+/// One echo request, answered within a second or not at all.
+async fn ping(ip: IpAddr) -> bool {
+    let addr = ip.to_string();
+    let (bin, args) = match ip {
+        IpAddr::V4(_) => ("/sbin/ping", vec!["-c1", "-t1", "-q", addr.as_str()]),
+        IpAddr::V6(_) => ("/sbin/ping6", vec!["-c1", "-q", addr.as_str()]),
+    };
+    command(bin, &args).await.is_ok_and(|o| o.status.success())
+}
+
+/// `? (192.168.1.7) at a:1b:2:3c:4d:5e on en0 ifscope [ethernet]`. macOS drops
+/// leading zeroes; unanswered entries say `(incomplete)`.
+#[cfg(any(target_os = "macos", test))]
+pub fn parse_arp(text: &str) -> Vec<Neigh> {
+    text.lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once('(')?;
+            let (ip, rest) = rest.split_once(") at ")?;
+            let raw = rest.split_whitespace().next()?;
+            let full: Vec<String> = raw.split(':').map(|o| format!("{o:0>2}")).collect();
+            Some(Neigh {
+                ip: ip.parse().ok()?,
+                mac: normalize_mac(&full.join(":")),
+                states: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// Run futures concurrently (tiny join_all, no futures crate).
@@ -213,6 +266,26 @@ mod tests {
             name: "phone".into(),
             mac: mac.and_then(normalize_mac),
             ip: ip.map(|i| i.parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn mac_arp_table() {
+        let n = parse_arp(
+            "? (192.168.1.7) at a:1b:2:3c:4d:5e on en0 ifscope [ethernet]\n\
+             ? (192.168.1.9) at (incomplete) on en0 ifscope [ethernet]\n",
+        );
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].mac, normalize_mac("0a:1b:02:3c:4d:5e"));
+        assert!(n[0].mac.is_some() && n[1].mac.is_none());
+        assert!(!n[0].reachable());
+    }
+
+    #[tokio::test]
+    async fn this_machine_has_a_readable_table() {
+        if cfg!(target_os = "macos") {
+            RealLan.neighbors().await.unwrap();
+            assert!(ping("127.0.0.1".parse().unwrap()).await);
         }
     }
 

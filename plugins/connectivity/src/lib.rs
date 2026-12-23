@@ -7,8 +7,13 @@
 //! - [`wifi`] — access points, saved profiles, the [`wifi::nm::Nm`] trait;
 //!   the plugin never receives, stores or returns a passphrase.
 //! - [`bluetooth`] — adapters and devices, the [`bluetooth::bluez::Bt`] trait.
+//! - `macos` — both for macOS, through its own tools and frameworks;
 //! - [`status`] — `connectivity_status`, one summary of both.
 
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(any(target_os = "macos", test))]
+pub mod macos_parse;
 pub mod status;
 
 pub mod wifi {

@@ -53,6 +53,22 @@ async fn call_action(
     }
 }
 
+/// an application the way this system stores one
+fn install_app(dir: &std::path::Path, id: &str, name: &str) {
+    if cfg!(target_os = "macos") {
+        let contents = dir.join(format!("{name}.app/Contents"));
+        std::fs::create_dir_all(&contents).unwrap();
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"#
+        );
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+    } else {
+        let entry = format!("[Desktop Entry]\nName={name}\nExec=/bin/true %U\nType=Application\n");
+        std::fs::write(dir.join(format!("{id}.desktop")), entry).unwrap();
+    }
+}
+
 fn test_config_with_desktop(dir: &std::path::Path) -> Config {
     Config {
         desktop_dirs: vec![dir.to_path_buf()],
@@ -70,11 +86,7 @@ fn test_config_with_desktop(dir: &std::path::Path) -> Config {
 #[tokio::test]
 async fn registration_then_launch_list_roundtrip() {
     let td = tempfile::tempdir().unwrap();
-    std::fs::write(
-        td.path().join("alpha.desktop"),
-        "[Desktop Entry]\nName=Alpha\nExec=/bin/true\nType=Application\n",
-    )
-    .unwrap();
+    install_app(td.path(), "alpha", "Alpha");
     let cfg = test_config_with_desktop(td.path());
     let (plugin_side, kernel_side) = tokio::net::UnixStream::pair().unwrap();
     spawn_plugin(plugin_side, cfg).await;
@@ -96,11 +108,7 @@ async fn registration_then_launch_list_roundtrip() {
 #[tokio::test]
 async fn launch_dry_run_over_wire() {
     let td = tempfile::tempdir().unwrap();
-    std::fs::write(
-        td.path().join("myapp.desktop"),
-        "[Desktop Entry]\nName=MyApp\nExec=/bin/true %U\nType=Application\n",
-    )
-    .unwrap();
+    install_app(td.path(), "myapp", "MyApp");
     let cfg = test_config_with_desktop(td.path());
     let (plugin_side, kernel_side) = tokio::net::UnixStream::pair().unwrap();
     spawn_plugin(plugin_side, cfg).await;

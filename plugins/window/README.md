@@ -64,3 +64,11 @@ vyn-act window_focus '{"query": "telegram"}'
 vyn-act window_maximize '{"state": "on"}'
 vyn-act window_move_workspace '{"query": "spotify", "workspace": "9"}'
 ```
+
+## macOS
+
+The backend is `macos`: windows are listed and controlled through the
+Accessibility API. Needs the Accessibility permission for Vynkor (System Settings > Privacy & Security); without it the actions fail with a text that says so.
+
+- `move_to_workspace` is not supported: macOS has no public API for Spaces.
+- Windows on other Spaces are listed once you switch to them.

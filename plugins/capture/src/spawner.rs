@@ -43,8 +43,14 @@ pub struct RealSpawner;
 impl Spawner for RealSpawner {
     async fn run_detached(&self, bin: &str, args: &[String]) -> Result<BoxedProcess, String> {
         let mut cmd = Command::new(bin);
+        // screencapture stops recording at the end of its input
+        let stdin = if bin == "screencapture" {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
         cmd.args(args)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);

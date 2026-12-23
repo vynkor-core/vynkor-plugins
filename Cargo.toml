@@ -34,6 +34,7 @@ exclude = [
 ]
 members = [
     "plugins/_shared/dbus-connect",
+    "plugins/_shared/mac-native",
     "plugins/_shared/plugin-manifest",
     "plugins/_shared/plugin-runtime",
     "plugins/_shared/plugin-schema",

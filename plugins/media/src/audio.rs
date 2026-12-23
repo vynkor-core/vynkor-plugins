@@ -208,6 +208,7 @@ pub async fn status_streams(player: &str) -> Value {
 
 /// Audibility per player, for tie-breaking between several `Playing`
 /// players. Players without a matching stream are left out.
+#[cfg(not(target_os = "macos"))]
 pub async fn audible_map(players: &[String]) -> HashMap<String, bool> {
     let mut out = HashMap::new();
     let Ok(snap) = Streams::real().snapshot().await else {

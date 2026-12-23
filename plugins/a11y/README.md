@@ -73,3 +73,13 @@ accessibility bus socket in `$XDG_RUNTIME_DIR/at-spi/`.
 `ERR_A11Y_GONE` (window closed, stale id), `ERR_A11Y_UNSUPPORTED`,
 `ERR_A11Y_NOT_FOUND`, `ERR_A11Y_AMBIGUOUS`, `ERR_A11Y_TIMEOUT`,
 `ERR_A11Y_FAILED`.
+
+## macOS
+
+The plugin reads the macOS accessibility tree (`AXUIElement`) instead of
+AT-SPI. Needs the Accessibility permission for Vynkor (System Settings > Privacy & Security); without it the actions fail with a text that says so.
+
+- Element ids look like `mac.<pid>/<number>` and stay valid while the element
+  exists.
+- Roles are the macOS names in lower case (`button`, `text field`); actions
+  lose the `AX` prefix (`press`).

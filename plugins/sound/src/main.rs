@@ -253,6 +253,7 @@ mod tests {
             player_override: None,
             default_device: None,
             temp_dir: std::env::temp_dir(),
+            macos: false,
         }
     }
 

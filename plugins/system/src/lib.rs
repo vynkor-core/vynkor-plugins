@@ -19,6 +19,7 @@ pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod macos_parse;
+#[cfg(target_os = "linux")]
 pub mod power_profile;
 pub mod request;
 pub mod runner;

@@ -29,8 +29,8 @@ No configuration required.
 | `sys_info`, `sys_procs` | `sysinfo` crate (cross-platform) | same |
 | `sys_battery` | UPower `DisplayDevice` on the system bus (`zbus`) | `pmset -g batt` parse; desktop Macs without a battery → NOT_SUPPORTED |
 | `sys_volume[_set/_mute]` | `wpctl` (PipeWire) → `pactl` (PulseAudio/pipewire-pulse) fallback chain | `osascript` volume settings (`toggle` = read-then-write inverse) |
-| `sys_brightness[_set]` | `/sys/class/backlight` write → `brightnessctl` fallback on EACCES | — |
-| `sys_lock` | `org.freedesktop.ScreenSaver.Lock` → `loginctl lock-session` chain | CGSession `-suspend` |
+| `sys_brightness[_set]` | `/sys/class/backlight` write → `brightnessctl` fallback on EACCES | the private DisplayServices framework |
+| `sys_lock` | `org.freedesktop.ScreenSaver.Lock` → `loginctl lock-session` chain | the private login framework → CGSession `-suspend` → `pmset displaysleepnow` |
 | `sys_power_profile[_set]` | power-profiles-daemon D-Bus (both name/path generations) | — |
 
 The system D-Bus handle is wrapped in an opaque struct so no signature
@@ -87,3 +87,11 @@ EACCES → brightnessctl fallback), dispatch with fake backends,
 provider-selection chains via a fake runner — plus a fake-kernel harness
 (`UnixStream::pair`) driving the real serve loop through registration and
 wire-level error statuses.
+
+## macOS
+
+The frameworks behind the lock and the backlight are private and looked up at
+run time. If the lock falls all the way back to `pmset displaysleepnow`, the
+display goes dark, and the session locks only if System Settings ask for a
+password then. An external display usually has no backlight control. Power
+profiles are Linux only.

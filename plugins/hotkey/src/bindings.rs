@@ -137,8 +137,8 @@ pub fn normalize_trigger(raw: &str) -> Result<String, String> {
         let lower = part.to_ascii_lowercase().replace([' ', '_', '-'], "");
         let modifier = match lower.as_str() {
             "ctrl" | "control" | "cmdorctrl" => Some("CTRL"),
-            "super" | "meta" | "logo" | "win" => Some("LOGO"),
-            "alt" | "option" => Some("ALT"),
+            "super" | "cmd" | "command" | "meta" | "logo" | "win" => Some("LOGO"),
+            "alt" | "option" | "opt" => Some("ALT"),
             "shift" => Some("SHIFT"),
             _ => None,
         };

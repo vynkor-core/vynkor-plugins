@@ -4,10 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use connectivity_plugin::bluetooth::bluez::{Bt, DbusBt};
+use connectivity_plugin::bluetooth::bluez::Bt;
+#[cfg(not(target_os = "macos"))]
+use connectivity_plugin::bluetooth::bluez::DbusBt;
 use connectivity_plugin::bluetooth::handler as bt_handler;
 use connectivity_plugin::wifi::handler::{self as wifi_handler, CONNECT_WAIT};
-use connectivity_plugin::wifi::nm::{DbusNm, Nm};
+#[cfg(not(target_os = "macos"))]
+use connectivity_plugin::wifi::nm::DbusNm;
+use connectivity_plugin::wifi::nm::Nm;
 use connectivity_plugin::{actions, status};
 use serde_json::Value;
 use vynkor_sdk::concurrent::{response_envelope, serve_concurrent};
@@ -17,6 +21,7 @@ use vynkor_sdk::{ConcurrentHandler, VynkorClient, VynkorError};
 const PLUGIN_ID: &str = "connectivity";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const WIFI_INTERFACE_ENV: &str = "CONNECTIVITY_PLUGIN_WIFI_INTERFACE";
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 const BT_ADAPTER_ENV: &str = "CONNECTIVITY_PLUGIN_BT_ADAPTER";
 const PERMISSIONS: [&str; 2] = ["PERMISSION_WIFI", "PERMISSION_BLUETOOTH"];
 /// BlueZ updates Connected/Paired asynchronously after the call returns.
@@ -85,8 +90,23 @@ fn env_opt(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|s| !s.trim().is_empty())
 }
 
-#[tokio::main]
-async fn main() -> Result<(), VynkorError> {
+type Backends = (Result<Arc<dyn Nm>, String>, Result<Arc<dyn Bt>, String>);
+
+#[cfg(target_os = "macos")]
+async fn backends() -> Backends {
+    use connectivity_plugin::macos::{MacBluetooth, MacWifi};
+    let nm: Result<Arc<dyn Nm>, String> = match MacWifi::connect(env_opt(WIFI_INTERFACE_ENV)) {
+        Ok(nm) => Ok(Arc::new(nm)),
+        Err(e) => {
+            eprintln!("[{PLUGIN_ID}] no Wi-Fi, wifi_* disabled: {e}");
+            Err(e.to_string())
+        }
+    };
+    (nm, Ok(Arc::new(MacBluetooth)))
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn backends() -> Backends {
     let (nm, bt) = tokio::join!(
         DbusNm::connect(env_opt(WIFI_INTERFACE_ENV)),
         DbusBt::connect(env_opt(BT_ADAPTER_ENV)),
@@ -105,6 +125,12 @@ async fn main() -> Result<(), VynkorError> {
             Err(e.to_string())
         }
     };
+    (nm, bt)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), VynkorError> {
+    let (nm, bt) = backends().await;
     let client = VynkorClient::connect_from_env().await?;
     let jwt = std::env::var("VYN_JWT_TOKEN").unwrap_or_default();
     serve_concurrent(client, &jwt, Arc::new(App { nm, bt })).await?;

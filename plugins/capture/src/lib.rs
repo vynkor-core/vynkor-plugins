@@ -1,8 +1,10 @@
 //! `capture` plugin — screen capture (screenshot, video record) + local
 //! OCR for vynkor plugins. Every backend is a host binary spawned by argv,
-//! never a shell. See README.md for the full backend-chain table.
+//! never a shell, except text recognition on macOS, which is a system call. See README.md for the full backend-chain table.
 
 pub mod error;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod ocr;
 pub mod paths;
 pub mod portal;

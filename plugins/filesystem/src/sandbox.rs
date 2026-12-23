@@ -203,7 +203,8 @@ mod tests {
 
         let inner = sandbox.resolve(&dir.path().join("a/b.txt")).unwrap();
         assert!(!inner.is_root);
-        assert!(inner.path.starts_with(dir.path()));
+        // the temp dir is behind a symlink on macOS; results are canonical
+        assert!(inner.path.starts_with(dir.path().canonicalize().unwrap()));
     }
 
     #[test]

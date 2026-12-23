@@ -7,7 +7,8 @@
 //! through a command channel with a completion reply, so `hotkey_bind`
 //! fails honestly when the desktop denies a combo.
 //!
-//! Two backends behind identical actions/events:
+//! Three backends behind identical actions/events:
+//! - `carbon` — macOS hot keys (press/release, no permission needed);
 //! - `portal` — XDG GlobalShortcuts (Wayland-native, press/release);
 //! - `manual` — no OS integration; events come in via `hotkey_inject`
 //!   (compositor exec binds, tests, custom wiring).
@@ -29,6 +30,13 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "hotkey";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The backend that watches real keys: Carbon hot keys on macOS, the XDG
+/// GlobalShortcuts portal elsewhere.
+const NATIVE_BACKEND: &str = if cfg!(target_os = "macos") {
+    "carbon"
+} else {
+    "portal"
+};
 const ACTIONS: [&str; 5] = [
     "hotkey_bind",
     "hotkey_unbind",
@@ -96,6 +104,9 @@ async fn resolve_backend(choice: &str) -> Result<Option<portal::PortalHandle>, S
     if choice.trim().eq_ignore_ascii_case("manual") {
         return Ok(None);
     }
+    #[cfg(target_os = "macos")]
+    return Ok(hotkey_plugin::macos::take_handle());
+    #[cfg(not(target_os = "macos"))]
     match portal::connect().await {
         Ok(conn) => Ok(Some(portal::spawn_worker(conn, "hotkey"))),
         Err(e) => {
@@ -128,8 +139,11 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
         .map_err(VynkorError::Internal)?;
     let (backend_name, cmd_tx) = match &handle {
         Some(_) => {
-            println!("[{PLUGIN_ID}] XDG GlobalShortcuts backend active");
-            ("portal", Some(handle.as_ref().unwrap().cmd_tx.clone()))
+            println!("[{PLUGIN_ID}] {NATIVE_BACKEND} backend active");
+            (
+                NATIVE_BACKEND,
+                Some(handle.as_ref().unwrap().cmd_tx.clone()),
+            )
         }
         None => {
             println!("[{PLUGIN_ID}] manual backend (events via hotkey_inject)");
@@ -349,8 +363,30 @@ fn unix_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// macOS delivers shortcuts to the main thread, so the plugin itself moves to
+/// another one.
+#[cfg(target_os = "macos")]
+fn main() {
+    hotkey_plugin::macos::run_main_loop(|| {
+        let result = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| VynkorError::Internal(e.to_string()))
+            .and_then(|runtime| runtime.block_on(run()));
+        if let Err(e) = result {
+            eprintln!("[{PLUGIN_ID}] {e}");
+            std::process::exit(1);
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tokio::main]
 async fn main() -> Result<(), VynkorError> {
+    run().await
+}
+
+async fn run() -> Result<(), VynkorError> {
     let socket_path = std::env::var("VYN_SOCKET_PATH")
         .unwrap_or_else(|_| vynkor_wire::socket::default_socket_path());
     let secret = std::env::var("VYN_JWT_SECRET")
