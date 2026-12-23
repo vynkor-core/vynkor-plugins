@@ -57,6 +57,7 @@ esac
 [[ -z "$target" || -n "$dir" ]] || { echo "--target needs --dir" >&2; exit 2; }
 [[ -n "${VYNKOR_SIGNING_KEY:-}" || -f "$KEY_GPG" ]] || { echo "no encrypted key at $KEY_GPG" >&2; exit 1; }
 
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}"
 work="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/vynkor-sign.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 

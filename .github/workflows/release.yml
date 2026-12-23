@@ -189,6 +189,7 @@ jobs:
             echo "::warning::no signing key in the environment 'release'; run scripts/setup-ci-signing.sh, or sign by hand: scripts/sign-and-publish.sh --run $GITHUB_RUN_ID"
             exit 0
           fi
+          set -o pipefail # a failed upload must not hide behind tee
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           PATH="/usr/bin:$PATH" scripts/sign-and-publish.sh --dir "$RUNNER_TEMP/build" --push-branch | tee "$RUNNER_TEMP/log"
