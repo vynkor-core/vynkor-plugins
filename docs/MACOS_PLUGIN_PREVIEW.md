@@ -31,10 +31,15 @@ across active release channels.
 | Current Linux release | `registry.json` with `dist/` |
 
 Publish artifacts in the target prefix first and update that prefix's
-registry last. Archive URLs stay relative to each registry. Use the
-existing immutable archive and cache rules per target. The root release
-publisher assumes the Linux layout and must not be used for Mac artifacts
-as-is. The workflow neither signs nor publishes anything.
+registry last. Archive URLs stay relative to each registry. The workflow
+neither signs nor publishes anything. For each architecture, download its
+artifact and run, always with `--target` (without it the scripts write the
+Linux store):
+
+```sh
+scripts/sign-and-publish.sh --dir <artifact dir> --target macos/aarch64 --dry-run
+scripts/sign-and-publish.sh --dir <artifact dir> --target macos/aarch64
+```
 
 ## Scope
 

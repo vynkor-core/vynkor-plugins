@@ -9,7 +9,10 @@
 #   PUBLIC_BASE_URL    optional; when set, every registered archive_url is
 #                      fetched and sha256-verified after upload
 # Usage:
-#   scripts/publish-r2.sh [--dry-run] [--wipe]
+#   scripts/publish-r2.sh [--dry-run] [--wipe] [--target macos/aarch64|macos/x86_64]
+#
+# --target publishes a Mac store under its own prefix; without it this is the
+# Linux store at the root of the bucket.
 #
 # --wipe deletes every archive under dist/ in the bucket first: a clean store
 # where only what this dist/ holds (and registry.json lists) is left.
@@ -25,11 +28,18 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 DRY=""
 WIPE=""
-for a in "$@"; do
-    case "$a" in
-        --dry-run) DRY="--dry-run" ;;
-        --wipe) WIPE=1 ;;
-        *) echo "unknown option: $a" >&2; exit 2 ;;
+PREFIX=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run) DRY="--dry-run"; shift ;;
+        --wipe) WIPE=1; shift ;;
+        --target)
+            case "${2:-}" in
+                macos/aarch64|macos/x86_64) PREFIX="$2/" ;;
+                *) echo "unknown target: ${2:-}" >&2; exit 2 ;;
+            esac
+            shift 2 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
@@ -42,13 +52,13 @@ export RCLONE_CONFIG_R2_ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.co
 export RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
 
 rclone_copy() {
-    rclone copyto "$1" "R2:$R2_BUCKET/$2" \
+    rclone copyto "$1" "R2:$R2_BUCKET/$PREFIX$2" \
         --header "Cache-Control: $3" $DRY
 }
 
 if [[ -n "$WIPE" ]]; then
     echo "==> deleting old archives"
-    rclone purge "R2:$R2_BUCKET/dist" $DRY || echo "    (nothing to delete)"
+    rclone purge "R2:$R2_BUCKET/${PREFIX}dist" $DRY || echo "    (nothing to delete)"
 fi
 
 # 1. archives first — a registry entry must never point at a missing object;
@@ -74,9 +84,9 @@ rclone_copy "$REPO_ROOT/registry.json" "registry.json" "public, max-age=300"
 echo "==> published to s3://$R2_BUCKET ($(rclone size "R2:$R2_BUCKET" | tail -1))"
 
 # 4. self-check: every archive_url must serve bytes matching its sha256
-if [[ -n "${PUBLIC_BASE_URL:-}" ]]; then
+if [[ -n "${PUBLIC_BASE_URL:-}" && ! ( -n "$DRY" && -n "$PREFIX" ) ]]; then
     echo "==> verifying served bytes against registry sha256"
-    python3 - "$REPO_ROOT" "$PUBLIC_BASE_URL" <<'PYEOF'
+    python3 - "$REPO_ROOT" "${PUBLIC_BASE_URL%/}/$PREFIX" <<'PYEOF'
 import hashlib, json, sys, urllib.request
 root, base = sys.argv[1], sys.argv[2].rstrip("/")
 # cloudflare 403s the default Python-urllib user agent
