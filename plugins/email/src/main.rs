@@ -32,10 +32,9 @@ fn manifest() -> PluginManifest {
         // `secrets`: email resolves the SMTP password from the secrets vault
         // first (`secret_get`, gated by PERMISSION_SECRETS). T-19 requires
         // callers of a gated action to hold its permission too (matches
-        // plugin.json `permissions`; Manifest v2 per-action model). No
-        // PERMISSION_NETWORK — email opens its own SMTP socket, it does not
-        // call `network`'s `http_request`.
-        permissions: vec!["PERMISSION_SECRETS".into()],
+        // plugin.json `permissions`; Manifest v2 per-action model).
+        // `network`: email opens its own SMTP and IMAP connections.
+        permissions: vec!["PERMISSION_SECRETS".into(), "PERMISSION_NETWORK".into()],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
@@ -683,6 +682,18 @@ mod tests {
 mod manifest_specs_tests {
     use super::ACTIONS;
     use serde_json::Value;
+
+    // the sandbox opens the network only to a plugin whose manifest asks for it, and
+    // the person sees the request before installing
+    #[test]
+    fn the_manifest_admits_to_talking_to_mail_servers() {
+        let shipped: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let asked = shipped["permissions"].as_array().unwrap();
+        assert!(asked.iter().any(|p| p == "network"), "{asked:?}");
+        assert!(super::manifest()
+            .permissions
+            .contains(&"PERMISSION_NETWORK".to_string()));
+    }
 
     // Regression guard: an action that reaches the model with an empty
     // description gets dropped by the agent's embedding filter, and one
