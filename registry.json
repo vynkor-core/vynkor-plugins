@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-22"
+    "lastUpdated": "2026-12-23"
   },
   "revoked": [],
   "a11y": {
@@ -21,6 +21,13 @@
         "archive_url": "dist/a11y/versions/0.1.0/a11y-0.1.0.zip",
         "sha256": "ec286127591ea6e36d371092c9a48fe56eeac88cbdd8cd770a4d2173c645ab88",
         "signature": "a2f7fd326111c979a0d1f9daa245dd036cd1f1cd615d68e80905370e4869f3efc778dc67cbb3e064155c8bcd92a5f4bd4d8ac70934cca6a10265dfacba89a306",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/a11y/versions/0.1.1/a11y-0.1.1.zip",
+        "sha256": "4dd126bc86ff3a03f3a5ed747ab44f6a4497aab94c93f6041ff0c100d6420a94",
+        "signature": "c85c5b816d3996d39efd8cfb2b7518f1616f94dd63b727d190707a3c36c245437672e9eb1f1170a282cb7e334bb088805a9920a66dce2a58f6ba32acef962109",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -172,6 +179,16 @@
         "dependencies": {
           "database": ">=0.0.0"
         }
+      },
+      "0.2.3": {
+        "archive_url": "dist/automations/versions/0.2.3/automations-0.2.3.zip",
+        "sha256": "d207bd4f17d5fd0d7d34c3c2584e0ee81af690ac5e60f545e323be85aa436550",
+        "signature": "000b8751a478cf2004076ea0ab2e360262be98c3f55f574a91fb5b61bbb0124b8f1103fa75d403bce19847360689d300e8f16bc213a9909b2d51ccb9e371bf03",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -191,6 +208,13 @@
         "archive_url": "dist/browser/versions/0.1.0/browser-0.1.0.zip",
         "sha256": "e6b59083ab4ff7eaa06e21a735c5fcaef915fcdfe7407cc58f347bccfed1adc2",
         "signature": "dfd4de02162a98d14e544c1bae49f8aa02c756b6426cb48b3a32aec04c9f27d254c818b3327380e89d0916f6e3613484d3f8d92b859bd6b7d424f366c05e7d0e",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/browser/versions/0.1.1/browser-0.1.1.zip",
+        "sha256": "86ab42e8619564ff95ecf170a66954d0d8952a90dfc98f9d1d969046eb2b6a75",
+        "signature": "5a24100a04a83177bd81031b83aa3daca61b823d41b3e2924178d3c85f547b8221eab0a5587f56769f7c929b54ba3ddbd962bc3c33ab10152371dbdefb7d1c0d",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -245,6 +269,16 @@
         "dependencies": {
           "database": ">=0.0.0"
         }
+      },
+      "0.3.0": {
+        "archive_url": "dist/calendar/versions/0.3.0/calendar-0.3.0.zip",
+        "sha256": "d603cf9d3680fcf2915dcc9ad8fafa0dbad432b1e9dacb0db39e1f51085f7fa6",
+        "signature": "c59e1ef5451690dcfdcd3acd45641df8da23b344d1c9dd00eb29227478b72519715f1d90cba6c6ad1dd7f02fc9118ee4fe74fabdf86123a98d0fc282fd9f110f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -271,6 +305,13 @@
         "archive_url": "dist/capture/versions/0.1.1/capture-0.1.1.zip",
         "sha256": "30a827bfd2aad2b0047b88b638f687c44db146442a31d85e6f5cd1785d2a3c54",
         "signature": "cd379a28453b3b879c93a504864a2864940b524650b4ba8c5bee324e54ae7bd88d1a77d4e310af882edf15526bf3514595d83da6a7a03c36d1288ab66c8b6702",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/capture/versions/0.1.2/capture-0.1.2.zip",
+        "sha256": "4e586ce00dfb4bf0d3dd9bf935ea1d42d8f7bb5cfd3f3829a7d5b5b2363084b3",
+        "signature": "38a6031dc10c7257aa54269a01eb218df04086fbb8e0f43e68077ff75845e2c24a354756ab1fce689a4c17f475d6d54bb95731e891e85dd6e8ab2bbe88edb70f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -380,6 +421,17 @@
           "sync": ">=0.0.0",
           "network": ">=0.0.0"
         }
+      },
+      "0.1.3": {
+        "archive_url": "dist/cloud-sync/versions/0.1.3/cloud-sync-0.1.3.zip",
+        "sha256": "f84c5fef82530ea174724d364948477bb0278b49859d88e62455afd736bd19bf",
+        "signature": "f02749d3b54ec43f6524a87c7c5275b92279536537cb51bfc714a8e381a1e223edb7b906baad8181798e4e61bda58a94be284e0f19b54f7a63cb9e9526a6fe03",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "sync": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -402,6 +454,13 @@
         "archive_url": "dist/connectivity/versions/0.1.0/connectivity-0.1.0.zip",
         "sha256": "a1620e1bfe57ea535f7ca17e801d9037e0931504fe585d1fc4f9b5fb1684ee7c",
         "signature": "708dd70f11e3ff5cae0dcd8d7c8aa644cf892cabee3790789e92ce9e7fcc2d839c0e9e1677906972737557876f4c8407ff6653fb6361e6361375c32857c4a309",
+        "min_kernel_version": "0.1.4",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/connectivity/versions/0.1.1/connectivity-0.1.1.zip",
+        "sha256": "d46ea12c01fd6ae83eec5253106037958ce4311c0019e2dfb9fe30d331ee34a6",
+        "signature": "6d6e3f1797fe4f0ce84b79d03791a4ea76ebb01e5e159027e47986ad150465613519c90001229ff9857cbf5b3286e27f73e57e6534bcc959d805709a331b4a0b",
         "min_kernel_version": "0.1.4",
         "max_kernel_version": "*"
       }
@@ -654,6 +713,13 @@
         "signature": "3eccc05e525edc81a468bb7246a8d474898d27a42e0a74c5e41be1fd49cc56dc89093dc43406e59c56c243f054cddab24af83786afceab737c6145aa2cf51f0c",
         "min_kernel_version": "0.1.3",
         "max_kernel_version": "*"
+      },
+      "0.1.5": {
+        "archive_url": "dist/home/versions/0.1.5/home-0.1.5.zip",
+        "sha256": "084d0b1f47f0a9f6488e9c4de353e767c545d4a3b6fbf6711c0bc5f4eceffda2",
+        "signature": "c31008e8bd5d5b36adef6d3de1ff940888585adcac3889ed69682a352509a38a9cd1e9403dd62a95b011a334b3d605d4be6f3fe2bb97fe4fa8bc10481a911e03",
+        "min_kernel_version": "0.1.3",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -680,6 +746,13 @@
         "archive_url": "dist/hotkey/versions/0.1.1/hotkey-0.1.1.zip",
         "sha256": "110b9a25e28ad2019f155cab1cff763d2a4c48d953a7996b9dcc6deea9c1f672",
         "signature": "4b8e33211ef15eeb37aac557f27b144487c83c9ed6167a120dd5a6585545ca2119952f8c969a710314e1aa6e13bfea5eb6562f930d830ade008075c77ba7ce0b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/hotkey/versions/0.1.2/hotkey-0.1.2.zip",
+        "sha256": "226f6d77eaf7c66e1c03ca440b26bbbb75e8cc8e06ddf605ae0e0469b4f0a93a",
+        "signature": "7bdf078546b3312b9baf722136896ab515e833c17257ab9085927163bc2f4816b136ade6bad37b965f1631bd9764b338f101a460379a2c20eb3b4409d097ec09",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -737,6 +810,13 @@
         "archive_url": "dist/input/versions/0.1.0/input-0.1.0.zip",
         "sha256": "82f6a43a6991eb48a4608f143890864b181bf01b0d704129b0f86b4c49320bcf",
         "signature": "1c97b7e2c6331f74158eb8869f9d38fd7f866c920aa9102d796a5c0746078f7e07eb1843ba75046fec48dda59b613d7947e33eaa95749fec278be23e83347f0e",
+        "min_kernel_version": "0.1.4",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/input/versions/0.1.1/input-0.1.1.zip",
+        "sha256": "e1b3721446938df5bdb3aed340efd00f5a8b79090509b91c229fbf61fe105169",
+        "signature": "59b4b27e9023d83a04414d0b15b6dc559cc17ce69a0486c945ac5c0277d9bb4bd74ef53ca1cd6cf6233803617c24a75b3aa611a829205b17c45902506483360b",
         "min_kernel_version": "0.1.4",
         "max_kernel_version": "*"
       }
@@ -837,6 +917,13 @@
         "signature": "b7f431aaa6daec3ae1ed9221c651eb96ff521d943ece1cfb2eec731aebc7571cdf6614c08f1fc9283ba8dc1ed9a17194e6147cc5f5f70e6a0975ac6c4a2a6c0b",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/media/versions/0.1.2/media-0.1.2.zip",
+        "sha256": "a09d624f2aac09c512070998dcaf6caaa3320c43e0e2f09afb98e63060cb7253",
+        "signature": "a38de872fb3cb078c7f123b80f6df66c014f1e5ab3073f6b02702443d0e1caedc0ff747e31db64e253a02e7bd928340e0853f87c76b209c90449025bbd969a0a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -867,6 +954,16 @@
         "dependencies": {
           "database": ">=0.0.0"
         }
+      },
+      "0.1.2": {
+        "archive_url": "dist/metrics/versions/0.1.2/metrics-0.1.2.zip",
+        "sha256": "3d8a0927f5258f4b0029d6ff316e9eb4f8d4e0ef4b58fcfc927fc94b8d58358b",
+        "signature": "58c565e7a86da845f05cdbe61c9cf3d1f916718efde1e66184eaf092d29021b46c50ac442f20425ce86c5f5b252140dd13fb8c99b1363eb54979aa8fbb2cfb07",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -886,6 +983,13 @@
         "archive_url": "dist/mic/versions/0.1.0/mic-0.1.0.zip",
         "sha256": "e03a33ee9b1dd2d0ca6baec63dbc7ef9562315914b3a2a40239ed9c99467064c",
         "signature": "ba5bdc2cd5f998865ef1b2c206086a3cec3c23b37dba18151b3e1f1482390a313963a1766824d3517a4d57cfe92a8b04640280e9bf2031c6703d3ddf11f48b08",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/mic/versions/0.1.1/mic-0.1.1.zip",
+        "sha256": "468baa66516c2de92c9cc0ed664703c4297b50bee264a70681093461ca8dd557",
+        "signature": "1a5ee60a27cacdafca6334fe4572433dfc27f3b46cd788e4aa4b609a73c8debce725bf2c7c8f92cfb05b5a48b0d3f7d99d186c10d8099525302bc78398434b02",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -921,6 +1025,13 @@
         "archive_url": "dist/mqtt/versions/0.2.2/mqtt-0.2.2.zip",
         "sha256": "bfe6e9a88470aef7cf00e65a9cf5b04458211593df645cf559fb14bf68caefb6",
         "signature": "c8d8015975181a86d36c3fa35aad6e4c4c389016c276065e1d777c4205e594d0e807738f4c405280be397ccb9caa207741f3b7983339b38336843fda59651e01",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.3": {
+        "archive_url": "dist/mqtt/versions/0.2.3/mqtt-0.2.3.zip",
+        "sha256": "d251764128f98acfc51c3232ade504f8d9ec198d00bec610a3cdbe11ceb90de3",
+        "signature": "b9d9aaf24c72abe8b57b1fbcb35cdfa26823632b47f41b6ef663847f21888bc74fcfc34f67579e1003ab6a62aa3c92e15cfd3dec51496520a7a267313de7a001",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1043,6 +1154,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.4": {
+        "archive_url": "dist/notify/versions/0.1.4/notify-0.1.4.zip",
+        "sha256": "eee9b34404798091d3db52790470ba3830fbe203dfc26de3cbe14db81da280b3",
+        "signature": "9a7a20fe499c65de0fbc805665401f9b5e9e065a96008a28d82e75900ebc67cd797248404274fb56d1b11d4403fe550d1bea8baf3c664f9e920aa2eb2ac66609",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -1063,6 +1184,13 @@
         "archive_url": "dist/presence/versions/0.1.1/presence-0.1.1.zip",
         "sha256": "a35b0c74a38941f3c9d4c748d6af3a0557855040a31d60d6a7db090c5b9eb338",
         "signature": "0595eda7631a910eae26468bb8b8ac7ec4cf8a289885a5cb453a3810ad5ef0771cbcb2ff386e27bd4be24e6f3b79a19aec4a8081208674373bd2042edf96660f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/presence/versions/0.1.2/presence-0.1.2.zip",
+        "sha256": "eccc45246d7a9231a91cfb9e46a8bf52070924764ee0d92b19421f66b26ea5ae",
+        "signature": "27c35abc515d34aa86b00baae60cf09b5d1b27c0ce91dd8e440e874838fb62dceaa87923f19d44a736fe82df9833f57569c14b5af7ed9f306e712ac97327d40c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1091,6 +1219,17 @@
         "archive_url": "dist/rss/versions/0.1.1/rss-0.1.1.zip",
         "sha256": "50f0ccb39b4ea6625a6abb29e27f8898659884a5675dba26a84257aa6bddf110",
         "signature": "7d1614c2636b92e5d7855a5e413e35ae1c4396d2abaf0747cb466757419b3f87d21a17eaef5550ab88ffaa67876c48405e1202ca883d4f89e493645ac10a580f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.2": {
+        "archive_url": "dist/rss/versions/0.1.2/rss-0.1.2.zip",
+        "sha256": "2960640d6682ae793d0f231f2d6489dee3cb75ebcf17ace9bd79b233746da819",
+        "signature": "4ac2fe00766b6a670208ce6cae23d1485417dce934f3e870a11c33b96f6de23b6697b741c2f1d705febc6c8d806ebd9e5a46d7497d76037a3e94ffcc828bc901",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1231,6 +1370,13 @@
         "archive_url": "dist/sound/versions/0.1.1/sound-0.1.1.zip",
         "sha256": "32006ecd2e24eff4fee2e1a30ffff6d9fd3f5b79b78615f0f7da525f4a1c77e3",
         "signature": "fe907ecd9db187b427385fbfd75aae6e87e33eba14c37a6b925df6e6bc5dcb9bf45c3c94793939d052e887c9c5a13bd9c181373c75df734cefd9cbe5373c3201",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/sound/versions/0.1.2/sound-0.1.2.zip",
+        "sha256": "2573cee506a159711857080a5479b831e0bfc503cd9460aa0d19f88d05026c51",
+        "signature": "7ba3c4e3b6e8dc2a986c34b8f48152fb3f88709a4eb648014a7790d2d8dabeb37efa52cb367669b3f4639c84eed8efe34c393b8aa8c29132c9a468e508812007",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1450,6 +1596,13 @@
         "signature": "dac34efe0778537a258cb536b680a2c3dc0f15ccd35de2e4f3958e08814fb9d0e4287d7f2a5f0523a6057fdd64414ad0b1414a01c3881f21cc52a8d69fa02f05",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.3": {
+        "archive_url": "dist/system/versions/0.1.3/system-0.1.3.zip",
+        "sha256": "99bcd0f51c4ea63c32b268c676a4aa5d845170a095ddf5c8198a5326cda75c72",
+        "signature": "bc94d257139470f4c18bb1fe8d1e8d70fd0ff9f2cd9cec87f0beb2e77070d917697539cbd5af66bb174c4b443f4b9aef583748bb870d54bb991e43668441ba0a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1475,6 +1628,16 @@
         "archive_url": "dist/tasks/versions/0.1.1/tasks-0.1.1.zip",
         "sha256": "9a8623b7979f654ca96f9f0d0d0055984ac5c44ef4dc3a1186500fc3fe6cb9d8",
         "signature": "e8ba120565ddb4315dc7ee38bf20fbc53d4f3d6ad46cf1f9e5ae6e5be32ad1f8ff39d246527e7459e4197ee918e70a97785ed11b4ef7afa81a5c8b938ba35f0a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      },
+      "0.1.2": {
+        "archive_url": "dist/tasks/versions/0.1.2/tasks-0.1.2.zip",
+        "sha256": "e467a3058ebb1dfcf2094ca3e5d5b3608290a178f135434221981c94489726fe",
+        "signature": "2d14806a4d7a692c7beda76bb824b1701f58b6465e18ecd1d9363e22c9b2a601fcd49c96ee10e2b12266d7fc9185ed9bb7e115f8a058956ecdb35cb8ac34810f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1513,6 +1676,13 @@
         "archive_url": "dist/telegram/versions/0.1.3/telegram-0.1.3.zip",
         "sha256": "a1483250bf073351b9e394b3b34931ddafa14a08597a048e5cb2e7e6185ebd66",
         "signature": "4168eaf2f00d231c2db39912227b21a2c3cf97e3466151705a1674943d9d6648cbdde560c366030db85158f74395f793aedc5685a82724dbc3ce220f48806507",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/telegram/versions/0.1.4/telegram-0.1.4.zip",
+        "sha256": "5c02e48ec02608ff20a8c833f5140f79fca1eb2905fb9f72163e77286b433c25",
+        "signature": "d4f59c3ebb99790ad2a4af627e1d51996e2503ed65186567cf6f0cc05c7c8c5deff5d8d8fd8d1f9fee85cd830309b471760d50a2a21473eeb48d0bc0c37f0e09",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1655,6 +1825,17 @@
           "database": ">=0.0.0",
           "network": ">=0.0.0"
         }
+      },
+      "0.1.2": {
+        "archive_url": "dist/uptime/versions/0.1.2/uptime-0.1.2.zip",
+        "sha256": "d12d6fd26bd9fe499be344cfc075364dee88e6850242182ded8527ea51a07b2d",
+        "signature": "efd89269b6340822ca029e55a78fcaf08f54fda6529449049385460c30838cd15c2c23dd0d31299309c8de70b981fd83c84bc68b909a015c4d94a640782bd508",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -1744,6 +1925,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.3": {
+        "archive_url": "dist/weather/versions/0.1.3/weather-0.1.3.zip",
+        "sha256": "cdb0716d964288d409fe9143eb9550f5312b00ac285c23b1eefd275a0e34203a",
+        "signature": "b79290feff531a544fb7140f2607ed0bf84f49958aae5b8992729c49ac2c5def1a36a13fa0c6935102bbfbd86aee326feeb214293a67a5e7be9d390c98268204",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -1763,6 +1954,13 @@
         "archive_url": "dist/window/versions/0.1.0/window-0.1.0.zip",
         "sha256": "36188b8f9ef75f8164072462a24f095cee0320047fb555922f98175a626702ee",
         "signature": "d96f2d590564c048aaf1679f0f0693e3b059acf2df7c8431d1534987ee0181b13bf3bbb8f54237d15079cbbf9b42d929ca33e6b3c2d5f1d5647302fc03d1f40b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/window/versions/0.1.1/window-0.1.1.zip",
+        "sha256": "7ae60798c44ba2de6d41d4bb4d7ebd3837d5f5a20ae7c75247688640083331d1",
+        "signature": "37093ca6a0fbb6d82cd77e83a45eae0095c8a7f032246eebe1ec67450fa13d3ea4578257234145301b56a8da724cbb82a64eea0016bd81315435adc196faef06",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
