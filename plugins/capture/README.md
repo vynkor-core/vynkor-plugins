@@ -71,3 +71,6 @@ Screenshots and `.mov` recordings use `screencapture`, text recognition uses
 Apple's Vision framework; all of it is part of macOS. Needs the Screen
 Recording permission for Vynkor: `capture_status` reports it as
 `screen_permission`. macOS applies a new permission after Vynkor restarts.
+
+Right after a boot the first recording can take up to ten seconds to start.
+Stopping it earlier gives an error and no file; later recordings start at once.

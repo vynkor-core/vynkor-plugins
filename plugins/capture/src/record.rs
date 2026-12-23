@@ -199,11 +199,11 @@ async fn finish(mut active: ActiveRecording) -> Result<Value, CaptureError> {
     }
     active.process.start_kill();
 
-    // a Linux recorder that failed leaves its own traces; screencapture says
-    // nothing at all
+    // screencapture says nothing when it fails. Right after a boot macOS needs
+    // up to ten seconds to start recording; a stop before that leaves no file
     if active.path.extension().is_some_and(|e| e == "mov") && !active.path.exists() {
         return Err(CaptureError::Backend(
-            "screencapture wrote no recording".into(),
+            "macOS had not started recording yet; record again, a little longer".into(),
         ));
     }
     let duration_ms = active.started_at.elapsed().as_millis() as u64;
