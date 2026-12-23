@@ -3,7 +3,7 @@
 
 use crate::inbox::{self, Inbox};
 use crate::providers::{self, ProviderKind};
-use crate::request::{IdParams, ListParams, NotifyParams};
+use crate::request::{FeedParams, IdParams, ListParams, NotifyParams};
 use vynkor_sdk::VynkorClient;
 
 /// `notify_send`: parse + validate the request, resolve the provider kind,
@@ -145,6 +145,25 @@ pub fn handle_notify_list(params_json: &[u8]) -> Result<Vec<u8>, String> {
 fn list_response_json(inbox: &Inbox, include_read: bool) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&serde_json::json!({ "notifications": inbox.list(include_read) }))
         .map_err(|e| format!("failed to encode response: {e}"))
+}
+
+/// `notify_feed`: what was shown on this host since the caller last asked, for
+/// the user's other devices. They hold no `PERMISSION_NOTIFY`, so this action
+/// needs none and can only read.
+pub fn handle_notify_feed(params_json: &[u8]) -> Result<Vec<u8>, String> {
+    let params = FeedParams::parse(params_json)?;
+    let feed = Inbox::open()?.feed(&params.after);
+    serde_json::to_vec(&serde_json::json!({
+        "cursor": feed.cursor,
+        "more": feed.more,
+        "notifications": feed.entries.iter().map(|e| serde_json::json!({
+            "id": e.id,
+            "created_at_ms": e.created_at_ms,
+            "title": e.title,
+            "message": e.message,
+        })).collect::<Vec<_>>(),
+    }))
+    .map_err(|e| format!("failed to encode response: {e}"))
 }
 
 /// `notify_mark_read`: mark one stored notification read.

@@ -60,6 +60,20 @@ fn default_provider() -> String {
     .to_owned()
 }
 
+/// Parameters for a `notify_feed` action.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FeedParams {
+    /// The `cursor` of the previous answer. Empty: only where the feed stands.
+    #[serde(default)]
+    pub after: String,
+}
+
+impl FeedParams {
+    pub fn parse(params_json: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(params_json).map_err(|e| format!("invalid request JSON: {e}"))
+    }
+}
+
 /// Parameters for a `notify_list` action.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListParams {
