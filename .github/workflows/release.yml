@@ -1,11 +1,15 @@
-# Plugin release builds (FND-06): CI builds and packages, the maintainer
-# signs and publishes. No signing key or store credentials live in GitHub.
+# Plugin releases (FND-06): one job builds and packages, another signs and
+# publishes.
 #
-#   one plugin:   git tag agent-v0.1.1 && git push origin agent-v0.1.1
-#   many or all:  gh workflow run release.yml -f plugins="agent ai"
+#   some or all:  gh workflow run release.yml -f plugins="agent ai"
 #                 gh workflow run release.yml                          # every plugin
-#   then, on the maintainer machine:
-#                 scripts/sign-and-publish.sh --run <run id>
+#   build only:   git tag agent-v0.1.1 && git push origin agent-v0.1.1
+#                 then scripts/sign-and-publish.sh --run <run id>
+#
+# The key and the store credentials are secrets of the environment `release`,
+# which only runs of develop may use (scripts/setup-ci-signing.sh). The build
+# job runs the code of every dependency and gets none of them. A tag can point
+# at any commit, and wipe=true deletes the store: both are signed by hand.
 #
 # A tag MUST be <slug>-v<semver>, <slug> a directory under plugins/ whose
 # manifest version is <semver>. Display metadata comes from
@@ -15,7 +19,7 @@
 # with wipe=true) and adds the new versions with empty signatures. The
 # artifact release-<run id> holds registry.json, dist/ and release-info.json;
 # sign-and-publish.sh checks it against the live registry, signs the new
-# entries, uploads to R2 and opens the registry PR.
+# entries, uploads to R2 and pushes the branch for the registry PR.
 #
 # Builds run on ubuntu-22.04: a binary needs a glibc at least as new as the
 # one it was built against, so an old one starts on more systems.
@@ -153,3 +157,39 @@ jobs:
             "$vd/$SLUGS-$VERSION.zip" "$vd/$SLUGS-$VERSION-src.zip" \
             "$vd/checksum.sha256"
           echo "::notice::sign and publish: scripts/sign-and-publish.sh --run $GITHUB_RUN_ID"
+
+  publish:
+    name: Sign and publish
+    needs: release
+    if: github.ref == 'refs/heads/develop' && !inputs.wipe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    steps:
+      # pinned by commit: these run next to the signing key
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ github.run_id }}
+          path: ${{ runner.temp }}/build
+
+      # from the distribution, not from PyPI, for the same reason
+      - name: Install the signer's tools
+        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends python3-cryptography rclone jq
+
+      - name: Sign, publish and push the registry branch
+        env:
+          VYNKOR_SIGNING_KEY: ${{ secrets.VYNKOR_SIGNING_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [[ -z "$VYNKOR_SIGNING_KEY" ]]; then
+            echo "::warning::no signing key in the environment 'release'; run scripts/setup-ci-signing.sh, or sign by hand: scripts/sign-and-publish.sh --run $GITHUB_RUN_ID"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          PATH="/usr/bin:$PATH" scripts/sign-and-publish.sh --dir "$RUNNER_TEMP/build" --push-branch | tee "$RUNNER_TEMP/log"
+          grep '^==> open the PR' "$RUNNER_TEMP/log" >> "$GITHUB_STEP_SUMMARY"
