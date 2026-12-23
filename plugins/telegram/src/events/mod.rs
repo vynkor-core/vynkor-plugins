@@ -1,5 +1,5 @@
-use grammers_client::client::UpdatesConfiguration;
-use grammers_client::Update;
+use grammers_client::sender::UpdatesConfiguration;
+use grammers_client::update::Update;
 use tokio::sync::mpsc;
 
 use crate::EventToPublish;
@@ -18,16 +18,19 @@ const MAX_CONSECUTIVE_ERRORS: u32 = 20;
 
 pub fn spawn_live_listener(
     client: grammers_client::Client,
-    updates_rx: tokio::sync::mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>,
+    updates_rx: tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>,
     event_tx: mpsc::Sender<EventToPublish>,
 ) {
     tokio::spawn(async move {
-        let config = UpdatesConfiguration {
-            catch_up: true,
-            update_queue_limit: Some(100),
-        };
+        let config = UpdatesConfiguration { catch_up: true };
 
-        let mut stream = client.stream_updates(updates_rx, config);
+        let mut stream = match client.stream_updates(updates_rx, config).await {
+            Ok(stream) => stream,
+            Err(e) => {
+                tracing::error!("cannot read the update state from the session file, exiting for a clean supervisor restart: {e}");
+                std::process::exit(1);
+            }
+        };
         let mut backoff = RETRY_BACKOFF_BASE;
         let mut consecutive_errors: u32 = 0;
 
@@ -41,7 +44,13 @@ pub fn spawn_live_listener(
                 Ok(update) => {
                     backoff = RETRY_BACKOFF_BASE;
                     consecutive_errors = 0;
-                    handle_update(&client, update, &event_tx).await;
+                    // the library no longer saves its position on drop: without
+                    // this, a restart would publish the same messages again
+                    if handle_update(update, &event_tx).await {
+                        if let Err(e) = stream.sync_update_state().await {
+                            tracing::warn!("cannot save the update state: {e}");
+                        }
+                    }
                 }
                 Err(e) => {
                     consecutive_errors += 1;
@@ -64,23 +73,20 @@ pub fn spawn_live_listener(
     });
 }
 
-async fn handle_update(
-    _client: &grammers_client::Client,
-    update: Update,
-    event_tx: &mpsc::Sender<EventToPublish>,
-) {
+/// `true` when the update was a new message that went out as an event.
+async fn handle_update(update: Update, event_tx: &mpsc::Sender<EventToPublish>) -> bool {
     let message = match update {
         Update::NewMessage(m) => m,
-        _ => return,
+        _ => return false,
     };
     if message.outgoing() {
-        return;
+        return false;
     }
 
         let peer_str = message
             .peer()
             .map(crate::peer_to_string)
-            .unwrap_or_else(|_| {
+            .unwrap_or_else(|| {
                 message
                     .sender()
                     .map(crate::peer_to_string)
@@ -93,33 +99,34 @@ async fn handle_update(
             .unwrap_or_else(|| peer_str.clone());
 
         let media_type = message.media().map(|m| match m {
-            grammers_client::types::Media::Contact(_) => "contact",
-            grammers_client::types::Media::Document(_) => "document",
-            grammers_client::types::Media::Geo(_) => "geo",
-            grammers_client::types::Media::Photo(_) => "photo",
-            grammers_client::types::Media::Poll(_) => "poll",
-            grammers_client::types::Media::Sticker(_) => "sticker",
-            grammers_client::types::Media::Venue(_) => "venue",
-            grammers_client::types::Media::WebPage(_) => "webpage",
+            grammers_client::media::Media::Contact(_) => "contact",
+            grammers_client::media::Media::Document(_) => "document",
+            grammers_client::media::Media::Geo(_) => "geo",
+            grammers_client::media::Media::Photo(_) => "photo",
+            grammers_client::media::Media::Poll(_) => "poll",
+            grammers_client::media::Media::Sticker(_) => "sticker",
+            grammers_client::media::Media::Venue(_) => "venue",
+            grammers_client::media::Media::WebPage(_) => "webpage",
             _ => "unknown",
         }).unwrap_or("none");
         let has_media = message.media().is_some();
-        let is_voice = matches!(message.media(), Some(grammers_client::types::Media::Document(_)));
+        let is_voice = matches!(message.media(), Some(grammers_client::media::Media::Document(_)));
         let payload = serde_json::json!({
             "message_id": message.id(),
             "peer": peer_str,
             "sender": sender_str,
             "text": message.text(),
-            "date": message.date().to_rfc3339(),
+            "date": crate::rfc3339(message.date().as_second()),
             "has_media": has_media,
             "media_type": media_type,
             "is_voice_guess": is_voice,
         });
 
-        let _ = event_tx
+        event_tx
             .send(EventToPublish {
                 event_type: "new_message".into(),
                 payload,
             })
-            .await;
+            .await
+            .is_ok()
 }

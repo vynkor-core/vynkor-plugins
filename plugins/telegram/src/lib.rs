@@ -145,7 +145,7 @@ impl Config {
 
     pub async fn connect_all(
         &mut self,
-    ) -> Result<Vec<tokio::sync::mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>>, String>
+    ) -> Result<Vec<tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>>, String>
     {
         if self.accounts.is_empty() {
             return Ok(Vec::new());
@@ -360,8 +360,8 @@ async fn handle_get_history(config: &Config, params: &Value) -> Result<HandleRes
     while let Some(msg) = messages.next().await.map_err(|e| format!("message iter: {e}"))? {
         total += 1;
         let media_type = msg.media().map(|m| match m {
-            grammers_client::types::Media::Contact(_) => "contact",
-            grammers_client::types::Media::Document(doc) => {
+            grammers_client::media::Media::Contact(_) => "contact",
+            grammers_client::media::Media::Document(doc) => {
                 let mime = doc.mime_type().unwrap_or("");
                 if mime == "audio/ogg" {
                     "voice"
@@ -375,18 +375,18 @@ async fn handle_get_history(config: &Config, params: &Value) -> Result<HandleRes
                     "document"
                 }
             }
-            grammers_client::types::Media::Geo(_) => "geo",
-            grammers_client::types::Media::Photo(_) => "photo",
-            grammers_client::types::Media::Poll(_) => "poll",
-            grammers_client::types::Media::Sticker(_) => "sticker",
-            grammers_client::types::Media::Venue(_) => "venue",
-            grammers_client::types::Media::WebPage(_) => "webpage",
+            grammers_client::media::Media::Geo(_) => "geo",
+            grammers_client::media::Media::Photo(_) => "photo",
+            grammers_client::media::Media::Poll(_) => "poll",
+            grammers_client::media::Media::Sticker(_) => "sticker",
+            grammers_client::media::Media::Venue(_) => "venue",
+            grammers_client::media::Media::WebPage(_) => "webpage",
             _ => "unknown",
         }).unwrap_or("none");
         result.push(serde_json::json!({
             "id": msg.id(),
             "text": msg.text(),
-            "date": msg.date().to_rfc3339(),
+            "date": rfc3339(msg.date().as_second()),
             "outgoing": msg.outgoing(),
             "has_media": msg.media().is_some(),
             "media_type": media_type,
@@ -415,8 +415,8 @@ async fn handle_get_message(config: &Config, params: &Value) -> Result<HandleRes
     while let Some(msg) = messages.next().await.map_err(|e| format!("message iter: {e}"))? {
         if msg.id() == id as i32 {
             let media_type = msg.media().map(|m| match m {
-                grammers_client::types::Media::Contact(_) => "contact",
-                grammers_client::types::Media::Document(doc) => {
+                grammers_client::media::Media::Contact(_) => "contact",
+                grammers_client::media::Media::Document(doc) => {
                     let mime = doc.mime_type().unwrap_or("");
                     if mime == "audio/ogg" {
                         "voice"
@@ -430,12 +430,12 @@ async fn handle_get_message(config: &Config, params: &Value) -> Result<HandleRes
                         "document"
                     }
                 }
-                grammers_client::types::Media::Geo(_) => "geo",
-                grammers_client::types::Media::Photo(_) => "photo",
-                grammers_client::types::Media::Poll(_) => "poll",
-                grammers_client::types::Media::Sticker(_) => "sticker",
-                grammers_client::types::Media::Venue(_) => "venue",
-                grammers_client::types::Media::WebPage(_) => "webpage",
+                grammers_client::media::Media::Geo(_) => "geo",
+                grammers_client::media::Media::Photo(_) => "photo",
+                grammers_client::media::Media::Poll(_) => "poll",
+                grammers_client::media::Media::Sticker(_) => "sticker",
+                grammers_client::media::Media::Venue(_) => "venue",
+                grammers_client::media::Media::WebPage(_) => "webpage",
                 _ => "unknown",
             }).unwrap_or("none");
             return Ok(HandleResult {
@@ -444,7 +444,7 @@ async fn handle_get_message(config: &Config, params: &Value) -> Result<HandleRes
                     "message": {
                         "id": msg.id(),
                         "text": msg.text(),
-                        "date": msg.date().to_rfc3339(),
+                        "date": rfc3339(msg.date().as_second()),
                         "outgoing": msg.outgoing(),
                         "has_media": msg.media().is_some(),
                         "media_type": media_type,
@@ -481,7 +481,7 @@ async fn handle_search(config: &Config, params: &Value) -> Result<HandleResult, 
             "id": msg.id(),
             "text": msg.text(),
             "chat": chat_name,
-            "date": msg.date().to_rfc3339(),
+            "date": rfc3339(msg.date().as_second()),
         }));
     }
 
@@ -522,7 +522,7 @@ async fn handle_send_message(config: &Config, params: &Value) -> Result<HandleRe
 
     let reply_to = params.get("reply_to").and_then(|v| v.as_u64()).map(|id| id as i32);
 
-    let mut msg = grammers_client::types::InputMessage::default().text(text);
+    let mut msg = grammers_client::message::InputMessage::default().text(text);
     if let Some(reply_id) = reply_to {
         msg = msg.reply_to(Some(reply_id));
     }
@@ -724,7 +724,7 @@ async fn handle_upload_media(config: &Config, params: &Value) -> Result<HandleRe
         .await
         .map_err(|e| format!("upload failed: {e}"))?;
 
-    let msg = grammers_client::types::InputMessage::default()
+    let msg = grammers_client::message::InputMessage::default()
         .text(caption)
         .photo(uploaded);
 
@@ -927,9 +927,9 @@ async fn handle_send_voice(config: &Config, params: &Value) -> Result<HandleResu
         .await
         .map_err(|e| format!("upload failed: {e}"))?;
 
-    let msg = grammers_client::types::InputMessage::default()
+    let msg = grammers_client::message::InputMessage::default()
         .document(uploaded)
-        .attribute(grammers_client::types::Attribute::Voice {
+        .attribute(grammers_client::media::Attribute::Voice {
             duration: std::time::Duration::ZERO,
             waveform: Some(Vec::new()),
         });
@@ -963,7 +963,7 @@ async fn handle_send_sticker(config: &Config, params: &Value) -> Result<HandleRe
         .await
         .map_err(|e| format!("upload failed: {e}"))?;
 
-    let msg = grammers_client::types::InputMessage::default().document(uploaded);
+    let msg = grammers_client::message::InputMessage::default().document(uploaded);
 
     let sent = client
         .send_message(peer, msg)
@@ -998,7 +998,7 @@ async fn handle_send_animation(config: &Config, params: &Value) -> Result<Handle
         .await
         .map_err(|e| format!("upload failed: {e}"))?;
 
-    let msg = grammers_client::types::InputMessage::default()
+    let msg = grammers_client::message::InputMessage::default()
         .text(caption)
         .document(uploaded);
 
@@ -1089,7 +1089,7 @@ async fn handle_list_contacts(config: &Config, params: &Value) -> Result<HandleR
     for dialog in dialogs.iter() {
         let peer = dialog.peer();
         let user = match peer {
-            grammers_client::types::Peer::User(u) => u,
+            grammers_client::peer::Peer::User(u) => u,
             _ => continue,
         };
         if !user.contact() && query.is_none() {
@@ -1203,7 +1203,7 @@ async fn handle_list_unread(config: &Config, params: &Value) -> Result<HandleRes
             } else {
                 (unread_count as usize).min(20)
             };
-            let peer_ref: grammers_session::defs::PeerRef = peer.into();
+            let peer_ref = peer_ref(peer).await?;
             let mut iter = client.iter_messages(peer_ref).limit(fetch);
             let mut msgs = Vec::new();
             while let Some(msg) = iter.next().await.map_err(|e| format!("message iter: {e}"))? {
@@ -1213,7 +1213,7 @@ async fn handle_list_unread(config: &Config, params: &Value) -> Result<HandleRes
                 msgs.push(serde_json::json!({
                     "id": msg.id(),
                     "text": msg.text(),
-                    "date": msg.date().to_rfc3339(),
+                    "date": rfc3339(msg.date().as_second()),
                     "outgoing": msg.outgoing(),
                     "sender": msg.sender().map(peer_to_string).unwrap_or_default(),
                 }));
@@ -1260,8 +1260,8 @@ async fn handle_mark_read(config: &Config, params: &Value) -> Result<HandleResul
     if let Some(peer_str) = peer_str {
         let peer = resolve_peer(&client, peer_str).await?;
         if max_id != 0 {
-            use grammers_client::grammers_tl_types as tl;
-            use grammers_session::defs::PeerKind;
+            use grammers_client::tl as tl;
+            use grammers_session::types::PeerKind;
             if peer.id.kind() == PeerKind::Channel {
                 client
                     .invoke(&tl::functions::channels::ReadHistory {
@@ -1304,7 +1304,7 @@ async fn handle_mark_read(config: &Config, params: &Value) -> Result<HandleResul
             continue;
         }
         let peer = dialog.peer();
-        let peer_ref: grammers_session::defs::PeerRef = peer.into();
+        let peer_ref = peer_ref(peer).await?;
         match client.mark_as_read(peer_ref).await {
             Ok(_) => marked += 1,
             Err(e) => errors.push(format!("{}: {e}", peer_to_string(peer))),
@@ -1339,7 +1339,7 @@ async fn handle_send_action(config: &Config, params: &Value) -> Result<HandleRes
     let client = get_client(config, account)?;
     let peer = resolve_peer(&client, peer_str).await?;
 
-    use grammers_client::grammers_tl_types as tl;
+    use grammers_client::tl as tl;
     let tl_action: tl::enums::SendMessageAction = match action_str.as_str() {
         "typing" | "type" => tl::types::SendMessageTypingAction {}.into(),
         "cancel" | "clear" => tl::types::SendMessageCancelAction {}.into(),
@@ -1394,10 +1394,10 @@ async fn handle_send_action(config: &Config, params: &Value) -> Result<HandleRes
 
 async fn emulate_typing(
     client: &grammers_client::Client,
-    peer: grammers_session::defs::PeerRef,
+    peer: grammers_session::types::PeerRef,
     duration_ms: u64,
 ) -> Result<(), String> {
-    use grammers_client::grammers_tl_types as tl;
+    use grammers_client::tl as tl;
     let action: tl::enums::SendMessageAction = tl::types::SendMessageTypingAction {}.into();
     let mut elapsed = 0u64;
     let repeat_ms = 4000u64;
@@ -1413,11 +1413,11 @@ async fn emulate_typing(
     Ok(())
 }
 
-fn dialog_unread(dialog: &grammers_client::types::Dialog) -> (i32, i32, bool) {
-    use grammers_client::grammers_tl_types::enums::Dialog as D;
+fn dialog_unread(dialog: &grammers_client::peer::Dialog) -> (i32, i32, bool) {
+    use grammers_client::tl::enums::Dialog as D;
     match &dialog.raw {
         D::Dialog(d) => (d.unread_count, d.unread_mentions_count, d.unread_mark),
-        D::Folder(_) => (0, 0, false),
+        D::Folder(_) | D::Community(_) => (0, 0, false),
     }
 }
 
@@ -1492,7 +1492,7 @@ async fn fetch_dialogs_cached(
     config: &Config,
     account: &str,
     client: &grammers_client::Client,
-) -> Result<Vec<grammers_client::types::Dialog>, String> {
+) -> Result<Vec<grammers_client::peer::Dialog>, String> {
     if let Some(pool) = &config.pool {
         pool.get_dialogs_cached(account, client).await
     } else {
@@ -1515,8 +1515,8 @@ fn required_str<'a>(params: &'a Value, key: &str, action: &str) -> Result<&'a st
     }
 }
 
-fn peer_to_details(peer: &grammers_client::types::Peer) -> Value {
-    use grammers_client::types::Peer;
+fn peer_to_details(peer: &grammers_client::peer::Peer) -> Value {
+    use grammers_client::peer::Peer;
     match peer {
         Peer::User(u) => serde_json::json!({
             "peer_type": "user",
@@ -1543,23 +1543,31 @@ fn peer_to_details(peer: &grammers_client::types::Peer) -> Value {
         }),
         Peer::Channel(c) => serde_json::json!({
             "peer_type": "channel",
-            "id": c.bare_id(),
+            "id": c.id().bare_id(),
             "name": c.title(),
             "username": c.username().unwrap_or(""),
             "usernames": c.usernames(),
             "title": c.title(),
         }),
+        Peer::Community(c) => serde_json::json!({
+            "peer_type": "community",
+            "id": c.id().bare_id(),
+            "name": c.title(),
+            "username": "",
+            "usernames": [],
+            "title": c.title(),
+        }),
     }
 }
 
-fn peer_matches_query(peer: &grammers_client::types::Peer, q: &str) -> bool {
+fn peer_matches_query(peer: &grammers_client::peer::Peer, q: &str) -> bool {
     if peer.name().is_some_and(|s| s.to_lowercase().contains(q)) {
         return true;
     }
     if peer.username().is_some_and(|s| s.to_lowercase().contains(q)) {
         return true;
     }
-    if let grammers_client::types::Peer::User(u) = peer {
+    if let grammers_client::peer::Peer::User(u) = peer {
         if u.full_name().to_lowercase().contains(q) {
             return true;
         }
@@ -1570,17 +1578,45 @@ fn peer_matches_query(peer: &grammers_client::types::Peer, q: &str) -> bool {
     peer_to_string(peer).to_lowercase().contains(q)
 }
 
-fn peer_to_string(peer: &grammers_client::types::Peer) -> String {
-    use grammers_client::types::Peer;
+/// A message date as the plugin has always written it: `2026-01-02T03:04:05+00:00`.
+fn rfc3339(unix_secs: i64) -> String {
+    chrono::DateTime::from_timestamp(unix_secs, 0)
+        .unwrap_or_default()
+        .to_rfc3339()
+}
+
+/// The peer with its access hash, from the peer itself or the session cache.
+/// Without a known hash Telegram may still accept a contact or a bot's peer.
+async fn peer_ref(
+    peer: &grammers_client::peer::Peer,
+) -> Result<grammers_session::types::PeerRef, String> {
+    Ok(peer
+        .to_ref()
+        .await
+        .map_err(|e| format!("session file: {e}"))?
+        .unwrap_or_else(|| peer.id().to_ambient_ref()))
+}
+
+fn peer_to_string(peer: &grammers_client::peer::Peer) -> String {
+    use grammers_client::peer::Peer;
     match peer {
         Peer::User(u) => format!("user:{}", u.raw.id()),
-        Peer::Group(g) => format!("group:{}", g.id().bare_id()),
-        Peer::Channel(c) => format!("channel:{}", c.raw.id),
+        Peer::Group(g) => format!("group:{}", g.id().bare_id_unchecked()),
+        Peer::Channel(c) => format!("channel:{}", c.id().bare_id_unchecked()),
+        // a community lives in the channel id space
+        Peer::Community(c) => format!("channel:{}", c.id().bare_id_unchecked()),
     }
 }
 
-fn parse_peer(s: &str) -> Result<grammers_session::defs::PeerRef, String> {
-    use grammers_session::defs::{PeerAuth, PeerId, PeerRef};
+/// `PeerId::channel` overflows on ids near `i64::MAX`.
+fn channel_id(id: i64) -> Option<grammers_session::types::PeerId> {
+    (id < 1 << 42)
+        .then(|| grammers_session::types::PeerId::channel(id))
+        .flatten()
+}
+
+fn parse_peer(s: &str) -> Result<grammers_session::types::PeerRef, String> {
+    use grammers_session::types::{PeerAuth, PeerId, PeerRef};
     if s == "self" {
         return Ok(PeerRef {
             id: PeerId::self_user(),
@@ -1590,21 +1626,21 @@ fn parse_peer(s: &str) -> Result<grammers_session::defs::PeerRef, String> {
     if let Some(id) = s.strip_prefix("user:") {
         let id: i64 = id.parse().map_err(|_| format!("invalid user id: {id}"))?;
         return Ok(PeerRef {
-            id: PeerId::user(id),
+            id: PeerId::user(id).ok_or_else(|| format!("user id out of range: {id}"))?,
             auth: PeerAuth::default(),
         });
     }
     if let Some(id) = s.strip_prefix("chat:") {
         let id: i64 = id.parse().map_err(|_| format!("invalid chat id: {id}"))?;
         return Ok(PeerRef {
-            id: PeerId::chat(id),
+            id: PeerId::chat(id).ok_or_else(|| format!("chat id out of range: {id}"))?,
             auth: PeerAuth::default(),
         });
     }
     if let Some(id) = s.strip_prefix("channel:") {
         let id: i64 = id.parse().map_err(|_| format!("invalid channel id: {id}"))?;
         return Ok(PeerRef {
-            id: PeerId::channel(id),
+            id: channel_id(id).ok_or_else(|| format!("channel id out of range: {id}"))?,
             auth: PeerAuth::default(),
         });
     }
@@ -1614,12 +1650,13 @@ fn parse_peer(s: &str) -> Result<grammers_session::defs::PeerRef, String> {
     if let Ok(id) = s.parse::<i64>() {
         if id < 0 {
             return Ok(PeerRef {
-                id: PeerId::channel(id.abs()),
+                id: channel_id(id.saturating_abs())
+                    .ok_or_else(|| format!("channel id out of range: {id}"))?,
                 auth: PeerAuth::default(),
             });
         }
         return Ok(PeerRef {
-            id: PeerId::user(id),
+            id: PeerId::user(id).ok_or_else(|| format!("user id out of range: {id}"))?,
             auth: PeerAuth::default(),
         });
     }
@@ -1629,7 +1666,7 @@ fn parse_peer(s: &str) -> Result<grammers_session::defs::PeerRef, String> {
 async fn resolve_peer(
     client: &grammers_client::Client,
     peer_str: &str,
-) -> Result<grammers_session::defs::PeerRef, String> {
+) -> Result<grammers_session::types::PeerRef, String> {
     match parse_peer(peer_str) {
         Ok(p) if !peer_str.starts_with('@') => Ok(p),
         Err(e) if e == "RESOLVE_USERNAME" => {
@@ -1639,7 +1676,7 @@ async fn resolve_peer(
                 .await
                 .map_err(|e| format!("resolve @{username} failed: {e}"))?
                 .ok_or_else(|| format!("user @{username} not found"))?;
-            Ok((&resolved).into())
+            peer_ref(&resolved).await
         }
         Err(e) => Err(e),
         _ => unreachable!(),
@@ -1801,13 +1838,13 @@ mod tests {
     #[test]
     fn parse_peer_user_id() {
         let p = parse_peer("12345").unwrap();
-        assert_eq!(p.id, grammers_session::defs::PeerId::user(12345));
+        assert_eq!(p.id, grammers_session::types::PeerId::user(12345).unwrap());
     }
 
     #[test]
     fn parse_peer_negative_is_channel() {
         let p = parse_peer("-100123").unwrap();
-        assert_eq!(p.id, grammers_session::defs::PeerId::channel(100123));
+        assert_eq!(p.id, grammers_session::types::PeerId::channel(100123).unwrap());
     }
 
     #[test]
@@ -1818,11 +1855,21 @@ mod tests {
 
     #[test]
     fn parse_peer_prefixed() {
-        assert_eq!(parse_peer("user:1").unwrap().id, grammers_session::defs::PeerId::user(1));
-        assert_eq!(parse_peer("chat:2").unwrap().id, grammers_session::defs::PeerId::chat(2));
-        assert_eq!(parse_peer("channel:3").unwrap().id, grammers_session::defs::PeerId::channel(3));
+        assert_eq!(parse_peer("user:1").unwrap().id, grammers_session::types::PeerId::user(1).unwrap());
+        assert_eq!(parse_peer("chat:2").unwrap().id, grammers_session::types::PeerId::chat(2).unwrap());
+        assert_eq!(parse_peer("channel:3").unwrap().id, grammers_session::types::PeerId::channel(3).unwrap());
     }
 
+    #[test]
+    fn parse_peer_out_of_range_is_an_error() {
+        for s in ["0", "user:0", "chat:-1", "channel:0", "channel:9223372036854775807", "-9223372036854775808"] {
+            assert!(parse_peer(s).is_err(), "{s}");
+        }
+    }
+    #[test]
+    fn dates_keep_their_format() {
+        assert_eq!(rfc3339(1_767_323_045), "2026-01-02T03:04:05+00:00");
+    }
     #[test]
     fn parse_peer_invalid() {
         assert!(parse_peer("not_a_peer").is_err());
