@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sign an unsigned CI release build, publish it to the store and open the
-# registry PR (FND-06). The signing key never leaves this machine.
+# registry PR (FND-06). release.yml runs it after a build from develop; by hand
+# it does the same with the key on this machine.
 #
 # Usage:
 #   scripts/sign-and-publish.sh --run <run-id> [--dry-run] [--no-pr]
@@ -13,8 +14,10 @@
 #   --no-pr    publish, but do not open the registry PR
 #   --target   macos/aarch64 or macos/x86_64: a Mac store, which has its own
 #              registry and no mirror in git, so no PR. Use it with --dir
+#   --push-branch  push the registry branch and leave opening the PR to a person
 #
 # Env:
+#   VYNKOR_SIGNING_KEY      the seed itself, for CI; gpg is not used then
 #   VYNKOR_SIGNING_KEY_GPG  encrypted seed (default ~/.sign/vynkor_sign.gpg);
 #                           gpg asks for its passphrase
 #   VYNKOR_SIGN_PASSFILE    optional passphrase file for unattended runs
@@ -40,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --dir) dir="$2"; shift 2 ;;
         --dry-run) dry=1; shift ;;
         --no-pr) pr=0; shift ;;
+        --push-branch) pr=branch; shift ;;
         --target) target="$2"; pr=0; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -51,7 +55,7 @@ case "$target" in
     *) echo "unknown target: $target" >&2; exit 2 ;;
 esac
 [[ -z "$target" || -n "$dir" ]] || { echo "--target needs --dir" >&2; exit 2; }
-[[ -f "$KEY_GPG" ]] || { echo "no encrypted key at $KEY_GPG" >&2; exit 1; }
+[[ -n "${VYNKOR_SIGNING_KEY:-}" || -f "$KEY_GPG" ]] || { echo "no encrypted key at $KEY_GPG" >&2; exit 1; }
 
 work="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/vynkor-sign.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -64,6 +68,10 @@ if [[ -n "$run" ]]; then
 else
     mkdir -p "$work/build"
     cp -r "$dir/registry.json" "$dir/dist" "$work/build/"
+    if [[ -f "$dir/release-info.json" ]]; then
+        cp "$dir/release-info.json" "$work/build/"
+        label="run $(jq -r .run "$dir/release-info.json")"
+    fi
 fi
 if [[ -f "$work/build/release-info.json" ]]; then
     wipe=$(jq -r 'if .wipe then 1 else 0 end' "$work/build/release-info.json")
@@ -90,7 +98,15 @@ gpg_args=(--batch --quiet --decrypt)
 
 echo "==> checking and signing"
 # set -o pipefail: a wrong passphrase fails gpg and the pipeline
-gpg "${gpg_args[@]}" "$KEY_GPG" | python3 "$REPO_ROOT/scripts/sign-release.py" "${sign_args[@]}" "$work/build"
+seed() {
+    if [[ -n "${VYNKOR_SIGNING_KEY:-}" ]]; then
+        printf '%s' "$VYNKOR_SIGNING_KEY"
+    else
+        gpg "${gpg_args[@]}" "$KEY_GPG"
+    fi
+}
+seed | python3 "$REPO_ROOT/scripts/sign-release.py" "${sign_args[@]}" "$work/build"
+unset VYNKOR_SIGNING_KEY
 
 echo "==> copying the signed build into $REPO_ROOT"
 rm -rf "$REPO_ROOT/dist"
@@ -116,6 +132,10 @@ git switch -q -c "$branch" origin/develop
 git add registry.json
 git commit -q -m "chore(release): registry after $label"
 git push -q -u origin "$branch"
+if [[ $pr == branch ]]; then
+    echo "==> open the PR: https://github.com/vynkor-core/vynkor-plugins/compare/develop...$branch?expand=1"
+    exit 0
+fi
 gh pr create --base develop --head "$branch" \
     --title "chore(release): registry after $label" \
     --body "Mirror of the registry.json published to the store ($label), signed on the maintainer machine with scripts/sign-and-publish.sh."

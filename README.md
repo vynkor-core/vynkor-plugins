@@ -95,10 +95,9 @@ Cloudflare R2; `dist/` is build output and is not committed, and the
 Releases are built in CI and signed on the maintainer machine
 ([`docs/RELEASING.md`](docs/RELEASING.md)): a `<slug>-v<semver>` tag or
 `gh workflow run release.yml [-f plugins="a b"]` builds unsigned archives on
-ubuntu-22.04 (so binaries start on older glibc), then
-`scripts/sign-and-publish.sh --run <run id>` checks the build against the
-live store, signs it, uploads to R2 and opens the registry PR. No signing
-key or store credentials live in GitHub. Display metadata (name,
+ubuntu-22.04 (so binaries start on older glibc). For a run of `develop` a second
+job checks the build against the live store, signs it and uploads it to R2; a tag
+is signed by hand with `scripts/sign-and-publish.sh --run <run id>`. Display metadata (name,
 description, category, tags, status) for every plugin is in
 [`scripts/registry-meta.json`](scripts/registry-meta.json);
 `python3 scripts/check-registry.py` fails if a plugin has none.

@@ -1,34 +1,54 @@
 # Releasing plugins (FND-06)
 
-CI builds, the maintainer signs. The signing key is never in GitHub.
+GitHub builds, signs and publishes. The key can also stay on one machine: see
+"By hand".
 
 ## Normal release
 
 1. Bump `plugins/<slug>/plugin.json` (and the code manifest), merge to
    `develop`.
-2. Build in CI, unsigned:
-   - one plugin: `git tag <slug>-v<version> && git push origin <slug>-v<version>`
-   - several: `gh workflow run release.yml -f plugins="a b"`; all: no input
+2. `gh workflow run release.yml -f plugins="a b"`; all: no input.
 
-   The run starts from the live `registry.json`, adds the new versions with
-   empty signatures and keeps `registry.json`, `release-info.json` and
-   `dist/` as the artifact `release-<run id>` (14 days).
-3. On the maintainer machine, in a clean checkout of `origin/develop` with
-   `.env` (R2 upload credentials):
+   The first job starts from the live `registry.json`, adds the new versions
+   with empty signatures and keeps `registry.json`, `release-info.json` and
+   `dist/` as the artifact `release-<run id>` (14 days). The second one runs
+   `scripts/sign-and-publish.sh`: it fetches the live registry and refuses the
+   build when any live entry changed or went missing, a new entry is already
+   signed, a zip does not match its sha256, or the key is not pinned
+   (`scripts/sign-release.py`). Then it signs the new entries, uploads to R2
+   (`publish-r2.sh`, which re-checks every served archive) and pushes a branch
+   with the new `registry.json`.
+3. Open the registry PR (the link is in the run's summary) and merge it. A PR
+   made by the workflow itself would get no CI checks. Run
+   `scripts/store-smoke.sh <slug>...`.
 
-   ```sh
-   scripts/sign-and-publish.sh --run <run id> --dry-run   # optional
-   scripts/sign-and-publish.sh --run <run id>
-   ```
+## Signing in GitHub
 
-   It downloads the artifact, fetches the live registry, and refuses the
-   build when any live entry changed or went missing, a new entry is
-   already signed, a zip does not match its sha256, or the key is not
-   pinned (`scripts/sign-release.py`). Then it signs the new entries with
-   the seed decrypted by gpg (piped, never on disk), uploads to R2
-   (`publish-r2.sh`, which re-checks every served archive) and opens the
-   registry PR.
-4. Merge the registry PR. Run `scripts/store-smoke.sh <slug>...`.
+`scripts/setup-ci-signing.sh`, once, on the machine with the key: it asks for
+the passphrase and puts the seed and the R2 credentials into the environment
+`release`. `--remove` takes them out; without them the second job only prints how
+to sign by hand.
+
+- Only runs of `develop` can use the environment, and `develop` takes changes only
+  through a PR with green tests. A tag or another branch gets no key.
+- The build job runs the code of every dependency, so it has no secrets. The
+  signing job builds nothing: actions pinned by commit, tools from Ubuntu.
+- What this gives up: whoever can merge to `develop` can publish a signed plugin.
+  Keep two-factor sign-in on for everyone who can, and rotate the key (below) if
+  an account is lost.
+
+## By hand
+
+For a build from a tag, a `wipe=true` run, a Mac store, or without the key in
+GitHub: in a clean checkout of `origin/develop` with `.env` (R2 credentials):
+
+```sh
+scripts/sign-and-publish.sh --run <run id> --dry-run   # optional
+scripts/sign-and-publish.sh --run <run id>
+```
+
+It does the same with the seed decrypted by gpg (piped, never on disk) and opens
+the registry PR itself.
 
 A local build (the `vynkor-release:2204` image, `scripts/release-all.sh`
 without a key) goes through the same signer:
@@ -36,7 +56,7 @@ without a key) goes through the same signer:
 
 ## The key
 
-- `~/.sign/vynkor_sign.gpg`: the Ed25519 seed (64 hex), gpg-symmetric
+- The master copy is `~/.sign/vynkor_sign.gpg`: the Ed25519 seed (64 hex), gpg-symmetric
   (AES256). Override with `VYNKOR_SIGNING_KEY_GPG`.
 - gpg asks for the passphrase; `VYNKOR_SIGN_PASSFILE=<file>` for
   unattended runs.
