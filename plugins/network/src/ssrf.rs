@@ -5,7 +5,7 @@
 //! author — scaffolded here with signature + failing tests only.
 
 use std::collections::HashSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Env var holding an operator-supplied extra blocklist, on top of the
 /// built-in ranges: comma-separated entries, each either a literal IP
@@ -39,7 +39,7 @@ impl Blocklist {
             }
             match entry.parse::<IpAddr>() {
                 Ok(ip) => {
-                    extra_ips.insert(ip);
+                    extra_ips.insert(ip.to_canonical());
                 }
                 Err(_) => {
                     extra_hosts.insert(entry.to_lowercase());
@@ -63,7 +63,7 @@ impl Blocklist {
     /// True if `ip` is in the operator-supplied extra blocklist (does not
     /// include the built-in ranges — combine with [`is_blocked_ip`]).
     pub fn blocks_ip(&self, ip: &IpAddr) -> bool {
-        self.extra_ips.contains(ip)
+        self.extra_ips.contains(&ip.to_canonical())
     }
 
     /// True if `host` (the request's hostname, before resolution) is in the
@@ -102,7 +102,7 @@ impl Allowlist {
             }
             match entry.parse::<IpAddr>() {
                 Ok(ip) => {
-                    ips.insert(ip);
+                    ips.insert(ip.to_canonical());
                 }
                 Err(_) => {
                     hosts.insert(entry.to_lowercase());
@@ -129,7 +129,7 @@ impl Allowlist {
     }
 
     pub fn allows_ip(&self, ip: &IpAddr) -> bool {
-        self.ips.contains(ip)
+        self.ips.contains(&ip.to_canonical())
     }
 }
 
@@ -165,7 +165,12 @@ pub fn check_literal_ip_host(
     extra_blocklist: &Blocklist,
     allowlist: &Allowlist,
 ) -> Result<(), String> {
-    let Ok(ip) = host.parse::<IpAddr>() else {
+    // a URL's host keeps the brackets of an IPv6 literal
+    let literal = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let Ok(ip) = literal.parse::<IpAddr>() else {
         return Ok(());
     };
     if extra_blocklist.blocks_ip(&ip) {
@@ -185,33 +190,56 @@ pub fn check_literal_ip_host(
     Ok(())
 }
 
-/// Returns true if `ip` must NOT be reachable from this plugin (loopback,
-/// private/RFC1918, link-local, or the `169.254.169.254` cloud metadata
-/// address). Called once per resolved IP for the request's host before any
-/// network I/O happens.
+/// Returns true if `ip` must NOT be reachable from this plugin: loopback,
+/// private, link-local (the `169.254.169.254` metadata address included),
+/// carrier-grade NAT, reserved. Called once per resolved IP for the request's
+/// host before any network I/O happens.
 ///
+/// `198.18.0.0/15` is left reachable on purpose: VPN clients with fake-IP DNS
+/// (Clash, sing-box) resolve every public name into it.
 pub fn is_blocked_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-        }
+        IpAddr::V4(v4) => is_blocked_v4(v4),
         IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unique_local()
+            let s = v6.segments();
+            v6.is_unique_local()
                 || v6.is_unicast_link_local()
                 || v6.is_multicast()
+                || s[0] & 0xffc0 == 0xfec0 // site-local, deprecated
+                || s[..3] == [0x64, 0xff9b, 1] // NAT64 inside one network
+                || embedded_v4(v6).is_some_and(is_blocked_v4)
         }
+    }
+}
+
+fn is_blocked_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || a == 0 // "this host": 0.0.0.0 connects to loopback
+        || a >= 240 // reserved, broadcast
+        || (a == 100 && b & 0xc0 == 64) // CGNAT, Tailscale peers
+        || (a == 192 && b == 0 && c == 0)
+}
+
+/// The IPv4 address an IPv6 one stands for: mapped, compatible (`::` and `::1`
+/// fall in here as 0.0.0.0 and 0.0.0.1), NAT64, 6to4.
+fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = v6.segments();
+    let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+    match s {
+        [0, 0, 0, 0, 0, 0 | 0xffff, hi, lo] => Some(v4(hi, lo)),
+        [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => Some(v4(hi, lo)),
+        [0x2002, hi, lo, ..] => Some(v4(hi, lo)),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
 
     #[test]
     fn blocks_loopback() {
@@ -241,6 +269,65 @@ mod tests {
     #[test]
     fn blocks_cloud_metadata() {
         assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
+    }
+
+    #[test]
+    fn blocks_v4_ranges_that_are_not_public() {
+        for ip in [
+            "0.0.0.0",    // "this host": connects to loopback
+            "0.1.2.3",    // RFC 1122
+            "100.64.0.1", // RFC 6598: CGNAT, and every Tailscale peer
+            "100.127.255.254",
+            "192.0.0.1", // RFC 6890
+            "240.0.0.1", // reserved
+        ] {
+            assert!(is_blocked_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["100.63.255.255", "100.128.0.1", "198.18.0.1"] {
+            assert!(!is_blocked_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn blocks_v6_addresses_that_carry_a_blocked_v4() {
+        for ip in [
+            "::",
+            "::ffff:127.0.0.1", // IPv4-mapped
+            "::ffff:169.254.169.254",
+            "::127.0.0.1",     // IPv4-compatible
+            "64:ff9b::7f00:1", // NAT64
+            "64:ff9b:1::1",    // local-use NAT64
+            "2002:7f00:1::",   // 6to4
+            "fec0::1",         // site-local
+        ] {
+            assert!(is_blocked_ip(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(!is_blocked_ip("::ffff:8.8.8.8".parse().unwrap()));
+        assert!(!is_blocked_ip("64:ff9b::808:808".parse().unwrap()));
+    }
+
+    /// `Url::host_str` gives an IPv6 literal in brackets.
+    #[test]
+    fn literal_ip_host_sees_an_ipv6_address_in_a_url() {
+        let host = |u: &str| url::Url::parse(u).unwrap().host_str().unwrap().to_string();
+        for u in [
+            "http://[::1]:8080/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://0.0.0.0/",
+        ] {
+            assert!(
+                check_literal_ip_host(&host(u), &Blocklist::default(), &Allowlist::default())
+                    .is_err(),
+                "{u}"
+            );
+            let al = Allowlist::parse("api.example.com");
+            assert!(
+                check_literal_ip_host(&host(u), &Blocklist::default(), &al).is_err(),
+                "{u} with an allowlist"
+            );
+        }
+        let one = Allowlist::parse("::1");
+        assert!(check_literal_ip_host("[::1]", &Blocklist::default(), &one).is_ok());
     }
 
     #[test]
