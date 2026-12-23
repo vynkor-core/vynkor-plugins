@@ -4,9 +4,11 @@
 > file holds the plugin-level backlog. **STAT-01** (rename a bare `status`
 > action to `<slug>_status`) applies wherever this plugin declares `status`.
 
-## Implemented (unreleased)
+## Shipped
 
 - Persistent focus mode through `notify_dnd` with automatic expiry.
+- `notify_feed` (0.1.4): connected phones and computers read new entries and show
+  them as their own notifications.
 
 ## Next
 

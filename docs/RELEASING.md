@@ -36,6 +36,10 @@ to sign by hand.
 - What this gives up: whoever can merge to `develop` can publish a signed plugin.
   Keep two-factor sign-in on for everyone who can, and rotate the key (below) if
   an account is lost.
+- The desktop app's updater (vynkor-desktop, not released yet) trusts the same
+  key for its list of versions, so a leak would reach further than the plugin
+  store. Consider a separate key before the first desktop release with updates.
+- In use since 2026-12-23. The setup also takes `VYNKOR_SIGN_PASSFILE`.
 
 ## By hand
 
@@ -109,6 +113,15 @@ trusting B only installs; the same client refuses the A-signed registry.
   with the live one: only the released versions may be new. Afterwards,
   download the archives back, compare their sha256 and run
   `scripts/store-smoke.sh <slug>...`.
+- **Try a new signing path with one plugin first.** The first run in GitHub
+  stopped before signing, because a runner has no `~/.cache`. A clean
+  `ubuntu:24.04` container with a throwaway key (`PINNED_PUBKEYS`) and the real
+  build artifact shows such things without touching the store.
+- **A pipe hides a failed upload.** Steps that end in `| tee` need
+  `set -o pipefail`.
+- **`phone` is not meant for the store.** It is built for the phone itself
+  (aarch64, `scripts/phone-build.sh`) and `release-all.sh` skips it, so it always
+  shows up as "not in the store" when versions are compared.
 - **Release from a separate worktree.** `sign-and-publish.sh` overwrites
   `registry.json` and `dist/`. `.env` is not in git: link it into the
   worktree, and remove the link before removing the worktree.
