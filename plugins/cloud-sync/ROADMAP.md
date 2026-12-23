@@ -8,7 +8,7 @@
 - Pull merge where the host wins on conflict and nothing is deleted.
 - Credentials and the key read vault-first.
 
-## Implemented (unreleased)
+## Shipped (0.1.3)
 
 - Conditional PUT rejects a stale or unknown remote revision. Verified
   with two isolated kernels sharing a local WsgiDAV server, including

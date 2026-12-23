@@ -92,7 +92,7 @@ copy, `checksum.sha256`, `signature.sig`). The store itself lives on
 Cloudflare R2; `dist/` is build output and is not committed, and the
 `registry.json` here mirrors the published one.
 
-Releases are built in CI and signed on the maintainer machine
+Releases are built and signed in CI
 ([`docs/RELEASING.md`](docs/RELEASING.md)): a `<slug>-v<semver>` tag or
 `gh workflow run release.yml [-f plugins="a b"]` builds unsigned archives on
 ubuntu-22.04 (so binaries start on older glibc). For a run of `develop` a second
