@@ -11,6 +11,8 @@
 #              scripts/release-all.sh in the vynkor-release image
 #   --dry-run  sign into the work dir and run publish-r2.sh --dry-run; no PR
 #   --no-pr    publish, but do not open the registry PR
+#   --target   macos/aarch64 or macos/x86_64: a Mac store, which has its own
+#              registry and no mirror in git, so no PR. Use it with --dir
 #
 # Env:
 #   VYNKOR_SIGNING_KEY_GPG  encrypted seed (default ~/.sign/vynkor_sign.gpg);
@@ -31,18 +33,24 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${PUBLIC_BASE_URL:=https://dl.vynkor.win}"
 KEY_GPG="${VYNKOR_SIGNING_KEY_GPG:-$HOME/.sign/vynkor_sign.gpg}"
 
-run="" dir="" dry="" pr=1
+run="" dir="" dry="" pr=1 target=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --run) run="$2"; shift 2 ;;
         --dir) dir="$2"; shift 2 ;;
         --dry-run) dry=1; shift ;;
         --no-pr) pr=0; shift ;;
+        --target) target="$2"; pr=0; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
 [[ -n "$run" || -n "$dir" ]] || { echo "need --run <id> or --dir <path>" >&2; exit 2; }
 [[ -z "$run" || -z "$dir" ]] || { echo "--run and --dir are exclusive" >&2; exit 2; }
+case "$target" in
+    ""|macos/aarch64|macos/x86_64) ;;
+    *) echo "unknown target: $target" >&2; exit 2 ;;
+esac
+[[ -z "$target" || -n "$dir" ]] || { echo "--target needs --dir" >&2; exit 2; }
 [[ -f "$KEY_GPG" ]] || { echo "no encrypted key at $KEY_GPG" >&2; exit 1; }
 
 work="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/vynkor-sign.XXXXXX")"
@@ -64,7 +72,15 @@ if [[ -f "$work/build/release-info.json" ]]; then
 fi
 
 echo "==> fetching the live registry"
-curl -fsS -A vynkor-release/1.0 "$PUBLIC_BASE_URL/registry.json" -o "$work/live.json"
+live_url="${PUBLIC_BASE_URL%/}/${target:+$target/}registry.json"
+code=$(curl -sS -A vynkor-release/1.0 -o "$work/live.json" -w '%{http_code}' "$live_url")
+if [[ "$code" == 404 && -n "$target" ]]; then
+    echo "    none yet: the first release for $target"
+    echo '{}' > "$work/live.json"
+elif [[ "$code" != 200 ]]; then
+    echo "$live_url answered $code" >&2
+    exit 1
+fi
 
 sign_args=(--live "$work/live.json")
 [[ $wipe == 1 ]] && sign_args+=(--wipe)
@@ -82,6 +98,7 @@ cp -r "$work/build/dist" "$REPO_ROOT/dist"
 cp "$work/build/registry.json" "$REPO_ROOT/registry.json"
 
 publish_args=()
+[[ -n "$target" ]] && publish_args+=(--target "$target")
 [[ -n "$dry" ]] && publish_args+=(--dry-run)
 [[ $wipe == 1 ]] && publish_args+=(--wipe)
 "$REPO_ROOT/scripts/publish-r2.sh" "${publish_args[@]}"
