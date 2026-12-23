@@ -98,7 +98,13 @@ fn build_transport(tls: Option<&TlsConfig>) -> Result<Transport, MqttError> {
                 roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             }
 
-            let builder = rustls::ClientConfig::builder().with_root_certificates(roots);
+            // named, not rustls's default: that one depends on what other crates
+            // in the build turned on
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let builder = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| MqttError::TlsError(format!("tls setup: {e}")))?
+                .with_root_certificates(roots);
             let config = match (&cfg.client_cert_path, &cfg.client_key_path) {
                 (Some(cert_path), Some(key_path)) => {
                     let cert_pem = std::fs::read(cert_path)
@@ -804,5 +810,25 @@ mod tests {
         assert!(!client.is_connected());
         assert!(client.last_error().is_some(), "the failure must be visible");
         assert!(!client.event_loop_finished(), "must keep retrying");
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    /// rustls picks its crypto backend from the features the whole build turned
+    /// on and panics when that leaves it none or two.
+    #[test]
+    fn tls_with_the_public_roots_builds() {
+        let cfg = TlsConfig {
+            ca_cert_path: None,
+            client_cert_path: None,
+            client_key_path: None,
+        };
+        assert!(matches!(
+            build_transport(Some(&cfg)),
+            Ok(Transport::Tls(TlsConfiguration::Rustls(_)))
+        ));
     }
 }
