@@ -113,10 +113,12 @@ pub async fn run(pool: &SqlitePool, db_path: &Path) -> Result<MigrateReport, Str
                 .await
                 .map_err(|e| format!("failed to init schema: {e}"))?;
         }
-        sqlx::query(&format!("pragma user_version = {SCHEMA_VERSION}"))
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "pragma user_version = {SCHEMA_VERSION}"
+        )))
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
         return Ok(report);
     }
 
@@ -245,10 +247,12 @@ pub async fn run(pool: &SqlitePool, db_path: &Path) -> Result<MigrateReport, Str
             .await
             .map_err(|e| e.to_string())?;
     }
-    sqlx::query(&format!("pragma user_version = {SCHEMA_VERSION}"))
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "pragma user_version = {SCHEMA_VERSION}"
+    )))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
     tx.commit()
         .await
         .map_err(|e| format!("migration commit failed: {e}"))?;

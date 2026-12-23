@@ -1,0 +1,38 @@
+[advisories]
+ignore = [
+  # zip 2.6: build script of sherpa-onnx-sys, unpacks its own release archive;
+  # not in a shipped plugin.
+  "RUSTSEC-2026-0367",
+  "RUSTSEC-2026-0368",
+  "RUSTSEC-2026-0369",
+  "RUSTSEC-2026-0429",
+  "RUSTSEC-2026-0545",
+  "RUSTSEC-2026-0548",
+  # rustls-webpki 0.102: rumqttc 0.25 (mqtt) names only its error type;
+  # certificates are checked by rustls 0.23 with a current webpki.
+  "RUSTSEC-2026-0049",
+  "RUSTSEC-2026-0098",
+  "RUSTSEC-2026-0099",
+  "RUSTSEC-2026-0104",
+  "RUSTSEC-2026-0382",
+  # hickory 0.25: comes with grammers-mtsender 0.8 (telegram) and resolves the
+  # address of the SOCKS proxy, only when TELEGRAM_PLUGIN_PROXY_URL is set.
+  # Goes away with the move to grammers 0.12, a port of the whole plugin.
+  "RUSTSEC-2026-0118",
+  "RUSTSEC-2026-0119",
+  "RUSTSEC-2026-0487",
+  "RUSTSEC-2026-0489",
+  "RUSTSEC-2026-0490",
+  "RUSTSEC-2026-0491",
+  "RUSTSEC-2026-0504",
+  "RUSTSEC-2026-0505",
+  "RUSTSEC-2026-0511",
+  "RUSTSEC-2026-0512",
+  "RUSTSEC-2026-0514",
+  "RUSTSEC-2026-0530",
+  "RUSTSEC-2026-0531",
+  "RUSTSEC-2026-0532",
+  "RUSTSEC-2026-0549",
+  "RUSTSEC-2026-0550",
+  "RUSTSEC-2026-0551",
+]

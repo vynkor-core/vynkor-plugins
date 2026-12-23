@@ -18,9 +18,9 @@ vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 vynkor-plugin-runtime = { path = "../_shared/plugin-runtime" }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
-rumqttc = { version = "0.24", default-features = false, features = ["use-rustls"] }
-tokio-rustls = "0.25"
-rustls = "0.22"
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 webpki-roots = "0.26"
