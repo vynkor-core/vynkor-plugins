@@ -24,6 +24,8 @@ pub const DATA_DIR_ENV: &str = "NOTIFY_PLUGIN_DATA_DIR";
 const INBOX_FILE: &str = "inbox.json";
 /// Entries kept in the inbox; `push` prunes to the newest this many.
 pub const MAX_ENTRIES: usize = 500;
+/// Entries in one `notify_feed` answer.
+pub const MAX_FEED: usize = 20;
 
 pub(crate) fn unix_millis() -> u64 {
     std::time::SystemTime::now()
@@ -88,6 +90,21 @@ fn parse_seq(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// What [`Inbox::feed`] answers.
+#[derive(Debug)]
+pub struct Feed {
+    pub cursor: String,
+    /// how many older entries were left out
+    pub more: usize,
+    pub entries: Vec<InboxEntry>,
+}
+
+/// An id as `(created_at_ms, seq)`, which orders entries.
+fn position(id: &str) -> Option<(u64, u64)> {
+    let (at, seq) = id.split_once('-')?;
+    Some((at.parse().ok()?, seq.parse().ok()?))
+}
+
 impl Inbox {
     /// Open the inbox at `{NOTIFY_PLUGIN_DATA_DIR}/inbox.json`, loading the
     /// existing entries or starting empty when the file does not exist yet.
@@ -144,6 +161,31 @@ impl Inbox {
             .collect();
         out.reverse();
         out
+    }
+
+    /// The unread, not silent entries after `cursor`, oldest first, at most
+    /// [`MAX_FEED`] of the newest. An empty or unknown cursor gives no entries,
+    /// only the place to go on from: a device that just joined must not replay
+    /// old reminders.
+    pub fn feed(&self, cursor: &str) -> Feed {
+        let last = self.entries.iter().filter_map(|e| position(&e.id)).max();
+        let after = position(cursor);
+        let mut entries: Vec<InboxEntry> = self
+            .entries
+            .iter()
+            .filter(|e| !e.silent && !e.read && after.is_some() && position(&e.id) > after)
+            .cloned()
+            .collect();
+        let more = entries.len().saturating_sub(MAX_FEED);
+        entries.drain(..more);
+        Feed {
+            cursor: match last.max(after) {
+                Some((at, seq)) => format!("{at}-{seq}"),
+                None => "0-0".into(),
+            },
+            more,
+            entries,
+        }
     }
 
     /// Mark an entry read. Returns true only when the entry existed and was
@@ -340,5 +382,47 @@ mod tests {
             !dir.path().join("inbox.json.tmp").exists(),
             "tmp file cleaned up after rename"
         );
+    }
+
+    #[test]
+    fn the_feed_goes_on_from_the_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::open_at(dir.path().join("inbox.json")).unwrap();
+        // an empty inbox has a place to go on from too
+        let start = inbox.feed("");
+        assert_eq!((start.cursor.as_str(), start.entries.len()), ("0-0", 0));
+        let first = inbox.push(entry("a", "1")).unwrap();
+        assert_eq!(inbox.feed("0-0").entries.len(), 1);
+        // a device that just joined gets no old ones
+        let joined = inbox.feed("");
+        assert_eq!((joined.cursor, joined.entries.len()), (first.clone(), 0));
+
+        let mut hidden = entry("b", "2");
+        hidden.silent = true;
+        inbox.push(hidden).unwrap();
+        let read = inbox.push(entry("c", "3")).unwrap();
+        inbox.mark_read(&read).unwrap();
+        let last = inbox.push(entry("d", "4")).unwrap();
+        let feed = inbox.feed(&first);
+        let titles: Vec<_> = feed.entries.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["d"]);
+        assert_eq!(feed.cursor, last);
+        assert!(inbox.feed(&last).entries.is_empty());
+    }
+
+    #[test]
+    fn a_long_feed_keeps_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::open_at(dir.path().join("inbox.json")).unwrap();
+        for i in 0..MAX_FEED + 3 {
+            inbox.push(entry("t", &i.to_string())).unwrap();
+        }
+        let feed = inbox.feed("0-0");
+        assert_eq!((feed.entries.len(), feed.more), (MAX_FEED, 3));
+        assert_eq!(feed.entries[0].message, "3");
+        // the cursor of an inbox that was emptied since does not go back
+        std::fs::remove_file(dir.path().join("inbox.json")).unwrap();
+        let empty = Inbox::open_at(dir.path().join("inbox.json")).unwrap();
+        assert_eq!(empty.feed(&feed.cursor).cursor, feed.cursor);
     }
 }

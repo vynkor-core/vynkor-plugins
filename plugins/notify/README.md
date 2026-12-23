@@ -146,6 +146,26 @@ atomic writes, mode 0600). Silent notifications and the three inbox actions
 fail with `ACTION_ERROR` when it is unset; **normal deliveries never
 require it** — they just skip the store (logged, not fatal).
 
+## Action: `notify_feed` — the user's other devices
+
+A paired phone or computer asks for what was shown on the host since its last
+question and shows it too:
+
+```json
+{ "after": "1700000000000-7" }
+// → { "cursor": "1700000300000-9", "more": 0,
+//     "notifications": [{ "id", "created_at_ms", "title", "message" }] }
+```
+
+Entries come oldest first, at most 20 of the newest (`more` counts the older
+ones left out); silent and already read ones are skipped. Without `after`, or
+with a cursor the plugin cannot read, the answer holds only the current cursor,
+so a new device does not replay old reminders.
+
+The action needs no permission: paired devices do not hold `PERMISSION_NOTIFY`,
+and the feed can only be read. Any plugin on the bus can read it as well, so do
+not put secrets into notifications.
+
 ## Spoken notifications (`speak: true`)
 
 With `"speak": true`, after a successful delivery the notification text is
