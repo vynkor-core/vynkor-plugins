@@ -6,7 +6,8 @@
 //! [`AudioStreamChunk`]s (codec `PCM_S16LE`) to the requested peer —
 //! D-12 machinery, `tts_speak` in reverse. `mic_stop` ends a session
 //! (idempotent), `mic_status` reports what is capturing.
-//! Provider chain: `pw-cat --record` → `parec` → `arecord`. Same delivery
+//! Provider chain: `pw-cat --record` → `parec` → `arecord`; on macOS the
+//! system's own AudioQueue, without a helper process. Same delivery
 //! model as `sound` / `clipboard` / `notify`: argv-only spawn of host
 //! binaries.
 //!
@@ -20,4 +21,6 @@
 
 pub mod capture;
 pub mod handler;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod recorders;

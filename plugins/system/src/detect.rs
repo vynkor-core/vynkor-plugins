@@ -13,7 +13,6 @@
 use std::sync::Arc;
 
 use crate::backends::{SystemBackends, Volume};
-use crate::brightness;
 use crate::runner::{CommandRunner, RealRunner, RunnerError, SharedRunner};
 use crate::volume::{PactlVolume, WpctlVolume};
 
@@ -25,7 +24,7 @@ pub async fn detect() -> SystemBackends {
     SystemBackends {
         battery: detect_battery(&runner, sys_conn.as_ref()).await,
         volume: detect_volume(Arc::clone(&runner)).await,
-        brightness: brightness::detect(Arc::clone(&runner)),
+        brightness: detect_brightness(&runner),
         lock: detect_lock(&runner, sys_conn.as_ref()).await,
         power: detect_power(sys_conn.as_ref()).await,
     }
@@ -77,6 +76,7 @@ async fn detect_battery(
     runner: &SharedRunner,
     _bus: Option<&SystemBus>,
 ) -> Option<Arc<dyn crate::backends::Battery>> {
+    use crate::backends::Battery;
     let b = crate::macos::MacosBattery::new(Arc::clone(runner));
     match b.status().await {
         Ok(_) => Some(Arc::new(b)),
@@ -103,6 +103,17 @@ async fn detect_volume(runner: SharedRunner) -> Option<Arc<dyn Volume>> {
     None
 }
 
+#[cfg(target_os = "linux")]
+fn detect_brightness(runner: &SharedRunner) -> Option<Arc<dyn crate::backends::Brightness>> {
+    crate::brightness::detect(Arc::clone(runner))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn detect_brightness(_runner: &SharedRunner) -> Option<Arc<dyn crate::backends::Brightness>> {
+    crate::macos::MacosBrightness::detect()
+        .map(|b| Arc::new(b) as Arc<dyn crate::backends::Brightness>)
+}
+
 async fn probe(runner: &dyn CommandRunner, program: &str, args: &[&str]) -> bool {
     !matches!(
         runner.run(program, args).await,
@@ -111,7 +122,7 @@ async fn probe(runner: &dyn CommandRunner, program: &str, args: &[&str]) -> bool
 }
 
 /// Session lock: ScreenSaver → loginctl chain on Linux (always present —
-/// neither path has a cheap presence probe); CGSession suspend on macOS.
+/// neither path has a cheap presence probe); the login framework on macOS.
 #[cfg(target_os = "linux")]
 async fn detect_lock(
     runner: &SharedRunner,

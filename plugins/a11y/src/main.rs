@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use a11y_plugin::bus::{Bus, DbusBus};
+use a11y_plugin::bus::Bus;
+#[cfg(not(target_os = "macos"))]
+use a11y_plugin::bus::DbusBus;
 use a11y_plugin::handler::{self, ACTIONS, WALK_DEADLINE};
 use a11y_plugin::model::A11yError;
 use tokio::sync::OnceCell;
@@ -25,16 +27,23 @@ fn manifest() -> PluginManifest {
 /// The bus is connected on first use (and retried after a failure), so a
 /// plugin started before the session's accessibility bus still works.
 struct App {
-    bus: OnceCell<Arc<DbusBus>>,
+    bus: OnceCell<Arc<dyn Bus>>,
 }
 
 impl App {
-    async fn bus(&self) -> Result<Arc<DbusBus>, A11yError> {
-        self.bus
-            .get_or_try_init(|| async { DbusBus::connect().await.map(Arc::new) })
-            .await
-            .cloned()
+    async fn bus(&self) -> Result<Arc<dyn Bus>, A11yError> {
+        self.bus.get_or_try_init(connect).await.cloned()
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn connect() -> Result<Arc<dyn Bus>, A11yError> {
+    Ok(Arc::new(DbusBus::connect().await?))
+}
+
+#[cfg(target_os = "macos")]
+async fn connect() -> Result<Arc<dyn Bus>, A11yError> {
+    Ok(Arc::new(a11y_plugin::macos::MacBus::new()))
 }
 
 impl ConcurrentHandler for App {
@@ -53,8 +62,7 @@ impl ConcurrentHandler for App {
     async fn on_action(&self, req: ActionRequest) -> Vec<Envelope> {
         let r = match self.bus().await {
             Ok(bus) => {
-                let bus: &dyn Bus = bus.as_ref();
-                handler::handle(bus, &req.action, &req.params_json, WALK_DEADLINE).await
+                handler::handle(bus.as_ref(), &req.action, &req.params_json, WALK_DEADLINE).await
             }
             Err(e) => Err(e),
         };

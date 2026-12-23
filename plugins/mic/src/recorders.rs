@@ -42,6 +42,9 @@ pub struct Config {
     pub default_channels: u16,
     /// `MIC_PLUGIN_CHUNK_MS`: default chunk duration; per-call param wins.
     pub default_chunk_ms: u32,
+    /// Record through Core Audio instead of the Linux recorders. A field, not
+    /// a `cfg`, so both chains are tested everywhere.
+    pub macos: bool,
 }
 
 impl Default for Config {
@@ -52,6 +55,7 @@ impl Default for Config {
             default_rate_hz: DEFAULT_RATE_HZ,
             default_channels: DEFAULT_CHANNELS,
             default_chunk_ms: DEFAULT_CHUNK_MS,
+            macos: cfg!(target_os = "macos"),
         }
     }
 }
@@ -76,6 +80,7 @@ impl Config {
             // Channels cap mirrors sound-card reality; anything above is a typo.
             default_channels: parse_num(env(CHANNELS_ENV), 1, 8, DEFAULT_CHANNELS as u32) as u16,
             default_chunk_ms: parse_num(env(CHUNK_MS_ENV), 10, 1000, DEFAULT_CHUNK_MS),
+            macos: cfg!(target_os = "macos"),
         }
     }
 }
@@ -86,10 +91,9 @@ impl Config {
 
 const KNOWN_RECORDERS: [&str; 3] = ["pw-cat", "parec", "arecord"];
 
-/// True when `bin` is one of the built-in backends.
-pub fn is_known_recorder(bin: &str) -> bool {
-    KNOWN_RECORDERS.contains(&bin)
-}
+/// Not a binary: the plugin records through AudioToolbox itself.
+pub const CORE_AUDIO: &str = "coreaudio";
+const MAC_RECORDERS: [&str; 1] = [CORE_AUDIO];
 
 /// Ordered candidate binaries for one capture request.
 ///
@@ -100,15 +104,20 @@ pub fn is_known_recorder(bin: &str) -> bool {
 /// Override mode (`MIC_PLUGIN_RECORDER`): exactly that binary is used. Only
 /// the known three may be pinned — an unknown recorder would need unknown
 /// flags, and unlike playback there is no sane pass-through argv for it.
-pub fn recorder_chain(override_bin: Option<&str>) -> Result<Vec<String>, String> {
+pub fn recorder_chain(macos: bool, override_bin: Option<&str>) -> Result<Vec<String>, String> {
+    let known: &[&str] = if macos {
+        &MAC_RECORDERS
+    } else {
+        &KNOWN_RECORDERS
+    };
     match override_bin {
-        Some(bin) if is_known_recorder(bin) => Ok(vec![bin.to_string()]),
+        Some(bin) if known.contains(&bin) => Ok(vec![bin.to_string()]),
         Some(bin) => Err(format!(
             "ERR_MIC_BAD_PARAMS: MIC_PLUGIN_RECORDER='{bin}' is not a known \
              recorder (expected one of: {})",
-            KNOWN_RECORDERS.join(", ")
+            known.join(", ")
         )),
-        None => Ok(KNOWN_RECORDERS.iter().map(|b| b.to_string()).collect()),
+        None => Ok(known.iter().map(|b| b.to_string()).collect()),
     }
 }
 
@@ -168,6 +177,11 @@ pub fn build_args(
             args.push("-".to_string());
             args
         }
+        CORE_AUDIO => {
+            let mut args = vec![rate_hz.to_string(), channels.to_string()];
+            args.extend(device.map(str::to_string));
+            args
+        }
         // Unreachable via recorder_chain, but never panic in prod paths:
         // an unpinned unknown binary just gets the stdout sink.
         _ => vec!["-".to_string()],
@@ -203,6 +217,10 @@ pub struct RealSpawner;
 #[async_trait]
 impl RecorderSpawner for RealSpawner {
     async fn spawn(&self, bin: &str, args: &[String]) -> Result<BoxedRecorder, String> {
+        #[cfg(target_os = "macos")]
+        if bin == CORE_AUDIO {
+            return crate::macos::start(args).map(|r| Box::new(r) as BoxedRecorder);
+        }
         let mut cmd = Command::new(bin);
         cmd.args(args)
             .stdin(Stdio::null())
@@ -436,21 +454,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn macos_records_by_itself() {
+        assert_eq!(recorder_chain(true, None).unwrap(), vec![CORE_AUDIO]);
+        assert!(recorder_chain(true, Some("arecord")).is_err());
+        assert_eq!(
+            build_args(CORE_AUDIO, 16000, 1, Some("AirPods")),
+            vec!["16000", "1", "AirPods"]
+        );
+    }
+
+    #[test]
     fn auto_chain_is_pwcat_parec_arecord() {
         assert_eq!(
-            recorder_chain(None).unwrap(),
+            recorder_chain(false, None).unwrap(),
             vec!["pw-cat", "parec", "arecord"]
         );
     }
 
     #[test]
     fn override_pins_known_backend() {
-        assert_eq!(recorder_chain(Some("arecord")).unwrap(), vec!["arecord"]);
+        assert_eq!(
+            recorder_chain(false, Some("arecord")).unwrap(),
+            vec!["arecord"]
+        );
     }
 
     #[test]
     fn override_rejects_unknown_backend() {
-        let err = recorder_chain(Some("my-recorder")).unwrap_err();
+        let err = recorder_chain(false, Some("my-recorder")).unwrap_err();
         assert!(err.contains("ERR_MIC_BAD_PARAMS"), "{err}");
         assert!(err.contains("known recorder"), "{err}");
         assert!(err.contains("pw-cat") && err.contains("arecord"), "{err}");

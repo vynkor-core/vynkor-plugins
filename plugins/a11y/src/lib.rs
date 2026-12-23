@@ -7,4 +7,6 @@
 
 pub mod bus;
 pub mod handler;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod model;

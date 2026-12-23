@@ -11,8 +11,8 @@ use tokio::sync::Mutex;
 
 use crate::error::CaptureError;
 use crate::paths::{data_dir, record_filename};
-use crate::screenshot::{parse as parse_region, Region};
-use crate::session::{detect_session, SessionType};
+use crate::screenshot::{check_permission, parse as parse_region, Region};
+use crate::session::{current_session, SessionType};
 use crate::spawner::{BoxedProcess, Spawner};
 
 pub const DEFAULT_MAX_DURATION_MS: u64 = 1_800_000; // 30 minutes
@@ -80,6 +80,14 @@ fn record_args(
             args.push(path.to_string());
             Some(("ffmpeg", args))
         }
+        SessionType::Macos => {
+            let mut args = vec!["-v".to_string(), "-x".to_string()];
+            if let Region::Rect { x, y, w, h } = region {
+                args.push(format!("-R{x},{y},{w},{h}"));
+            }
+            args.push(path.to_string());
+            Some(("screencapture", args))
+        }
         SessionType::Gnome | SessionType::Kde | SessionType::Unknown => None,
     }
 }
@@ -107,12 +115,18 @@ pub async fn start(
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_MAX_DURATION_MS);
 
-    let ext = "mp4";
+    let session = current_session();
+    check_permission(session)?;
+    // screencapture writes QuickTime whatever the name says
+    let ext = if session == SessionType::Macos {
+        "mov"
+    } else {
+        "mp4"
+    };
     let filename = record_filename(ext);
     let path = data_dir().join(&filename);
     let path_str = path.to_string_lossy().to_string();
 
-    let session = detect_session(&|k| std::env::var(k).ok());
     let Some((bin, args)) = record_args(session, region, &path_str) else {
         return Err(CaptureError::NotSupported("record"));
     };
@@ -185,6 +199,13 @@ async fn finish(mut active: ActiveRecording) -> Result<Value, CaptureError> {
     }
     active.process.start_kill();
 
+    // screencapture says nothing when it fails. Right after a boot macOS needs
+    // up to ten seconds to start recording; a stop before that leaves no file
+    if active.path.extension().is_some_and(|e| e == "mov") && !active.path.exists() {
+        return Err(CaptureError::Backend(
+            "macOS had not started recording yet; record again, a little longer".into(),
+        ));
+    }
     let duration_ms = active.started_at.elapsed().as_millis() as u64;
     Ok(serde_json::json!({
         "path": active.path.to_string_lossy(),

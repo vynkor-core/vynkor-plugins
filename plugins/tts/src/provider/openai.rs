@@ -1,4 +1,5 @@
-//! OpenAI TTS adapter (POST /v1/audio/speech, Bearer auth).
+//! Adapter for OpenAI-compatible TTS servers (POST {base_url}/audio/speech,
+//! Bearer auth). OpenAI itself is refused at parse time, see request.rs.
 
 use std::collections::HashMap;
 
@@ -6,18 +7,15 @@ use crate::provider::{
     encode_base64, wav_duration_seconds, wav_info, AudioResult, HttpRequestJson, Provider,
 };
 use crate::request::{
-    AudioFormat, SynthesizeParams, DEFAULT_OPENAI_BASE_URL, DEFAULT_OPENAI_MODEL,
-    NETWORK_MAX_TIMEOUT_MS,
+    AudioFormat, SynthesizeParams, DEFAULT_COMPATIBLE_MODEL, NETWORK_MAX_TIMEOUT_MS,
 };
 
-pub struct OpenAiProvider;
+pub struct OpenAiCompatibleProvider;
 
-impl Provider for OpenAiProvider {
+impl Provider for OpenAiCompatibleProvider {
     fn build_http_request(&self, params: &SynthesizeParams, api_key: &str) -> HttpRequestJson {
-        let base_url = params
-            .base_url
-            .clone()
-            .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
+        // parse_request refuses this provider without a base_url
+        let base_url = params.base_url.as_deref().unwrap_or_default();
         let format = match params.format {
             AudioFormat::Mp3 => "mp3",
             AudioFormat::Wav => "wav",
@@ -25,10 +23,10 @@ impl Provider for OpenAiProvider {
             AudioFormat::Opus => "opus",
             AudioFormat::Aac => "aac",
             AudioFormat::Flac => "flac",
-            AudioFormat::Ulaw => unreachable!("openai rejects ulaw at parse time"),
+            AudioFormat::Ulaw => unreachable!("openai-compatible rejects ulaw at parse time"),
         };
         let body = serde_json::json!({
-            "model": params.model.clone().unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string()),
+            "model": params.model.clone().unwrap_or_else(|| DEFAULT_COMPATIBLE_MODEL.to_string()),
             "input": params.text,
             "voice": params.voice,
             "response_format": format,
@@ -51,7 +49,7 @@ impl Provider for OpenAiProvider {
 
     fn parse_response(&self, body: &[u8], format: AudioFormat) -> Result<AudioResult, String> {
         let (sample_rate_hz, num_channels, duration_seconds) = match format {
-            // Raw PCM: OpenAI documents pcm as 24 kHz, 16-bit, mono.
+            // Raw PCM: the OpenAI API documents pcm as 24 kHz, 16-bit, mono.
             AudioFormat::Pcm => (24000, 1, body.len() as f32 / (24000 * 2) as f32),
             AudioFormat::Wav => {
                 let (rate, channels) = wav_info(body).unwrap_or((0, 0));
@@ -62,7 +60,7 @@ impl Provider for OpenAiProvider {
             AudioFormat::Mp3 | AudioFormat::Opus | AudioFormat::Aac | AudioFormat::Flac => {
                 (0, 0, 0.0)
             }
-            AudioFormat::Ulaw => unreachable!("openai rejects ulaw at parse time"),
+            AudioFormat::Ulaw => unreachable!("openai-compatible rejects ulaw at parse time"),
         };
         Ok(AudioResult {
             format: format.as_str().to_string(),
@@ -81,11 +79,11 @@ mod tests {
 
     fn params() -> SynthesizeParams {
         SynthesizeParams {
-            provider: P::OpenAi,
+            provider: P::OpenAiCompatible,
             text: "hello".to_string(),
             voice: "alloy".to_string(),
-            api_key_env: "OPENAI_API_KEY".to_string(),
-            base_url: None,
+            api_key_env: "MY_TTS_KEY".to_string(),
+            base_url: Some("http://localhost:8880/v1".to_string()),
             model: None,
             format: AudioFormat::Mp3,
             speed: 1.0,
@@ -95,9 +93,9 @@ mod tests {
 
     #[test]
     fn build_http_request_shape() {
-        let req = OpenAiProvider.build_http_request(&params(), "sk-test");
+        let req = OpenAiCompatibleProvider.build_http_request(&params(), "sk-test");
         assert_eq!(req.method, "POST");
-        assert_eq!(req.url, "https://api.openai.com/v1/audio/speech");
+        assert_eq!(req.url, "http://localhost:8880/v1/audio/speech");
         assert_eq!(req.headers["Authorization"], "Bearer sk-test");
         assert!(req.body.contains("\"voice\":\"alloy\""));
         assert!(req.body.contains("\"response_format\":\"mp3\""));
@@ -109,7 +107,7 @@ mod tests {
         let mut p = params();
         p.base_url = Some("http://localhost:8080/v1".to_string());
         p.timeout_ms = 90_000;
-        let req = OpenAiProvider.build_http_request(&p, "sk-test");
+        let req = OpenAiCompatibleProvider.build_http_request(&p, "sk-test");
         assert_eq!(req.url, "http://localhost:8080/v1/audio/speech");
         assert_eq!(req.timeout_ms, NETWORK_MAX_TIMEOUT_MS);
     }
@@ -118,14 +116,14 @@ mod tests {
     fn build_http_request_uses_pcm_format() {
         let mut p = params();
         p.format = AudioFormat::Pcm;
-        let req = OpenAiProvider.build_http_request(&p, "sk-test");
+        let req = OpenAiCompatibleProvider.build_http_request(&p, "sk-test");
         assert!(req.body.contains("\"response_format\":\"pcm\""));
     }
 
     #[test]
     fn parse_mp3_passthrough() {
         let body = vec![0x49, 0x44, 0x33, 0x04, 0x00];
-        let result = OpenAiProvider
+        let result = OpenAiCompatibleProvider
             .parse_response(&body, AudioFormat::Mp3)
             .unwrap();
         assert_eq!(result.format, "mp3");
@@ -137,7 +135,7 @@ mod tests {
     #[test]
     fn parse_wav_recovers_metadata() {
         let wav = crate::provider::f32_to_wav(&[0.0; 48000], 24000, 1);
-        let result = OpenAiProvider
+        let result = OpenAiCompatibleProvider
             .parse_response(&wav, AudioFormat::Wav)
             .unwrap();
         assert_eq!(result.format, "wav");
@@ -150,7 +148,7 @@ mod tests {
     fn parse_pcm_known_rate_and_duration() {
         // 24000 Hz mono 16-bit -> 96000 bytes = 2.0 s
         let body = vec![0u8; 96_000];
-        let result = OpenAiProvider
+        let result = OpenAiCompatibleProvider
             .parse_response(&body, AudioFormat::Pcm)
             .unwrap();
         assert_eq!(result.format, "pcm");
@@ -167,7 +165,7 @@ mod tests {
         ] {
             let mut p = params();
             p.format = format;
-            let req = OpenAiProvider.build_http_request(&p, "sk-test");
+            let req = OpenAiCompatibleProvider.build_http_request(&p, "sk-test");
             assert!(
                 req.body
                     .contains(&format!("\"response_format\":\"{value}\"")),
@@ -181,7 +179,9 @@ mod tests {
     fn parse_new_container_formats_report_zero_metadata() {
         for format in [AudioFormat::Opus, AudioFormat::Aac, AudioFormat::Flac] {
             let body = vec![0xFF, 0x00, 0x01, 0x02];
-            let result = OpenAiProvider.parse_response(&body, format).unwrap();
+            let result = OpenAiCompatibleProvider
+                .parse_response(&body, format)
+                .unwrap();
             assert_eq!(result.format, format.as_str());
             assert_eq!(result.sample_rate_hz, 0);
             assert_eq!(result.num_channels, 0);

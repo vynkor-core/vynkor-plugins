@@ -245,6 +245,69 @@
       }
     },
     {
+      "name": "notify_feed",
+      "description": "For the user's paired phones and computers: notifications shown on the host after a cursor, so they can show them too. Read-only; use notify_list to look through the inbox.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "default": "",
+            "description": "The cursor of the previous answer. Empty: no notifications, only the current cursor."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "Pass it as `after` next time."
+          },
+          "more": {
+            "type": "integer",
+            "description": "How many older notifications were left out of a long answer."
+          },
+          "notifications": {
+            "type": "array",
+            "description": "Oldest first. Silent and already read ones are not in it.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "created_at_ms": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "created_at_ms",
+                "title",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "cursor",
+          "more",
+          "notifications"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "notify_mark_read",
       "description": "Mark one stored inbox notification (by id from notify_list or a notify_send response) as read; returns updated:false if it was already read or didn't exist.",
       "risk": "low",

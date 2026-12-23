@@ -118,3 +118,14 @@ player* above). `MEDIA_PLUGIN_DEFAULT_PLAYER` (earlier releases) is ignored.
   from `wireplumber`) or, without PipeWire, PulseAudio's `pactl`. Without
   either, stream actions return `ERR_MEDIA_AUDIO_UNAVAILABLE` and MPRIS
   actions keep working.
+
+## macOS
+
+The plugin controls Music and Spotify through their AppleScript dictionaries,
+under the same player names as on Linux. macOS asks once per app; a refusal
+gives `ERR_MEDIA_PERMISSION_DENIED`.
+
+- Browsers and other players are not visible: macOS 15.4 closed the "now
+  playing" interface to other programs.
+- `media_stream*` is not supported: macOS has no per-application volume.
+- Spotify for macOS cannot repeat one track.

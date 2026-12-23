@@ -1,0 +1,13 @@
+[package]
+name = "vynkor-mac-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "macOS system calls shared by the desktop plugins; empty on other systems"
+
+[lib]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+objc2 = "0.6"

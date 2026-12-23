@@ -171,7 +171,7 @@ pub async fn handle_start(
     outbound: &OutboundTx,
     req: &StartRequest,
 ) -> Result<Value, String> {
-    let chain = recorder_chain(cfg.recorder_override.as_deref())?;
+    let chain = recorder_chain(cfg.macos, cfg.recorder_override.as_deref())?;
 
     // Resolve the effective source device once; every argv build uses it.
     let device = req.device.clone().or_else(|| cfg.default_device.clone());
@@ -324,7 +324,10 @@ mod tests {
     }
 
     fn cfg() -> RecorderConfig {
-        RecorderConfig::default()
+        RecorderConfig {
+            macos: false,
+            ..RecorderConfig::default()
+        }
     }
 
     fn start_params(target: &str) -> Value {

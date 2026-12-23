@@ -15,7 +15,7 @@ Two providers behind one normalized interface:
 | Provider | Where it runs | What it is |
 |---|---|---|
 | `sherpa` | **in-process** (local) | sherpa-onnx ONNX inference — zipformer/whisper offline models, fully offline |
-| `openai` | cloud, via `network` | OpenAI Audio API (`whisper-1` / `gpt-4o-transcribe` / `gpt-4o-mini-transcribe`) |
+| `openai` | cloud, via `network` | OpenAI Audio API (`gpt-transcribe`; `whisper-1` / `gpt-4o-transcribe` / `gpt-4o-mini-transcribe` until OpenAI shuts them down on 2027-02-26) |
 
 The cloud provider routes every request through the `network` plugin's
 `http_request` action, so `network` must also be registered and running
@@ -84,8 +84,8 @@ Request (`ActionRequest.params_json`):
 - `timeout_ms` — optional, default/cap `60000`. Cloud requests are
   additionally capped at `network`'s own 30 s HTTP limit.
 - `base_url`, `model` — optional per-provider overrides (defaults:
-  `https://api.openai.com/v1` / `whisper-1`; for `openai`, `model` must be
-  one of the ids `stt_models` lists).
+  `https://api.openai.com/v1` / `gpt-transcribe`, or `whisper-1` with a custom
+  `base_url`; for `openai`, `model` must be one of the ids `stt_models` lists).
 
 Response (`ActionResponse.data_json`) on success, normalized across both
 providers:
@@ -124,8 +124,8 @@ Returns the models the provider exposes:
 ```
 
 - `sherpa` — the single operator-configured model.
-- `openai` — the known model id list (`whisper-1`, `gpt-4o-transcribe`,
-  `gpt-4o-mini-transcribe`).
+- `openai` — the known model id list (`gpt-transcribe`, `whisper-1`,
+  `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`).
 
 ## Actions: `stt_listen_start` / `stt_listen_stop`
 

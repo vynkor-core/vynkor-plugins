@@ -27,6 +27,11 @@ fn session(s: Option<Session>) -> Result<Session, String> {
     })
 }
 
+/// The one thing that can be missing on a Mac.
+pub const MAC_PERMISSION: &str = "macOS has not allowed Vynkor to control the keyboard and \
+     pointer: open System Settings > Privacy & Security > Accessibility, switch Vynkor on and \
+     try again";
+
 fn require(r: &dyn Runner, tool: Tool, what: &str) -> Result<Tool, String> {
     if r.has(tool) {
         Ok(tool)
@@ -35,6 +40,9 @@ fn require(r: &dyn Runner, tool: Tool, what: &str) -> Result<Tool, String> {
             Tool::Wtype => "install wtype (needs a compositor with virtual-keyboard support: wlroots, Hyprland, niri)",
             Tool::Ydotool => "install ydotool and run ydotoold (uinput); Wayland has no other way to move the pointer",
             Tool::Xdotool => "install xdotool",
+            Tool::Quartz => {
+                return Err(format!("ERR_INPUT_NOT_SUPPORTED: {what}: {MAC_PERMISSION}"));
+            }
         };
         Err(format!(
             "ERR_INPUT_NOT_SUPPORTED: {what} needs {}; {hint}",
@@ -74,6 +82,7 @@ pub async fn handle(
             let s = sess.map(|s| match s {
                 Session::Wayland => "wayland",
                 Session::X11 => "x11",
+                Session::MacOs => "macos",
             });
             let kb = sess
                 .map(backend::keyboard_tool)
@@ -83,7 +92,11 @@ pub async fn handle(
                 .map(backend::pointer_tool)
                 .filter(|t| r.has(*t))
                 .map(Tool::bin);
-            Ok(json!({ "session": s, "keyboard": kb, "pointer": ptr }))
+            let mut out = json!({ "session": s, "keyboard": kb, "pointer": ptr });
+            if sess == Some(Session::MacOs) && kb.is_none() {
+                out["reason"] = json!(MAC_PERMISSION);
+            }
+            Ok(out)
         }
         "input_type" => {
             let text = p["text"]

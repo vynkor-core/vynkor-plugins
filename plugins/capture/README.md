@@ -64,3 +64,13 @@ auto-stops via `SIGINT` (the backend flushes a valid container) if
 `xdg-desktop-portal` fallback can block up to 120 seconds on a live D-Bus
 call — a sequential loop would stall every other action request and the
 kernel's `Ping` for that whole window.
+
+## macOS
+
+Screenshots and `.mov` recordings use `screencapture`, text recognition uses
+Apple's Vision framework; all of it is part of macOS. Needs the Screen
+Recording permission for Vynkor: `capture_status` reports it as
+`screen_permission`. macOS applies a new permission after Vynkor restarts.
+
+Right after a boot the first recording can take up to ten seconds to start.
+Stopping it earlier gives an error and no file; later recordings start at once.

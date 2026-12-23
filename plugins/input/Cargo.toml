@@ -1,6 +1,6 @@
 [package]
 name = "input-plugin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -18,6 +18,9 @@ vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "io-util"] }
 serde_json = "1"
 async-trait = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+vynkor-mac-native = { path = "../_shared/mac-native" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

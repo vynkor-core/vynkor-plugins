@@ -83,3 +83,9 @@ plugin).
 | `SOUND_PLUGIN_PLAYER` | *(unset)* | Pin one backend binary (skips capability filtering) |
 | `SOUND_PLUGIN_DEVICE` | *(unset)* | Default output device; per-call `device` param wins |
 | `SOUND_PLUGIN_MAX_BYTES` | `33554432` | Cap on source size in bytes (file stat or decoded inline audio) |
+
+## macOS
+
+The player is `afplay`, part of macOS; `ffplay`, if installed, takes the formats
+Core Audio cannot open (Ogg, WebM). Neither can play to a chosen device, so
+clips go to the default output.

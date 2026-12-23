@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-15"
+    "lastUpdated": "2026-12-22"
   },
   "revoked": [],
   "a11y": {
@@ -1276,6 +1276,20 @@
         "signature": "34cb9a5d8720e173799e13f9adf3c404723dee31ed3a9f41d4b6fe3ee8f62675bbccb5c0abacc4503f4ab62a68a07923db6f4272eaf0f0d651f81f564bd3c504",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.3": {
+        "archive_url": "dist/speech/versions/0.2.3/speech-0.2.3.zip",
+        "sha256": "d488cead203eb55a3422a7a6ecee926bc525a8ee1568eb0bdc305ce797f1af4c",
+        "signature": "c3ab1bf6041fdb311fa1a37aee635cb8bc9a0dedb628ba438e441f6f9a99e74baacd797e591e3a35a19a3ee8c19c20fbe2be354736aa00af75931634210eb60e",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.4": {
+        "archive_url": "dist/speech/versions/0.2.4/speech-0.2.4.zip",
+        "sha256": "1826f2e2680db6fe5c55639aa5cf87034efdb855957ac778c197cf89954070c1",
+        "signature": "594e4682d26e910d33b7f930eef6d2786a400897d11a0ef13f604c41a2ef35a4cb4b215c09835b81d3a4be9b34f7b7dfc19d956377fb7114e82e59010a8b1b09",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1316,6 +1330,13 @@
         "archive_url": "dist/stt/versions/0.2.3/stt-0.2.3.zip",
         "sha256": "12c5f45cfd1ccc3220a512d867914c0eb60acb9e1e96a4fdc6a1e9be14c2a3ef",
         "signature": "f0e38d89cdc312a8dce0c437b653415d85910f1a4f47d47c8fc4e9ca85902421dd8a9c10dc75f044509a576f6b7282779e93b339c3846ace9e5e0503e692340b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.4": {
+        "archive_url": "dist/stt/versions/0.2.4/stt-0.2.4.zip",
+        "sha256": "5bf736c75108f372113cfb73deef50f82939d9527b0c97b65bc29ddea15bd0ff",
+        "signature": "0b36f4274903c2606e57082d94581946537f55d3289c52c5880e1fec92ef2dec7a4fb7ffa2dd3e30130e0a8de134d46f8f8b533301d32c49e725ef820965d00a",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1586,6 +1607,20 @@
         "archive_url": "dist/tts/versions/0.1.3/tts-0.1.3.zip",
         "sha256": "f193a02b1a1fe137f0b147a67337aca9be1ad6f3f71b08a566d076f7341cc785",
         "signature": "640fbba0b57edfad93a08851efced560fe42fe46aa01eb461b0a84460dd9083c1cc0999a1a7689ae36cf715188795c519b9947cd36b535694547676aee46550a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/tts/versions/0.1.4/tts-0.1.4.zip",
+        "sha256": "ca92fc64f1f95eb28cf1027b3733b516c37e8cb38baaa7583fc4cc0e56bcdcea",
+        "signature": "8569a0b55356e94badc6860a4da97cbd8835e112f5998299735e6fecb89ed13f2c3dcd0fcbc4fa2175ff440621192772804e682b69a0b18778a698f3beae4405",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.5": {
+        "archive_url": "dist/tts/versions/0.1.5/tts-0.1.5.zip",
+        "sha256": "652d9983f65a2f1b6db4840b9c747158bab845efa1920a3f7b7a7dfe76f540db",
+        "signature": "08f84bf0783cf4fd76c1a3621fe015eef04ca44458000d9ae6d28149756c6cf624ee63e2b53e603f4b37b5b3ec9920b33879e02f5da5083280fb9ad8308b4e07",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }

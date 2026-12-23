@@ -74,3 +74,29 @@ until they update.
 Rehearsed on 2026-12-08 against a local HTTP store with two test keys:
 publish with A, client trusting A then A+B, re-sign with B, client
 trusting B only installs; the same client refuses the A-signed registry.
+
+## Lessons
+
+- **"Bad session key" means a wrong passphrase.** It is followed by "the
+  seed must be 32 bytes, got 0", because the signer reads an empty pipe.
+  Signing comes before the upload, so nothing was published: run the
+  command again. For a passphrase kept in a file, set
+  `VYNKOR_SIGN_PASSFILE`.
+- **Keep the passphrase in a password manager,** and check that it opens the
+  key before deleting any other copy:
+  `gpgconf --kill gpg-agent; gpg -d ~/.sign/vynkor_sign.gpg >/dev/null && echo OK`.
+- **Check the build before signing.** Compare the artifact's `registry.json`
+  with the live one: only the released versions may be new. Afterwards,
+  download the archives back, compare their sha256 and run
+  `scripts/store-smoke.sh <slug>...`.
+- **Release from a separate worktree.** `sign-and-publish.sh` overwrites
+  `registry.json` and `dist/`. `.env` is not in git: link it into the
+  worktree, and remove the link before removing the worktree.
+- **Watch provider shutdown dates.** Cloud model ids are defaults in our
+  code, so a retired model breaks installs that never set one. 2027-01-06:
+  OpenAI speech (removed in tts 0.1.5 and speech 0.2.4). 2027-02-26: OpenAI
+  `whisper-1` and the `gpt-4o` transcribe models (default changed in stt
+  0.2.4 and speech 0.2.3).
+- **Dependabot cannot do coupled or breaking bumps.** `hkdf`, `hmac` and
+  `sha2` move together; `mail-parser` 1.0 and `rumqttc` 0.25 need code
+  changes. Closed on 2026-12-23, to be done by hand.

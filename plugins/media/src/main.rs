@@ -8,6 +8,8 @@
 
 mod audio;
 mod bus;
+#[cfg(target_os = "macos")]
+mod macos;
 mod manifest;
 mod mpris;
 mod resolve;
@@ -127,6 +129,11 @@ async fn handle_action_request(req: ActionRequest) -> ActionResponse {
     };
 
     let result: Result<Value, String> = match req.action.as_str() {
+        action if cfg!(target_os = "macos") && action.starts_with("media_stream") => Err(
+            "ERR_MEDIA_NOT_SUPPORTED: macOS has no per-application volume; media_volume sets \
+             the player's own"
+                .to_string(),
+        ),
         "media_play" => {
             let uri = match params.get("uri") {
                 None | Some(Value::Null) => None,

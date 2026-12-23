@@ -2,10 +2,18 @@
 
 Source review on 2026-12-22 covers 50 plugin manifests, including 49 entries
 in the existing registry and the unpublished `phone` plugin. The
-[native preview](MACOS_PLUGIN_PREVIEW.md) contains ten P0 and three P1
-candidates. The Mac
-runtime and installation checks are pending. Keep plugin IDs, action
-schemas, events and stored data formats shared across platforms. Add macOS
+[native preview](MACOS_PLUGIN_PREVIEW.md) started with ten P0 and three P1
+candidates. The Mac runtime and installation checks are pending.
+
+Since then the desktop plugins have native backends: `system`, `mic`,
+`sound`, `capture`, `hotkey`, `input`, `window`, `a11y`, `media`,
+`connectivity`, `metrics`, `presence` and `browser`. The "macOS" section of
+each README says what works, what does not and which permission it needs.
+They share `plugins/_shared/mac-native`. `scripts/check-macos.sh` lints and
+tests every plugin on a Mac. The tables below still hold for the acceptance
+checks, which need a person at a real Mac.
+
+Keep plugin IDs, action schemas, events and stored data formats shared across platforms. Add macOS
 implementations where a plugin touches the desktop or operating system.
 
 ## P0 — Install, chat and receive reminders on a Mac host

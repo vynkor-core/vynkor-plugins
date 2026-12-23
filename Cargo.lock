@@ -4,13 +4,14 @@ version = 4
 
 [[package]]
 name = "a11y-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde",
  "serde_json",
  "tokio",
  "vynkor-dbus-connect",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -257,8 +258,9 @@ dependencies = [
 
 [[package]]
 name = "browser-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "libc",
  "serde_json",
  "tempfile",
  "tokio",
@@ -338,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "capture-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -350,6 +352,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "vynkor-dbus-connect",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -537,13 +540,14 @@ dependencies = [
 
 [[package]]
 name = "connectivity-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde",
  "serde_json",
  "tokio",
  "vynkor-dbus-connect",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "zbus",
@@ -1303,13 +1307,14 @@ dependencies = [
 
 [[package]]
 name = "hotkey-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "futures-util",
  "serde",
  "serde_json",
  "tokio",
  "vynkor-dbus-connect",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "vynkor-wire",
@@ -1543,11 +1548,12 @@ dependencies = [
 
 [[package]]
 name = "input-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde_json",
  "tokio",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
 ]
@@ -1786,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "media-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1819,6 +1825,7 @@ dependencies = [
 name = "metrics-plugin"
 version = "0.1.2"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tokio",
@@ -1829,12 +1836,13 @@ dependencies = [
 
 [[package]]
 name = "mic-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde_json",
  "tempfile",
  "tokio",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "vynkor-wire",
@@ -2011,6 +2019,21 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "objc2"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8"
+dependencies = [
+ "objc2-encode",
+]
+
+[[package]]
+name = "objc2-encode"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
 
 [[package]]
 name = "once_cell"
@@ -2296,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "presence-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -3127,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "sound-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3153,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "speech-plugin"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "serde_json",
  "speech-listen",
@@ -3218,7 +3241,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "stt-plugin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -3297,9 +3320,10 @@ dependencies = [
 
 [[package]]
 name = "system-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
+ "libc",
  "serde",
  "serde_json",
  "sysinfo",
@@ -3592,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "tts-plugin"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "base64 0.23.1",
  "mp3lame-encoder",
@@ -3762,6 +3786,14 @@ version = "0.1.0"
 dependencies = [
  "tokio",
  "zbus",
+]
+
+[[package]]
+name = "vynkor-mac-native"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.1",
+ "objc2",
 ]
 
 [[package]]
@@ -3987,12 +4019,13 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "window-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde",
  "serde_json",
  "tokio",
+ "vynkor-mac-native",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
 ]

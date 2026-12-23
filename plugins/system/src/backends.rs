@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
+
 use crate::error::SystemError;
 
 /// Battery charge state, normalized across UPower (Linux) and pmset (macOS).
@@ -54,6 +56,15 @@ pub struct VolumeStatus {
     pub muted: bool,
 }
 
+/// Wire state of the active profile plus what the host offers.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ProfileState {
+    /// Active profile as the daemon spells it (our three canonical strings,
+    /// or a raw value from a future daemon release).
+    pub profile: String,
+    pub available: Vec<String>,
+}
+
 #[async_trait::async_trait]
 pub trait Battery: Send + Sync {
     async fn status(&self) -> Result<BatteryStatus, SystemError>;
@@ -83,11 +94,8 @@ pub trait SessionLock: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait PowerProfiles: Send + Sync {
-    async fn get(&self) -> Result<crate::power_profile::ProfileState, SystemError>;
-    async fn set(
-        &self,
-        profile: crate::request::Profile,
-    ) -> Result<crate::power_profile::ProfileState, SystemError>;
+    async fn get(&self) -> Result<ProfileState, SystemError>;
+    async fn set(&self, profile: crate::request::Profile) -> Result<ProfileState, SystemError>;
 }
 
 /// The set of backends detected on this host. `None` = capability absent →

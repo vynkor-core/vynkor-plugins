@@ -94,13 +94,24 @@ impl ConcurrentHandler for App {
             "capture_ocr" => ocr::capture_ocr(self.spawner.as_ref(), &params).await,
             "capture_status" => {
                 let s = session::build_status_report();
-                Ok(serde_json::json!({
+                #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+                let mut v = serde_json::json!({
                     "session_type": s.session_type,
                     "screenshot_backend": s.screenshot_backend,
                     "record_backend": s.record_backend,
                     "ocr_available": s.ocr_available,
                     "portal_available": s.portal_available,
-                }))
+                });
+                #[cfg(target_os = "macos")]
+                {
+                    use vynkor_mac_native::permission;
+                    let allowed = permission::screen_capture();
+                    v["screen_permission"] = allowed.into();
+                    if !allowed {
+                        v["reason"] = permission::SCREEN_HELP.into();
+                    }
+                }
+                Ok(v)
             }
             other => {
                 return vec![response_envelope(

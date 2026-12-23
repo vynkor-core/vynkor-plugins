@@ -240,7 +240,7 @@ pub async fn handle_play(
     reap_finished(state);
 
     // Resolve the concrete file to hand to the player.
-    let (source_path, temp_path, source_desc, format_is_wav) = match &req.source {
+    let (source_path, temp_path, source_desc, format) = match &req.source {
         Source::File(path) => {
             let meta = std::fs::metadata(path)
                 .map_err(|e| format!("ERR_SOUND_SOURCE_UNREADABLE: cannot access '{path}': {e}"))?;
@@ -251,9 +251,8 @@ pub async fn handle_play(
                     cfg.max_bytes
                 ));
             }
-            let ext = path.rsplit('.').next().unwrap_or("");
-            let wav = ext.eq_ignore_ascii_case("wav");
-            (path.clone(), None, path.clone(), wav)
+            let ext = path.rsplit('.').next().unwrap_or("").to_string();
+            (path.clone(), None, path.clone(), ext)
         }
         Source::Inline {
             data_base64,
@@ -282,14 +281,15 @@ pub async fn handle_play(
                 tmp.to_string_lossy().into_owned(),
                 Some(tmp),
                 format!("inline/{format}"),
-                format == "wav",
+                format.clone(),
             )
         }
     };
 
     // Pick the backend chain and spawn the first working candidate.
     let chain = player_chain(
-        format_is_wav,
+        cfg.macos,
+        &format,
         req.volume,
         req.device.as_deref(),
         cfg.player_override.as_deref(),
@@ -324,6 +324,12 @@ pub async fn handle_play(
         Some(pair) => pair,
         None => {
             cleanup_temp(temp_path.as_deref());
+            if cfg.macos {
+                return Err(format!(
+                    "ERR_SOUND_PROVIDER_MISSING: macOS cannot play '{format}' itself; \
+                     install ffmpeg (brew install ffmpeg) or use wav, mp3, m4a, flac"
+                ));
+            }
             return Err(format!(
                 "ERR_SOUND_PROVIDER_MISSING: no working audio player found \
                  (tried: {}); install pw-cat (pipewire), paplay (libpulse), \
@@ -407,6 +413,10 @@ fn cleanup_temp(temp_path: Option<&std::path::Path>) {
 }
 
 pub async fn handle_devices() -> Result<serde_json::Value, String> {
+    if cfg!(target_os = "macos") {
+        let sinks = try_system_profiler().await?;
+        return Ok(serde_json::json!({ "sinks": sinks, "provider": "coreaudio" }));
+    }
     let sinks = match try_pactl().await {
         Ok(v) => v,
         Err(_) => try_wpctl().await.unwrap_or_default(),
@@ -417,6 +427,39 @@ pub async fn handle_devices() -> Result<serde_json::Value, String> {
         "pactl/wpctl"
     };
     Ok(serde_json::json!({"sinks": sinks, "provider": provider}))
+}
+
+async fn try_system_profiler() -> Result<Vec<Value>, String> {
+    let run = tokio::process::Command::new("/usr/sbin/system_profiler")
+        .args(["SPAudioDataType", "-json"])
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+        .await
+        .map_err(|_| "ERR_SOUND_INTERNAL: system_profiler timed out".to_string())?
+        .map_err(|e| format!("ERR_SOUND_INTERNAL: system_profiler: {e}"))?;
+    parse_system_profiler(&out.stdout)
+}
+
+/// Output devices from `system_profiler SPAudioDataType -json`; the default
+/// one is `RUNNING`, like the sink in use on Linux.
+fn parse_system_profiler(json: &[u8]) -> Result<Vec<Value>, String> {
+    let v: Value = serde_json::from_slice(json)
+        .map_err(|e| format!("ERR_SOUND_INTERNAL: system_profiler: {e}"))?;
+    let groups = v["SPAudioDataType"].as_array().cloned().unwrap_or_default();
+    Ok(groups
+        .iter()
+        .flat_map(|g| g["_items"].as_array().cloned().unwrap_or_default())
+        .filter(|d| d["coreaudio_device_output"].as_u64().unwrap_or(0) > 0)
+        .map(|d| {
+            let default = d["coreaudio_default_audio_output_device"] == "spaudio_yes";
+            json!({
+                "name": d["_name"],
+                "description": d["_name"],
+                "state": if default { "RUNNING" } else { "IDLE" },
+            })
+        })
+        .collect())
 }
 
 async fn try_pactl() -> Result<Vec<serde_json::Value>, String> {
@@ -551,8 +594,56 @@ mod tests {
             player_override: None,
             default_device: None,
             temp_dir: dir.path().to_path_buf(),
+            macos: false,
         };
         (cfg, dir)
+    }
+
+    #[test]
+    fn mac_outputs_are_listed_without_microphones() {
+        let json = br#"{"SPAudioDataType":[{"_name":"coreaudio_device","_items":[
+            {"_name":"MacBook Pro Microphone","coreaudio_device_input":1},
+            {"_name":"MacBook Pro Speakers","coreaudio_device_output":2,
+             "coreaudio_default_audio_output_device":"spaudio_yes"},
+            {"_name":"HDMI","coreaudio_device_output":8}]}]}"#;
+        let sinks = parse_system_profiler(json).unwrap();
+        assert_eq!(sinks.len(), 2);
+        assert_eq!(sinks[0]["name"], "MacBook Pro Speakers");
+        assert_eq!(sinks[0]["state"], "RUNNING");
+        assert_eq!(sinks[1]["state"], "IDLE");
+        assert!(parse_system_profiler(b"x").is_err());
+    }
+
+    /// Plays 50 ms of silence through the real player.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn live_afplay_starts_and_ends() {
+        let (mut cfg, _dir) = cfg();
+        cfg.macos = true;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(836u32.to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend(800u32.to_le_bytes());
+        wav.extend([0u8; 800]);
+        let st = state();
+        let req = PlayRequest::parse(&json!({
+            "data_base64": base64::engine::general_purpose::STANDARD.encode(&wav), "format": "wav", "volume": 0.2
+        }))
+        .unwrap();
+        let v = handle_play(&crate::players::RealSpawner, &cfg, &st, &req)
+            .await
+            .unwrap();
+        assert_eq!(v["player"], "afplay");
+        for _ in 0..100 {
+            if handle_status(&st)["count"] == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("afplay never finished");
     }
 
     const SILENT_WAV_B64: &str = "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";

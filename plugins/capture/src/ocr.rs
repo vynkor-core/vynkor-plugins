@@ -20,11 +20,8 @@ fn reject_flaggy(s: &str, field: &str) -> Result<(), CaptureError> {
 }
 
 pub async fn capture_ocr(spawner: &dyn Spawner, params: &Value) -> Result<Value, CaptureError> {
-    let lang = params
-        .get("lang")
-        .and_then(Value::as_str)
-        .unwrap_or("eng")
-        .to_string();
+    let requested_lang = params.get("lang").and_then(Value::as_str);
+    let lang = requested_lang.unwrap_or("eng").to_string();
     reject_flaggy(&lang, "lang")?;
 
     let path_param = params.get("path").and_then(Value::as_str);
@@ -62,25 +59,40 @@ pub async fn capture_ocr(spawner: &dyn Spawner, params: &Value) -> Result<Value,
         }
     };
 
-    let (code, stdout) = spawner
-        .run_capturing(
-            "tesseract",
-            &[input_path, "stdout".to_string(), "-l".to_string(), lang],
-        )
-        .await
-        .map_err(|e| {
-            if e.contains("ERR_CAPTURE_PROVIDER_MISSING") {
-                CaptureError::NotSupported("ocr")
-            } else {
-                CaptureError::Backend(e)
-            }
-        })?;
-    if code != 0 {
-        return Err(CaptureError::Backend(format!(
-            "tesseract exited with code {code}"
-        )));
+    // unit tests cover the tesseract path on every system
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let _ = spawner;
+        let languages = crate::macos::languages(requested_lang)?;
+        let text =
+            tokio::task::spawn_blocking(move || crate::macos::recognize(&input_path, &languages))
+                .await
+                .map_err(|e| CaptureError::Backend(e.to_string()))??;
+        Ok(serde_json::json!({ "text": text }))
     }
-    Ok(serde_json::json!({ "text": stdout }))
+
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let (code, stdout) = spawner
+            .run_capturing(
+                "tesseract",
+                &[input_path, "stdout".to_string(), "-l".to_string(), lang],
+            )
+            .await
+            .map_err(|e| {
+                if e.contains("ERR_CAPTURE_PROVIDER_MISSING") {
+                    CaptureError::NotSupported("ocr")
+                } else {
+                    CaptureError::Backend(e)
+                }
+            })?;
+        if code != 0 {
+            return Err(CaptureError::Backend(format!(
+                "tesseract exited with code {code}"
+            )));
+        }
+        Ok(serde_json::json!({ "text": stdout }))
+    }
 }
 
 #[cfg(test)]

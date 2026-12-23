@@ -179,7 +179,7 @@ if [[ ! -f "$bin_path" ]]; then
 fi
 
 if [[ -n "$native_arch" ]]; then
-    lipo -verify_arch "$native_arch" "$bin_path"
+    lipo "$bin_path" -verify_arch "$native_arch"
     file -b "$bin_path" | grep -q 'Mach-O.*executable' || {
         echo "refusing to package a non-executable Mach-O file" >&2; exit 1;
     }

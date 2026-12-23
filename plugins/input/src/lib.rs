@@ -16,3 +16,5 @@
 pub mod backend;
 pub mod handler;
 pub mod keys;
+#[cfg(target_os = "macos")]
+pub mod macos;
