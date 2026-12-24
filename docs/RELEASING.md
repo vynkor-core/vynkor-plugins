@@ -36,9 +36,9 @@ to sign by hand.
 - What this gives up: whoever can merge to `develop` can publish a signed plugin.
   Keep two-factor sign-in on for everyone who can, and rotate the key (below) if
   an account is lost.
-- The desktop app's updater (vynkor-desktop, not released yet) trusts the same
-  key for its list of versions, so a leak would reach further than the plugin
-  store. Consider a separate key before the first desktop release with updates.
+- The desktop app's updater has a key of its own, which is not in GitHub
+  (vynkor-desktop, `packaging/publish-updates.sh`): a leak of this one reaches
+  the plugin store only.
 - In use since 2026-12-23. The setup also takes `VYNKOR_SIGN_PASSFILE`.
 
 ## By hand

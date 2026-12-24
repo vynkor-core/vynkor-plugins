@@ -529,7 +529,7 @@ fn summary(checks: &[Check], url: Option<&str>, now: i64, window: i64) -> Value 
             .get((p * latency.len()).div_ceil(100).checked_sub(1)?)
             .copied()
     };
-    let uptime = (total > 0).then(|| 100.0 * latency.len() as f64 / total as f64);
+    let uptime = (total > 0).then_some(100.0 * latency.len() as f64 / total as f64);
     json!({"total":total,"successful":latency.len(),"uptime_percent":uptime,"p50_ms":percentile(50),"p95_ms":percentile(95)})
 }
 
