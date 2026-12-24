@@ -952,6 +952,16 @@
         "dependencies": {
           "vector-db": ">=0.0.0"
         }
+      },
+      "0.1.4": {
+        "archive_url": "dist/indexer/versions/0.1.4/indexer-0.1.4.zip",
+        "sha256": "49cfab4a611f929c7c809f833f21361d8382c4082e3bf8f488fed0f24e5790e7",
+        "signature": "219aa0357b1cd7d2f7ffb0c527b97bcc062f6acf08e1f9aef6029952fb3c75aba942bde3ef45097b5db24e1e5e5554e1aa4e0f6bb2f01e1f409c9a2735f9e602",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "vector-db": ">=0.0.0"
+        }
       }
     }
   },
@@ -1739,6 +1749,13 @@
         "signature": "8d45a5b344b7fff0c88314e90deda820429c1bce42c7dee08ffda1f162b13bec33e39516aff877f639ecec6e7b7552576a420e211a39d945dfc16bef5d831e08",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.6": {
+        "archive_url": "dist/speech/versions/0.2.6/speech-0.2.6.zip",
+        "sha256": "5c721ef7703f0c4ee309d97ff4a9f7a2e8030d1e80c0804efcad810219e6fc2c",
+        "signature": "7945dae6932aada4a06494142117bfb0feb03dd5b0127f3c61ba2d72c24f95272946c87b01cfabfdd19d8c14c5437295adc9de10d337940653149f1e75824109",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1793,6 +1810,13 @@
         "archive_url": "dist/stt/versions/0.2.5/stt-0.2.5.zip",
         "sha256": "15248f0e3e636e5bf14536755e130fd1b5858989a21cefc8ada14b01356d7e55",
         "signature": "4a91691da2e5e21ff3d872301806d60467cda4b39d393fb99802ec73587cce73c3edfe799e68ce49ff5e4d811657f212a1d8126cd20cc3fb5cce5bbd8bf6bf09",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.6": {
+        "archive_url": "dist/stt/versions/0.2.6/stt-0.2.6.zip",
+        "sha256": "bfc224388062e83e20f9c7a91bf0256811b15983ecfbb7ab7603a32d0d3c87cb",
+        "signature": "4803a23a794c3499c866ee0668ce4c94bd83f0e5926ce8da9cbfe7a1983c9f9692bc167225152f38cc8834accb27e8019fb772057bcb733544375846d2b86207",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -2029,6 +2053,13 @@
         "signature": "d4f59c3ebb99790ad2a4af627e1d51996e2503ed65186567cf6f0cc05c7c8c5deff5d8d8fd8d1f9fee85cd830309b471760d50a2a21473eeb48d0bc0c37f0e09",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.5": {
+        "archive_url": "dist/telegram/versions/0.1.5/telegram-0.1.5.zip",
+        "sha256": "c4d9e8f94918239b568a56376ff7587af78a6d8dc85b4ea10f675eeaef651a3c",
+        "signature": "e793df411e507f416605347a48c43bbd407d863fb7e43b18cd4dd7b8fac9938ff1dbaa811cebee0ba962462d69fad5173cc3983a934da4a790bfd46b6c41b50a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -2203,6 +2234,17 @@
         "archive_url": "dist/uptime/versions/0.1.3/uptime-0.1.3.zip",
         "sha256": "9b5d4b32f3678beb3fe9c306c1ffe779b66847479aaeea318579e98da69a6913",
         "signature": "227f0fc3b4feaf6304212ab0bbc0bc53d5e639724465cb976653976398bcc61cf6e40e31effaab5336d2c8ede6f95d49d75157494f3d160a1266e4388762810a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.4": {
+        "archive_url": "dist/uptime/versions/0.1.4/uptime-0.1.4.zip",
+        "sha256": "5916924c2c8221a6d1f84989da5dc80f4607fada879dc29005cbc31363d817a5",
+        "signature": "2bd1ea8b11c0dbf9df16a0262d87b67b0013392e2140fc0528dddc75d44e717a4d32f4c6a76292f947a53e1c2ed97cb76362dce5830c7625ce613b4d64d40b00",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
