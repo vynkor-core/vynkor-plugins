@@ -1,6 +1,6 @@
 {
   "plugin_id": "uptime",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": ["PERMISSION_STORAGE", "PERMISSION_NETWORK", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": { "min": "0.1.0", "max": "*" },
   "binary": "uptime",
@@ -35,10 +35,10 @@
     },
     {
       "name": "uptime_list",
-      "description": "List monitored URLs with their ids and latest status. Read-only.",
+      "description": "List monitored URLs with their ids and what the newest check found: `up` (null until the first check), `checked_at_ms`, and `down_since_ms` while a site does not answer. Read-only.",
       "risk": "low",
       "input": { "type": "object", "properties": {}, "additionalProperties": false },
-      "output": { "type": "object", "properties": { "targets": { "type": "array", "items": { "$ref": "#/$defs/target" } } }, "required": ["targets"], "additionalProperties": false }
+      "output": { "type": "object", "properties": { "targets": { "type": "array", "items": { "$ref": "#/$defs/listed" } } }, "required": ["targets"], "additionalProperties": false }
     },
     {
       "name": "uptime_check",
@@ -128,6 +128,7 @@
     }
   ],
   "$defs": {
+    "listed": { "type": "object", "properties": { "id": { "type": "string" }, "url": { "type": "string" }, "created_at_ms": { "type": "integer" }, "up": { "type": ["boolean", "null"] }, "checked_at_ms": { "type": ["integer", "null"] }, "down_since_ms": { "type": ["integer", "null"] } }, "required": ["id", "url", "created_at_ms", "up", "checked_at_ms", "down_since_ms"], "additionalProperties": false },
     "target": {
       "type": "object",
       "properties": {

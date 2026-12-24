@@ -791,6 +791,22 @@ async fn handle_download_media(config: &Config, params: &Value) -> Result<Handle
     Err("tg_download_media: message not found or has no media".to_string())
 }
 
+/// where a voice note lands when the caller names no path: a name nobody can guess
+/// and prepare, in the temporary folder (`$TMPDIR` on a Mac)
+fn voice_path(peer: &str, message_id: u64) -> String {
+    let safe: String = peer
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    std::env::temp_dir()
+        .join(format!("tg_voice_{safe}_{message_id}_{nanos:x}.ogg"))
+        .to_string_lossy()
+        .into_owned()
+}
+
 async fn handle_transcribe_voice(config: &Config, params: &Value) -> Result<HandleResult, String> {
     let peer_str = optional_peer(params);
     let message_id = params
@@ -804,7 +820,7 @@ async fn handle_transcribe_voice(config: &Config, params: &Value) -> Result<Hand
         .or_else(|| params.get("path"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("/tmp/tg_voice_{}_{}.ogg", peer_str.replace(':', "_"), message_id));
+        .unwrap_or_else(|| voice_path(peer_str, message_id));
     let account = resolve_account(params, config);
     check_antiban(config, account).await?;
     let client = get_client(config, account)?;
@@ -1685,6 +1701,13 @@ async fn resolve_peer(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_voice_note_stays_in_the_temporary_folder() {
+        let p = std::path::PathBuf::from(voice_path("../../etc/x", 7));
+        assert_eq!(p.parent(), Some(std::env::temp_dir().as_path()));
+        assert_ne!(voice_path("@a", 7), voice_path("@a", 7));
+    }
 
     #[test]
     fn vault_api_hash_wins_and_incomplete_accounts_drop() {

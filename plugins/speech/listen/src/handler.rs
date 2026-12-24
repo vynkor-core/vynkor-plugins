@@ -22,6 +22,68 @@ struct NetworkHttpResponse {
     body_encoding: String,
 }
 
+/// longest a voice note may take to convert
+const CONVERT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A folder of this user's only, gone with everything in it when dropped.
+struct PrivateDir(std::path::PathBuf);
+
+impl PrivateDir {
+    fn new() -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("vyn-stt-{}-{n}-{nanos:x}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        // fails when it is already there, so nobody can prepare it for us
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// OGG/Opus, as messengers send voice notes, as 16 kHz mono WAV.
+async fn ogg_to_wav(ogg: &[u8]) -> Result<Vec<u8>, String> {
+    let dir = PrivateDir::new().map_err(|e| format!("no temporary folder: {e}"))?;
+    let (from, to) = (dir.0.join("in.ogg"), dir.0.join("out.wav"));
+    tokio::fs::write(&from, ogg)
+        .await
+        .map_err(|e| format!("failed to write temp ogg: {e}"))?;
+    let run = tokio::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-y", "-i"])
+        .arg(&from)
+        .args(["-ar", "16000", "-ac", "1", "-f", "wav"])
+        .arg(&to)
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(CONVERT_TIMEOUT, run)
+        .await
+        .map_err(|_| "ffmpeg timed out".to_string())?
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                "voice notes need ffmpeg, which is not installed".to_string()
+            }
+            _ => format!("ffmpeg failed to start: {e}"),
+        })?;
+    if !out.status.success() {
+        return Err(format!(
+            "ffmpeg failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    tokio::fs::read(&to)
+        .await
+        .map_err(|e| format!("failed to read wav: {e}"))
+}
+
 /// Handle one `stt_transcribe` action end to end. Returns the JSON to
 /// place in `ActionResponse.data_json` on success, or a human-readable
 /// error (never containing a resolved API key) on failure.
@@ -31,44 +93,7 @@ pub async fn handle_stt_transcribe(
 ) -> Result<Vec<u8>, String> {
     let mut params = request::parse_request(params_json)?;
     if params.provider == request::Provider::Sherpa && params.format == request::AudioFormat::Ogg {
-        let wav_bytes = tokio::task::spawn_blocking({
-            let ogg = params.audio.clone();
-            move || {
-                let dir = std::env::temp_dir();
-                let ogg_path = dir.join(format!("stt_in_{}.ogg", std::process::id()));
-                let wav_path = dir.join(format!("stt_out_{}.wav", std::process::id()));
-                std::fs::write(&ogg_path, &ogg)
-                    .map_err(|e| format!("failed to write temp ogg: {e}"))?;
-                let status = std::process::Command::new("ffmpeg")
-                    .args([
-                        "-y",
-                        "-i",
-                        ogg_path.to_str().unwrap(),
-                        "-ar",
-                        "16000",
-                        "-ac",
-                        "1",
-                        "-f",
-                        "wav",
-                        wav_path.to_str().unwrap(),
-                    ])
-                    .output()
-                    .map_err(|e| format!("ffmpeg not found or failed to start: {e}"))?;
-                if !status.status.success() {
-                    return Err(format!(
-                        "ffmpeg failed: {}",
-                        String::from_utf8_lossy(&status.stderr)
-                    ));
-                }
-                let wav =
-                    std::fs::read(&wav_path).map_err(|e| format!("failed to read wav: {e}"))?;
-                let _ = std::fs::remove_file(&ogg_path);
-                let _ = std::fs::remove_file(&wav_path);
-                Ok::<Vec<u8>, String>(wav)
-            }
-        })
-        .await
-        .map_err(|e| format!("ffmpeg task failed: {e}"))??;
+        let wav_bytes = ogg_to_wav(&params.audio).await?;
         params.audio = wav_bytes;
         params.format = request::AudioFormat::Wav;
     }
@@ -296,5 +321,28 @@ mod tests {
     fn parse_cloud_body_rejects_empty_transcript() {
         let err = parse_cloud_body(br#"{"text": ""}"#, &openai_params()).unwrap_err();
         assert!(err.contains("empty transcript"), "error was: {err}");
+    }
+}
+
+#[cfg(test)]
+mod convert_tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_is_private_and_never_shared() {
+        use std::os::unix::fs::PermissionsExt;
+        let (a, b) = (PrivateDir::new().unwrap(), PrivateDir::new().unwrap());
+        assert_ne!(a.0, b.0);
+        let mode = std::fs::metadata(&a.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::write(a.0.join("in.ogg"), b"voice").unwrap();
+        let path = a.0.clone();
+        drop(a);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn garbage_is_an_error() {
+        assert!(ogg_to_wav(b"not audio").await.is_err());
     }
 }

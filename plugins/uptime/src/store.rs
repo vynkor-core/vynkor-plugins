@@ -201,10 +201,14 @@ impl Db {
         Ok(())
     }
     pub async fn list_checks(&self) -> Result<Vec<Check>, String> {
+        self.latest_checks(usize::MAX).await
+    }
+    /// The newest `max` checks, in no particular order.
+    pub async fn latest_checks(&self, max: usize) -> Result<Vec<Check>, String> {
         let v = self
             .call("db_keys", serde_json::json!({"prefix": CHECK_PREFIX}))
             .await?;
-        let keys: Vec<String> = v
+        let mut keys: Vec<String> = v
             .get("keys")
             .and_then(Value::as_array)
             .ok_or_else(|| format!("db_keys bad: {v}"))?
@@ -212,6 +216,12 @@ impl Db {
             .filter_map(Value::as_str)
             .map(|s| s.to_string())
             .collect();
+        // ids only grow
+        let id = |k: &String| k[CHECK_PREFIX.len()..].parse::<u64>().unwrap_or(0);
+        if keys.len() > max {
+            keys.sort_unstable_by_key(|k| std::cmp::Reverse(id(k)));
+            keys.truncate(max);
+        }
         if keys.is_empty() {
             return Ok(Vec::new());
         }

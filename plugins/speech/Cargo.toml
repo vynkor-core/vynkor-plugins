@@ -1,6 +1,6 @@
 [package]
 name = "speech-plugin"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 publish = false
 
@@ -12,7 +12,7 @@ path = "src/main.rs"
 vynkor-sdk = "0.0.9"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 vynkor-wire = "0.0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "process", "fs"] }
 serde_json = "1"
 synth-engine = { path = "synth", package = "speech-synth" }
 listen-engine = { path = "listen", package = "speech-listen" }
