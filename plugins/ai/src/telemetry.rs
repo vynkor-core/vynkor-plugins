@@ -254,7 +254,7 @@ pub(crate) fn goal_cost(db: &AiDb, goal_id: &str) -> rusqlite::Result<serde_json
             let misses: Option<i64> = r.get(5)?;
             let rate = hits.zip(misses).and_then(|(hit, miss)| {
                 let total = hit + miss;
-                (total != 0).then(|| hit as f64 / total as f64)
+                (total != 0).then_some(hit as f64 / total as f64)
             });
             Ok(serde_json::json!({
                 "attempts": calls, "priced_attempts": priced, "unpriced_attempts": calls - priced,
