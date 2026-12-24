@@ -129,7 +129,10 @@ echo "==> registry PR"
 branch="release/registry-$(date -u +%Y%m%d-%H%M%S)"
 cd "$REPO_ROOT"
 git fetch -q origin develop
+# develop may have got another registry.json while the build ran
+git checkout -q -- registry.json
 git switch -q -c "$branch" origin/develop
+cp "$work/build/registry.json" registry.json
 git add registry.json
 git commit -q -m "chore(release): registry after $label"
 git push -q -u origin "$branch"
