@@ -238,7 +238,8 @@ impl Handler {
         // every row (bug #3): `running_bytes` tracks the serialized size of
         // the rows collected so far and bails the moment it crosses the cap,
         // so a runaway `SELECT` can't balloon memory before the check fires.
-        let mut query = sqlx::query(sql);
+        // the statement is the caller's own by design; values go in as parameters
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         for p in params {
             query = bind_json_param(query, p);
         }
@@ -453,9 +454,9 @@ impl Handler {
 }
 
 fn bind_json_param<'q>(
-    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
     value: &'q Value,
-) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
     match value {
         Value::Null => query.bind(None::<String>),
         Value::Bool(b) => query.bind(*b as i64),

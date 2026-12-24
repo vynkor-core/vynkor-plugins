@@ -1,0 +1,18 @@
+[advisories]
+ignore = [
+  # zip 2.6: build script of sherpa-onnx-sys, unpacks its own release archive;
+  # not in a shipped plugin.
+  "RUSTSEC-2026-0367",
+  "RUSTSEC-2026-0368",
+  "RUSTSEC-2026-0369",
+  "RUSTSEC-2026-0429",
+  "RUSTSEC-2026-0545",
+  "RUSTSEC-2026-0548",
+  # rustls-webpki 0.102: rumqttc 0.25 (mqtt) names only its error type;
+  # certificates are checked by rustls 0.23 with a current webpki.
+  "RUSTSEC-2026-0049",
+  "RUSTSEC-2026-0098",
+  "RUSTSEC-2026-0099",
+  "RUSTSEC-2026-0104",
+  "RUSTSEC-2026-0382",
+]

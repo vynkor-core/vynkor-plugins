@@ -1,0 +1,30 @@
+# Known vulnerabilities in the dependencies (RustSec). Weekly as well, because an
+# advisory appears without any change here. What is accepted, and why, is in
+# .cargo/audit.toml.
+name: audit
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    paths: ["**/Cargo.lock", ".cargo/audit.toml", ".github/workflows/audit.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install cargo-audit --locked
+      - name: Audit every lock file
+        run: |
+          status=0
+          for lock in $(git ls-files | grep 'Cargo.lock$'); do
+            echo "== $lock"
+            cargo audit --file "$lock" || status=1
+          done
+          exit $status

@@ -1,6 +1,6 @@
 {
   "plugin_id": "automations",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"

@@ -101,10 +101,12 @@ pub async fn open_pool(config: &DbConfig) -> Result<SqlitePool, String> {
     // v1 = the state/meta tables above; data from before the convention
     // (user_version 0) is already v1
     if step != vynkor_plugin_schema::Step::Current {
-        sqlx::query(&format!("pragma user_version = {SCHEMA_VERSION}"))
-            .execute(&pool)
-            .await
-            .map_err(|e| format!("failed to record schema version: {e}"))?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "pragma user_version = {SCHEMA_VERSION}"
+        )))
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("failed to record schema version: {e}"))?;
     }
 
     Ok(pool)

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use grammers_client::Client;
-use grammers_client::types::Dialog;
+use grammers_client::peer::Dialog;
 use grammers_mtsender::{ConnectionParams, SenderPool, SenderPoolHandle};
 use grammers_session::storages::SqliteSession;
 use grammers_session::updates::UpdatesLike;
@@ -96,9 +96,9 @@ impl SessionPool {
     pub async fn connect(
         &self,
         account: &AccountConfig,
-    ) -> Result<mpsc::UnboundedReceiver<UpdatesLike>> {
+    ) -> Result<mpsc::Receiver<UpdatesLike>> {
         let session = std::sync::Arc::new(
-            SqliteSession::open(&account.session_path).with_context(|| {
+            SqliteSession::open(&account.session_path).await.with_context(|| {
                 format!(
                     "failed to load/create session file {}",
                     account.session_path
@@ -114,8 +114,8 @@ impl SessionPool {
             ..Default::default()
         };
         let pool = SenderPool::with_configuration(session, account.api_id, params);
-        let client = Client::new(&pool);
-        let handle = pool.handle.clone();
+        let handle = pool.handle.thin.clone();
+        let client = Client::new(pool.handle);
         let updates_rx = pool.updates;
 
         let runner = tokio::spawn(pool.runner.run());

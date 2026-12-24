@@ -1,6 +1,6 @@
 {
   "plugin_id": "notes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": ["PERMISSION_STORAGE", "PERMISSION_EVENT_PUBLISH"],
   "kernel_compatibility_range": {
     "min": "0.1.0",

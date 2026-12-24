@@ -1,6 +1,6 @@
 [package]
 name = "calendar-plugin"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 publish = false
 
@@ -13,8 +13,8 @@ name = "calendar"
 path = "src/main.rs"
 
 [dependencies]
-vynkor-sdk = "0.0.7"
-vynkor-wire = "0.0.5"
+vynkor-sdk = "0.0.9"
+vynkor-wire = "0.0.8"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 vynkor-plugin-runtime = { path = "../_shared/plugin-runtime" }
 async-trait = "0.1"

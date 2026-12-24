@@ -1,6 +1,6 @@
 [package]
 name = "database-plugin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -13,15 +13,15 @@ name = "database"
 path = "src/main.rs"
 
 [dependencies]
-vynkor-sdk = "0.0.7"
-vynkor-wire = "0.0.5"
+vynkor-sdk = "0.0.9"
+vynkor-wire = "0.0.8"
 vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 futures-util = "0.3"
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 [dev-dependencies]
 tempfile = "3"

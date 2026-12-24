@@ -243,6 +243,7 @@ mod tests {
                     event_type: "plugin.presence.arrived".into(),
                     payload_json: br#"{"person":"Ann"}"#.to_vec(),
                     retry_count: 0,
+                    cursor: String::new(),
                 })),
                 ..Default::default()
             })
