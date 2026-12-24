@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-23"
+    "lastUpdated": "2026-12-24"
   },
   "revoked": [],
   "a11y": {
@@ -615,6 +615,13 @@
         "signature": "3f58759aea0334bc5f77daa718365b124bc0cfdde51345546947446106faf35c4781cfb0b6d97148eb53b69437fef009df89f0c56a2c5433f97fea6f13787901",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.4": {
+        "archive_url": "dist/email/versions/0.2.4/email-0.2.4.zip",
+        "sha256": "4b48be3129ba96475260e2c13bba0d55b239f922d0235a533777a371e78e9c90",
+        "signature": "9cc0d7997460fe1733fc0878f4b00a870b7dfa7ec0fa594da2b76436a02a908c2c60dfffa21e4bc0d0b3ce7d86eda507ae1c2516a56b7bf09f893c0f1581760f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1059,6 +1066,13 @@
         "archive_url": "dist/network/versions/0.1.1/network-0.1.1.zip",
         "sha256": "c9d31d4a6ea54006ffd034ab8efa673342aa6be243e30a6fef30d5d55422b746",
         "signature": "1d944bff1829a792b5139b76f3c974a7839cc3d97dc38c844b4730f9456efbeef0e5650791322214b1983bb1b5cb7e6c588061e79a5c52d1a1ce060e55d6ec01",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.2": {
+        "archive_url": "dist/network/versions/0.1.2/network-0.1.2.zip",
+        "sha256": "2e189c46a1e11df811ac755b68deb6f04d8ed28e2a273c8db3a7283e38df0915",
+        "signature": "ef1c166ad6d8ecf42a6cefb7f828ceb68c15bca506e7c0270c2adc52f2eee09bfff0988da77442ab6b300d0f9d15dd5036b141775e95c4f5382cb3103d3a6804",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
