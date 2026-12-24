@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a11y-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "agent-plugin"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chrono",
  "regex",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "ai-plugin"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -184,7 +184,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "automations-plugin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "browser-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "serde_json",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-plugin"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "capture-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "chats-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rusqlite",
  "serde",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "clipboard-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "serde",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "cloud-sync-plugin"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "connectivity-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -568,7 +568,7 @@ checksum = "7c74b8349d32d297c9134b8c88677813a227df8f779daa29bfc29c183fe3dca6"
 
 [[package]]
 name = "contacts-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "daemon-plugin"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -979,7 +979,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "filesystem-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "github-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "home-plugin"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "hotkey-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "futures-util",
  "serde",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "indexer-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "hex",
@@ -1538,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "input-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "libc",
@@ -1690,7 +1690,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "library-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rand 0.8.8",
  "serde",
@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "media-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "metrics-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "libc",
  "serde",
@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "mic-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "mqtt-plugin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "notes-plugin"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "serde",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "notify-plugin"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2303,7 +2303,7 @@ dependencies = [
 
 [[package]]
 name = "presence-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "serde",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "rss-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "scheduler-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "chrono-tz 0.10.4",
@@ -2854,7 +2854,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "search-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2867,7 +2867,7 @@ dependencies = [
 
 [[package]]
 name = "secrets-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -3097,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "sound-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3123,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "speech-plugin"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "serde_json",
  "speech-listen",
@@ -3188,7 +3188,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "stt-plugin"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "sync-client-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3267,7 +3267,7 @@ dependencies = [
 
 [[package]]
 name = "system-plugin"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "async-trait",
  "libc",
@@ -3295,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "tasks-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3307,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "telegram-bot-plugin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3577,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "tts-plugin"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "mp3lame-encoder",
@@ -3667,7 +3667,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "uptime-plugin"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3899,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "weather-plugin"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -3980,7 +3980,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "window-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "serde",

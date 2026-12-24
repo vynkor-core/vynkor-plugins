@@ -1,6 +1,6 @@
 {
   "plugin_id": "speech",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "permissions": [
     "PERMISSION_AUDIO_STREAM",
     "PERMISSION_EVENT_PUBLISH",

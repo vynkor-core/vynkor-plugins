@@ -1,6 +1,6 @@
 {
   "plugin_id": "sync-client",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "permissions": ["PERMISSION_SCHEDULER", "PERMISSION_IPC_SEND"],
   "kernel_compatibility_range": {
     "min": "0.1.0",

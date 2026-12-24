@@ -1,6 +1,6 @@
 {
   "plugin_id": "filesystem",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": [
     "files_read",
     "files_write"

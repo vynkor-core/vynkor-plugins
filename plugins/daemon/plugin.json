@@ -1,6 +1,6 @@
 {
   "plugin_id": "daemon",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "permissions": [
     "PERMISSION_AUDIO",
     "PERMISSION_EVENT_PUBLISH"

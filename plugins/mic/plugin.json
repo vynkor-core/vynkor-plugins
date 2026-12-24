@@ -1,6 +1,6 @@
 {
   "plugin_id": "mic",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": ["PERMISSION_AUDIO", "PERMISSION_AUDIO_STREAM", "PERMISSION_IPC_SEND"],
   "kernel_compatibility_range": {
     "min": "0.1.0",
