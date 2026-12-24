@@ -85,3 +85,14 @@ and [AVAudioEngine](https://developer.apple.com/documentation/avfaudio/avaudioen
 3. Add packages to the [architecture-specific release channels](MACOS_PLUGIN_PREVIEW.md)
    after their required dependency and runtime checks. Keep unverified
    actions visibly unavailable in the relevant provider status or UI.
+
+## State on 2026-12-25
+
+All 50 plugins compile for `aarch64-apple-darwin` with warnings as errors, tests
+included. This was checked from Linux; nothing was linked or run on a Mac, so every
+acceptance step above is still open. Mac builds are not published in the store.
+
+- `indexer` reads PDFs with PDFKit when `pdftotext` is missing.
+- `stt`, `speech` and `telegram-bot` need `ffmpeg` for voice notes. Desktop adds the
+  Homebrew folders to `PATH`, so `brew install ffmpeg` is enough under Finder launch.
+- `telegram` keeps voice notes in the user's temporary folder.

@@ -345,6 +345,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list["targets"].as_array().unwrap().len(), 1);
+        // the first check may still be on its way
+        assert!(list["targets"][0].get("up").is_some());
         let id = added["id"].as_str().unwrap();
         let rem = shim
             .call("uptime_remove", serde_json::json!({"id": id}))

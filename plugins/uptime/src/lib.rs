@@ -145,7 +145,25 @@ pub async fn handle_action(
         request::UptimeRequest::List => {
             let mut targets = db.list_targets().await?;
             targets.sort_by_key(|a| a.created_at_ms);
-            ok(json!({"targets": targets}), None)
+            // several per target: checks by hand and slow scans mix in
+            let checks = db.latest_checks(targets.len() * 8).await?;
+            let states = db.list_states().await?;
+            let rows: Vec<Value> = targets
+                .iter()
+                .map(|t| {
+                    let last = checks
+                        .iter()
+                        .filter(|c| c.url == t.url)
+                        .max_by_key(|c| c.timestamp_ms);
+                    json!({
+                        "id": t.id, "url": t.url, "created_at_ms": t.created_at_ms,
+                        "up": last.map(|c| c.ok),
+                        "checked_at_ms": last.map(|c| c.timestamp_ms),
+                        "down_since_ms": states.get(&t.id).and_then(|s| s.down_since_ms),
+                    })
+                })
+                .collect();
+            ok(json!({ "targets": rows }), None)
         }
         request::UptimeRequest::Check { url, timeout_ms } => {
             let res = do_check(rpc.clone(), &url, timeout_ms).await;

@@ -1,6 +1,6 @@
 {
   "plugin_id": "stt",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "permissions": [
     "network",
     "secrets",

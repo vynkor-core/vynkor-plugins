@@ -28,7 +28,7 @@ INDEXER_PLUGIN_ROOTS ─walk─▶ changed files ─extract─▶ chunks ─vec_
 - **Extract.**
   - Text formats are read as UTF-8 (binary files are refused).
   - HTML loses its markup, scripts and styles.
-  - PDF goes through `pdftotext` from poppler (argv-only, 60 s and 8 MiB
+  - PDF goes through `pdftotext` from poppler, or PDFKit on a Mac without it (argv-only, 60 s and 8 MiB
     caps); without it PDFs are skipped with an error in `index_status`.
   - Titles come from the first `# ` heading, `<title>`, or the file name.
 - **Chunk.** About 1200 characters, cut at paragraph/line/sentence

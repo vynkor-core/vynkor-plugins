@@ -68,44 +68,85 @@ async fn read_text(path: &Path) -> Result<String, String> {
     Ok(s.trim_start_matches('\u{feff}').to_string())
 }
 
+/// PDFKit through the scripting host every Mac has; the path is an argument, never code.
+#[cfg(target_os = "macos")]
+const PDFKIT: &str = "ObjC.import('PDFKit');
+function run(argv) {
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+  if (doc.isNil()) throw new Error('not a readable PDF');
+  return ObjC.unwrap(doc.string) || '';
+}";
+
 async fn pdf(path: &Path) -> Result<String, String> {
-    let mut child = tokio::process::Command::new("pdftotext")
-        .args(["-q", "-enc", "UTF-8"])
-        .arg(path)
-        .arg("-")
+    let mut poppler = tokio::process::Command::new("pdftotext");
+    poppler.args(["-q", "-enc", "UTF-8"]).arg(path).arg("-");
+    match output_of("pdftotext", poppler).await {
+        Err(Failed::NotInstalled) => {}
+        done => return done.map_err(|e| e.text("pdftotext")),
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut script = tokio::process::Command::new("/usr/bin/osascript");
+        script.args(["-l", "JavaScript", "-e", PDFKIT]).arg(path);
+        output_of("PDFKit", script)
+            .await
+            .map_err(|e| e.text("PDFKit"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(Failed::NotInstalled.text("pdftotext"))
+}
+
+enum Failed {
+    NotInstalled,
+    Other(String),
+}
+
+impl Failed {
+    fn text(self, tool: &str) -> String {
+        match self {
+            Failed::NotInstalled => {
+                format!("{tool} not installed (poppler); PDFs are skipped")
+            }
+            Failed::Other(why) => why,
+        }
+    }
+}
+
+/// what a program prints, up to [`MAX_TEXT_BYTES`] and within [`PDF_TIMEOUT`]
+async fn output_of(name: &str, mut cmd: tokio::process::Command) -> Result<String, Failed> {
+    let other = |e: std::io::Error| Failed::Other(format!("{name}: {e}"));
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "pdftotext not installed (poppler); PDFs are skipped".to_string()
-            } else {
-                format!("pdftotext: {e}")
-            }
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Failed::NotInstalled,
+            _ => other(e),
         })?;
-    let mut out = child.stdout.take().ok_or("pdftotext: no stdout")?;
-    let read = async {
+    let out = child
+        .stdout
+        .take()
+        .ok_or_else(|| Failed::Other(format!("{name}: no stdout")))?;
+    let run = async {
         let mut buf = Vec::new();
-        let mut chunk = [0u8; 65536];
-        loop {
-            let n = out.read(&mut chunk).await.map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() > MAX_TEXT_BYTES {
-                buf.truncate(MAX_TEXT_BYTES);
-                break;
+        out.take(MAX_TEXT_BYTES as u64)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(other)?;
+        // a cut text is fine, a damaged file is an error and not an empty document
+        if buf.len() < MAX_TEXT_BYTES {
+            let status = child.wait().await.map_err(other)?;
+            if !status.success() && buf.is_empty() {
+                return Err(Failed::Other(format!("{name} cannot read this file")));
             }
         }
-        Ok::<_, String>(buf)
+        Ok(buf)
     };
-    let buf = tokio::time::timeout(PDF_TIMEOUT, read)
+    let buf = tokio::time::timeout(PDF_TIMEOUT, run)
         .await
-        .map_err(|_| "pdftotext timed out".to_string())??;
-    let _ = child.kill().await;
+        .map_err(|_| Failed::Other(format!("{name} timed out")))??;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -249,6 +290,8 @@ trailer<</Root 1 0 R>>\n%%EOF\n";
         let e = extract(&p).await.unwrap();
         assert!(e.text.contains("Hello PDF"), "{:?}", e.text);
         assert_eq!(e.title, "doc");
+        std::fs::write(&p, "not a PDF").unwrap();
+        assert!(extract(&p).await.is_err(), "a damaged file is an error");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
