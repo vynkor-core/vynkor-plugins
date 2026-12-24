@@ -15,7 +15,7 @@ jobs:
       - name: Validate registry.json
         run: python3 -m json.tool registry.json > /dev/null && echo "registry.json valid"
       - name: Check registry schema
-        run: python3 scripts/check-registry.py
+        run: python3 scripts/check-registry.py && python3 scripts/readme-table.py --check
       - name: Shellcheck scripts
         run: |
           bash -n scripts/*.sh && echo "scripts bash ok"
