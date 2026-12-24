@@ -548,7 +548,7 @@ impl Backends<'_> {
             // Drain what already arrived, then the cache.
             if let Some(rx) = events.as_mut() {
                 while let Ok(e) = rx.try_recv() {
-                    if let Some(v) = z2m_report(&e, &state_topic).and_then(&accept) {
+                    if let Some(v) = z2m_report(&e, &state_topic).and_then(accept) {
                         return Ok(Ok(Some(v)));
                     }
                 }
@@ -587,7 +587,7 @@ impl Backends<'_> {
                         tokio::select! {
                             _ = &mut until => break,
                             e = rx.recv() => match e {
-                                Ok(e) => if let Some(v) = z2m_report(&e, &state_topic).and_then(&accept) {
+                                Ok(e) => if let Some(v) = z2m_report(&e, &state_topic).and_then(accept) {
                                     return Ok(Ok(Some(v)));
                                 },
                                 // Fell behind: the next poll covers it.
