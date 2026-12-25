@@ -2,6 +2,15 @@
 
 All notable changes to `media` follow Keep a Changelog + SemVer. `plugin.json` `version` mirrors `Cargo.toml`.
 
+## [0.1.4]
+
+### Added
+- `media_status`: `can_next` and `can_previous`, so a widget can show that the player has no next track (a video in a browser tab, for example).
+
+### Fixed
+- `media_status` without `player` answers when several players play or all of them stand still: it shows the one whose state changed last. It was `ERR_MEDIA_AMBIGUOUS`, so a widget lost the music as soon as a second player was open. Actions still ask which player.
+- A player without `Volume` or `Position` no longer fails the whole status.
+
 ## [Unreleased] — per-app audio streams + active-player resolution (19 actions, 95 tests)
 
 ### Added

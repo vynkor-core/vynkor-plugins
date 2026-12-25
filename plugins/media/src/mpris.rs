@@ -722,6 +722,11 @@ async fn resolve_targets<B: MprisBackend>(
         };
     }
 
+    resolve::choose(&candidates(backend, available).await, intent)
+}
+
+/// The live state of every player, for picking one.
+async fn candidates<B: MprisBackend>(backend: &B, available: Vec<String>) -> Vec<Candidate> {
     let mut cands = Vec::with_capacity(available.len());
     for name in available {
         // A player that vanished between ListNames and here is just skipped.
@@ -747,7 +752,7 @@ async fn resolve_targets<B: MprisBackend>(
             c.audible = heard.get(&c.name).copied();
         }
     }
-    resolve::choose(&cands, intent)
+    cands
 }
 
 /// Exactly one target player (explicit or the active one).
@@ -1032,19 +1037,20 @@ async fn status_with<B: MprisBackend>(
     backend: &B,
     player: Option<&str>,
 ) -> Result<serde_json::Value, String> {
-    let target = resolve_one(backend, player).await?;
+    let target = match player {
+        Some(_) => resolve_one(backend, player).await?,
+        None => {
+            let available = list_players_with(backend).await?;
+            resolve::choose_shown(&candidates(backend, available).await)?
+        }
+    };
     let playback = backend
         .get_playback_status(&target)
         .await
         .map_err(|e| format!("ERR_MEDIA_PLAYER_VANISHED: {e}"))?;
-    let volume = backend
-        .get_volume(&target)
-        .await
-        .map_err(|e| format!("ERR_MEDIA_PLAYER_VANISHED: {e}"))?;
-    let raw_position_us = backend
-        .get_position(&target)
-        .await
-        .map_err(|e| format!("ERR_MEDIA_PLAYER_VANISHED: {e}"))?;
+    // some players leave these out; the track is still worth showing
+    let volume = backend.get_volume(&target).await.unwrap_or(1.0);
+    let raw_position_us = backend.get_position(&target).await.unwrap_or(0);
     let metadata_raw = backend.get_metadata(&target).await.unwrap_or_default();
     let fresh_meta = parse_metadata(&metadata_raw);
     let meta = merge_metadata_cached(&target, fresh_meta);
@@ -1060,6 +1066,9 @@ async fn status_with<B: MprisBackend>(
         .unwrap_or_else(|_| "None".into());
 
     let position_us = extrapolate_position(&target, raw_position_us, rate, &playback);
+    // a browser tab often has no next track; unknown counts as «try it»
+    let can_next = backend.get_capability(&target, "CanGoNext").await;
+    let can_previous = backend.get_capability(&target, "CanGoPrevious").await;
 
     Ok(serde_json::json!({
         "player": target,
@@ -1076,7 +1085,9 @@ async fn status_with<B: MprisBackend>(
         "position_ms": position_us / 1000,
         "rate": rate,
         "shuffle": shuffle,
-        "loop_status": loop_status
+        "loop_status": loop_status,
+        "can_next": can_next.unwrap_or(true),
+        "can_previous": can_previous.unwrap_or(true),
     }))
 }
 
@@ -1645,6 +1656,28 @@ mod tests {
         assert_eq!(v["loop_status"], "None");
         assert_eq!(v["rate"], 1.0);
         assert_eq!(v["position_ms"], 5000);
+    }
+
+    #[tokio::test]
+    async fn status_with_several_players_shows_one() {
+        let v = status_with(&three("Playing", "Playing"), None).await;
+        assert_eq!(v.unwrap()["status"], "Playing");
+        let mut b = three("Stopped", "Stopped");
+        b.statuses.insert(MPD.into(), "Stopped".into());
+        assert_eq!(status_with(&b, None).await.unwrap()["status"], "Stopped");
+        // an action still needs to know which one
+        assert!(next_with(&three("Playing", "Playing"), None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn status_says_whether_there_is_a_next_track() {
+        let mut b = three("Playing", "Stopped");
+        b.caps.insert("CanGoNext".into(), false);
+        let v = status_with(&b, None).await.unwrap();
+        assert_eq!(
+            (&v["can_next"], &v["can_previous"]),
+            (&false.into(), &true.into())
+        );
     }
 
     #[tokio::test]
