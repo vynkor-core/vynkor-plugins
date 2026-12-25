@@ -173,6 +173,11 @@ pub struct GoalDoc {
     /// Ids of past sessions blended into the opening message (debugging).
     #[serde(default)]
     pub recalled_sessions: Vec<String>,
+    /// Tools of the device that started the goal, kept for a resume.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub device_tools: Vec<crate::tools::ToolSpec>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_note: String,
 }
 
 /// Only explicitly replayable checkpoints may re-enter the engine after it
@@ -654,6 +659,8 @@ pub(crate) mod tests {
             history_hint: String::new(),
             tool_trace: Vec::new(),
             recalled_sessions: Vec::new(),
+            device_tools: Vec::new(),
+            device_note: String::new(),
         }
     }
 

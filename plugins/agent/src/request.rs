@@ -36,6 +36,10 @@ pub struct GoalStartParams {
     /// Return at once with status `running`; the goal finishes in the
     /// background and reports through `plugin.agent.step` / `.changed`.
     pub background: bool,
+    /// What the calling device can do itself (see `device_tools`).
+    pub device_tools: Vec<crate::device_tools::Offer>,
+    /// The device's own line for the model, e.g. what is not allowed there.
+    pub device_note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -247,6 +251,9 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
         Some(_) => return Err("params.background must be a boolean".to_string()),
     };
 
+    let device_note = opt_str("device_note")?.unwrap_or_default();
+    check_size("device_note", &device_note, crate::device_tools::NOTE_MAX)?;
+
     Ok(GoalStartParams {
         goal,
         context,
@@ -265,6 +272,8 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
         source,
         cancel_key,
         background,
+        device_tools: crate::device_tools::parse(body)?,
+        device_note,
     })
 }
 

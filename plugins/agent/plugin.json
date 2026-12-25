@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -105,6 +105,19 @@
           "background": {
             "type": "boolean",
             "description": "Return at once with status running; the goal finishes in the background and reports through plugin.agent.step and plugin.agent.changed events."
+          },
+          "device_tools": {
+            "type": "array",
+            "maxItems": 32,
+            "description": "What the calling device can do itself: [{name, description, parameters}]. Offered to the model for this goal as <device>.<name>; a device can only offer itself.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "device_note": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "The device's own line for the model, e.g. which of its abilities are not allowed yet."
           }
         },
         "required": [
@@ -692,6 +705,15 @@
           "off"
         ],
         "description": "kernel (default) fills tool specs from registered manifests via read-only list_plugins/get_manifest commands."
+      },
+      "AGENT_PLUGIN_DEVICE_TOOLS": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ],
+        "default": "on",
+        "description": "on (default) lets a phone that starts a goal offer its own abilities for it; off uses the operator's catalog only."
       },
       "AGENT_PLUGIN_NATIVE_TOOLS": {
         "type": "string",
