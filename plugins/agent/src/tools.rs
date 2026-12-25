@@ -40,7 +40,7 @@ pub const TOOL_TIMEOUT_MIN_MS: u32 = 1_000;
 pub const TOOL_TIMEOUT_MAX_MS: u32 = 120_000;
 pub(crate) const TOOL_TIMEOUT_DEFAULT_MS: u32 = 30_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     /// Allowlisted name with no description anywhere (dispatchable, opaque).
@@ -55,9 +55,11 @@ pub enum Source {
     /// manifest (see [`merge_from_kernel`]) — the operator keeps the fields
     /// they wrote, the plugin supplies the rest.
     Merged,
+    /// Offered by the device that started the goal (see `device_tools`).
+    Device,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
@@ -205,7 +207,7 @@ fn parse_spec(v: &serde_json::Value, index: usize) -> Result<ToolSpec, String> {
 ///
 /// Dispatch limits (`timeout_ms`, `cooldown_ms`, `max_per_goal`) are
 /// deliberately untouched: those are operator policy, not plugin facts.
-fn merge_from_kernel(spec: &mut ToolSpec, kernel: &ToolSpec) {
+pub(crate) fn merge_from_kernel(spec: &mut ToolSpec, kernel: &ToolSpec) {
     let mut filled = false;
     if spec.description.trim().is_empty() && !kernel.description.trim().is_empty() {
         spec.description = kernel.description.clone();
@@ -400,7 +402,7 @@ impl Catalog {
                     match tool.source {
                         Source::Minimal => *tool = found.clone(),
                         Source::File | Source::Merged => merge_from_kernel(tool, found),
-                        Source::Kernel => {}
+                        Source::Kernel | Source::Device => {}
                     }
                 }
             }

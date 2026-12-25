@@ -1,4 +1,3 @@
-
 use super::*;
 use std::collections::{BTreeMap, HashMap as StdHashMap, VecDeque};
 use std::sync::OnceLock;
@@ -819,6 +818,45 @@ async fn wait_for_published(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     None
+}
+
+#[tokio::test]
+async fn the_callers_own_tools_are_offered_and_called() {
+    let shim = start_plugin(Config::default()).await;
+    shim.push_ai_reply(r#"{"tool": "tester.flashlight", "params": {"action": "on"}}"#)
+        .await;
+    shim.push_ai_reply("The light is on.").await;
+    let res = shim
+        .call(
+            "goal_start",
+            serde_json::json!({
+                "goal": "turn on the flashlight",
+                "device_tools": [{"name": "flashlight", "description": "Phone torch",
+                    "parameters": {"type": "object", "properties": {"action": {"type": "string"}}}}],
+                "device_note": "Not allowed yet: SMS."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["final_answer"], "The light is on.", "{res}");
+    let dispatched = shim.dispatched().await;
+    assert_eq!(dispatched[0].0, "tester.flashlight");
+    assert_eq!(dispatched[0].1["action"], "on");
+    let first = shim.ai_requests().await[0].to_string();
+    assert!(first.contains("Phone torch"), "{first}");
+    assert!(first.contains("Not allowed yet: SMS."), "{first}");
+
+    // the next goal without them knows nothing of the phone
+    shim.push_ai_reply(r#"{"tool": "tester.flashlight", "params": {"action": "on"}}"#)
+        .await;
+    shim.push_ai_reply("I cannot.").await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "turn on the flashlight again"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shim.dispatched().await.len(), 1);
 }
 
 #[tokio::test]

@@ -68,6 +68,23 @@ Errors: malformed params (`ERR_AGENT_BAD_PARAMS` naming the field),
 storage failures, `ai` transport errors (land as status `error`, not
 `ACTION_ERROR`, once the goal exists).
 
+### Tools of the calling device
+
+A phone may send what it can do itself:
+
+```json
+{ "goal": "Turn on the flashlight",
+  "device_tools": [{"name": "flashlight", "description": "…", "parameters": {"type": "object"}}],
+  "device_note": "Not allowed on the phone yet: SMS." }
+```
+
+For this goal the model gets them as `<device id>.flashlight` next to the
+operator's catalog, without an allowlist entry. The device id comes from the
+kernel, so a device can only offer itself, never a host plugin or another
+device. An entry the operator lists under the same name keeps its rules
+(`requires_confirmation`, description). Calls and SMS are approved on the phone.
+At most 32 tools; `AGENT_PLUGIN_DEVICE_TOOLS=off` ignores them.
+
 ### Background goals and progress
 
 `goal_start {"goal": "…", "background": true}` returns at once with the

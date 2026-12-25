@@ -225,9 +225,17 @@ fn redact_call_text(content: &str) -> Option<String> {
     Some(v.to_string())
 }
 
-/// Tools whose output is file or shell content: never copied into the trace.
+/// What a phone answers about people: messages, numbers, plans, whereabouts.
+const PERSONAL_DEVICE_TOOLS: [&str; 6] =
+    ["sms", "contacts", "calls", "calendar", "clipboard", "geo"];
+
+/// Tools whose output is file or shell content, or personal data of a device:
+/// never copied into the trace.
 fn is_omit_tool(tool: &str) -> bool {
     let t = base_name(tool);
+    if tool.contains('.') && PERSONAL_DEVICE_TOOLS.contains(&t.as_str()) {
+        return true;
+    }
     t.starts_with("fs_") || t.starts_with("exec") || t.starts_with("shell")
 }
 
@@ -520,6 +528,25 @@ pub async fn history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phones_messages_and_numbers_stay_out_of_the_trace() {
+        let body = r#"[{"sender":"+998901234567","body":"code 1234"}]"#;
+        for tool in ["dev-1.sms", "dev-1.contacts", "phone.calls"] {
+            assert_eq!(
+                redact(tool, &serde_json::json!({}), body).1,
+                "[omitted]",
+                "{tool}"
+            );
+        }
+        assert!(redact(
+            "dev-1.battery",
+            &serde_json::json!({}),
+            "{\"level_percent\":80}"
+        )
+        .1
+        .contains("80"));
+    }
 
     #[test]
     fn redact_goal_strips_results_and_params_but_not_pending() {

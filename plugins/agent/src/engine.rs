@@ -11,6 +11,7 @@
 
 use serde_json::{json, Value};
 
+use crate::device_tools;
 use crate::llm::{self, Reply};
 use crate::memory;
 use crate::recall::{self, QueryVec};
@@ -812,12 +813,32 @@ pub async fn run(
     // pruned; dispatch keeps validating against the full one. Resume
     // replays the frozen wire catalog; live discovery still authorizes
     // dispatch below.
+    // The device's tools join after the filter: its index covers the
+    // operator's catalog only and is shared by every goal.
+    let with_device;
+    let operator_catalog = catalog;
+    let catalog = if doc.device_tools.is_empty() {
+        catalog
+    } else {
+        with_device = device_tools::join(catalog, &doc.device_tools, catalog, usize::MAX);
+        &with_device
+    };
     let effective = if doc.native_tools.is_some() {
         catalog.clone()
     } else {
-        crate::param_usage::prune_catalog(
-            effective_catalog(rpc, catalog, &doc.goal, &hint, query.as_ref()).await,
-        )
+        let filtered = crate::param_usage::prune_catalog(
+            effective_catalog(rpc, operator_catalog, &doc.goal, &hint, query.as_ref()).await,
+        );
+        if doc.device_tools.is_empty() {
+            filtered
+        } else {
+            device_tools::join(
+                &filtered,
+                &doc.device_tools,
+                operator_catalog,
+                MAX_NATIVE_TOOLS,
+            )
+        }
     };
     let llm_catalog = &effective;
     let dispatch_catalog = catalog;
@@ -892,7 +913,8 @@ pub async fn run(
                     }
                 }
             );
-            let blocks: Vec<String> = [facts, recall::format_past_sessions(&past)]
+            let device = device_tools::guidance(&doc.device_tools, &doc.device_note);
+            let blocks: Vec<String> = [device, facts, recall::format_past_sessions(&past)]
                 .into_iter()
                 .flatten()
                 .collect();

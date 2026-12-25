@@ -23,6 +23,7 @@
 
 pub mod canned;
 pub mod dedupe;
+pub mod device_tools;
 pub mod discovery;
 pub mod engine;
 pub mod llm;
@@ -454,6 +455,8 @@ async fn start_goal(
         history_hint: String::new(),
         tool_trace: Vec::new(),
         recalled_sessions: Vec::new(),
+        device_tools: device_tools::bind(caller, params.device_tools),
+        device_note: params.device_note,
     };
 
     let entry = engine::Entry::Fresh { history, query };
