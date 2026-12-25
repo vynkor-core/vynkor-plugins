@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-24"
+    "lastUpdated": "2026-12-25"
   },
   "revoked": [],
   "a11y": {
@@ -1125,6 +1125,13 @@
         "archive_url": "dist/media/versions/0.1.3/media-0.1.3.zip",
         "sha256": "6ab34246ef88ac9f706d01bd777cafe6deb518347e265095bffc547eeb45fcef",
         "signature": "72f84014dd50c53b0635c69087d4e50b82f2cc911101d7fbe789340e27d946102429f48cc8378650574423e4af77d0c18ec05579c35e6c83263b20b37fd3cd08",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.4": {
+        "archive_url": "dist/media/versions/0.1.4/media-0.1.4.zip",
+        "sha256": "7f34e1d39ff17d8753fb8c71e9b166e6419796f18cbe185e3c73af46d3bbeb07",
+        "signature": "6d33d01f3efd0c276c043034dc5d034c4252c706a0637618ea33667983cc3ab641391e7cba6b42625b20bff79222b631f2045557f8957ed636340553a8655603",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
