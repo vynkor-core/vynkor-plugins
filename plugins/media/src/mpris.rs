@@ -1066,6 +1066,9 @@ async fn status_with<B: MprisBackend>(
         .unwrap_or_else(|_| "None".into());
 
     let position_us = extrapolate_position(&target, raw_position_us, rate, &playback);
+    // a browser tab often has no next track; unknown counts as «try it»
+    let can_next = backend.get_capability(&target, "CanGoNext").await;
+    let can_previous = backend.get_capability(&target, "CanGoPrevious").await;
 
     Ok(serde_json::json!({
         "player": target,
@@ -1082,7 +1085,9 @@ async fn status_with<B: MprisBackend>(
         "position_ms": position_us / 1000,
         "rate": rate,
         "shuffle": shuffle,
-        "loop_status": loop_status
+        "loop_status": loop_status,
+        "can_next": can_next.unwrap_or(true),
+        "can_previous": can_previous.unwrap_or(true),
     }))
 }
 
@@ -1662,6 +1667,17 @@ mod tests {
         assert_eq!(status_with(&b, None).await.unwrap()["status"], "Stopped");
         // an action still needs to know which one
         assert!(next_with(&three("Playing", "Playing"), None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn status_says_whether_there_is_a_next_track() {
+        let mut b = three("Playing", "Stopped");
+        b.caps.insert("CanGoNext".into(), false);
+        let v = status_with(&b, None).await.unwrap();
+        assert_eq!(
+            (&v["can_next"], &v["can_previous"]),
+            (&false.into(), &true.into())
+        );
     }
 
     #[tokio::test]
