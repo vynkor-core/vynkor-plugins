@@ -706,6 +706,15 @@
         ],
         "description": "kernel (default) fills tool specs from registered manifests via read-only list_plugins/get_manifest commands."
       },
+      "AGENT_PLUGIN_DEVICE_TOOLS": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ],
+        "default": "on",
+        "description": "on (default) lets a phone that starts a goal offer its own abilities for it; off uses the operator's catalog only."
+      },
       "AGENT_PLUGIN_NATIVE_TOOLS": {
         "type": "string",
         "enum": [
