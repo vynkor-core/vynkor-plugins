@@ -1,6 +1,6 @@
 {
   "plugin_id": "media",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "permissions": [],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -353,7 +353,7 @@
         "properties": {
           "player": {
             "type": "string",
-            "description": "MPRIS player: full bus name (org.mpris.MediaPlayer2.spotify) or short name (spotify, firefox). Omit to target the active player: the one playing (ties broken by which stream is actually audible), else the most recently paused; several playing -> ERR_MEDIA_AMBIGUOUS listing them."
+            "description": "MPRIS player: full bus name (org.mpris.MediaPlayer2.spotify) or short name (spotify, firefox). Omit to target the active player: the one playing (ties broken by which stream is actually audible), else the most recently paused; of several playing the one that started last."
           }
         },
         "additionalProperties": true

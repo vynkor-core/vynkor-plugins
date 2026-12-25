@@ -56,6 +56,28 @@ pub fn needs_audibility(cands: &[Candidate]) -> bool {
     cands.iter().filter(|c| c.playing()).count() > 1
 }
 
+/// The one player to *show*. Looking changes nothing, so a tie is no reason to refuse:
+/// the player whose state changed last wins, then the first by name.
+pub fn choose_shown(cands: &[Candidate]) -> Result<String, String> {
+    match choose(cands, Intent::One) {
+        Ok(mut one) if !one.is_empty() => return Ok(one.remove(0)),
+        Err(e) if cands.is_empty() => return Err(e),
+        _ => {}
+    }
+    let tied = match heard(cands) {
+        playing if !playing.is_empty() => playing,
+        _ => cands.iter().collect(),
+    };
+    tied.into_iter()
+        .min_by(|a, b| {
+            b.last_change
+                .cmp(&a.last_change)
+                .then_with(|| a.name.cmp(&b.name))
+        })
+        .map(|c| c.name.clone())
+        .ok_or_else(|| "ERR_MEDIA_NO_PLAYERS: no MPRIS players available".to_string())
+}
+
 pub fn choose(cands: &[Candidate], intent: Intent) -> Result<Vec<String>, String> {
     if cands.is_empty() {
         return Err("ERR_MEDIA_NO_PLAYERS: no MPRIS players available".to_string());
@@ -240,6 +262,25 @@ mod tests {
         assert!(choose(&cands, Intent::One)
             .unwrap_err()
             .starts_with("ERR_MEDIA_AMBIGUOUS"));
+    }
+
+    #[test]
+    fn a_tie_still_shows_one_player() {
+        assert!(choose_shown(&[])
+            .unwrap_err()
+            .starts_with("ERR_MEDIA_NO_PLAYERS"));
+        // a stopped mpd and an idle browser
+        let idle = [c("mpd", "Stopped"), c("firefox", "Stopped")];
+        assert_eq!(choose_shown(&idle).unwrap(), "firefox");
+        let now = Instant::now();
+        let mut old = c("aaa", "Playing");
+        old.last_change = Some(now - Duration::from_secs(60));
+        let mut new = c("zzz", "Playing");
+        new.last_change = Some(now);
+        let both = [old, new, c("mpd", "Paused")];
+        assert_eq!(choose_shown(&both).unwrap(), "zzz");
+        // what acts on a player still asks which one
+        assert!(choose(&both, Intent::One).is_err());
     }
 
     #[test]
