@@ -1,9 +1,17 @@
 # system plugin roadmap
 
-Local host state: queries (P1, shipped) then simple reversible setters
-(P2+). One permission (`PERMISSION_SYSTEM`), one domain — the machine this
-plugin runs on. The root `ROADMAP.md` Planned table carries the cross-plugin
-picture; this file is the per-plugin detail.
+Host queries and controls share `PERMISSION_SYSTEM`.
+
+## 0.1.5
+
+- Shipped relative controls, default microphone controls, disk space,
+  grouped process samples, confirmed app close and logind power timers.
+- Timers intentionally expire with the plugin so a restart cannot revive
+  an old shutdown request. Persistent scheduling stays outside this plugin.
+- Keep process close Linux-only until another platform can pin the target
+  and enforce the same identity checks. Force kill risks losing user data.
+- Remote mounts can stall a local query, so disk reporting focuses on
+  local storage.
 
 ## P1 scope — shipped (0.1.0)
 
@@ -69,9 +77,6 @@ Remaining from the original P2 list: none.
 
 ## Non-goals
 
-- **No destructive actions** — kill process, delete files, network config:
-  different trust level, would make this shell-lite (rejected ecosystem-
-  wide). If a need appears, it becomes its own plugin + permission.
 - **No night light before v1.1** — every DE does it differently
   (gsettings / KDE / gammastep); defer until there's a consumer.
 - **No watching/polling loops** — metrics history belongs to the planned

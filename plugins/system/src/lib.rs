@@ -1,24 +1,18 @@
-//! `system` plugin — local host queries and simple, reversible controls.
-//!
-//! One domain: the state of the machine this plugin runs on. Read-only
-//! actions (`sys_info`, `sys_battery`, `sys_procs`, `sys_volume`,
-//! `sys_brightness`, `sys_power_profile`) plus reversible setters
-//! (`sys_volume_set`, `sys_volume_mute`, `sys_brightness_set`,
-//! `sys_lock`, `sys_power_profile_set`). Deliberately NOT here:
-//! destructive or differently-scoped actions (kill process, network
-//! config) — those would turn this into shell-lite (see root
-//! `ROADMAP.md`).
-
+//! Local host queries and controls.
 pub mod backends;
 pub mod brightness;
+#[cfg(target_os = "linux")]
+mod close;
 pub mod detect;
 pub mod error;
+mod host;
 pub mod info;
 #[cfg(target_os = "linux")]
 pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod macos_parse;
+pub mod power;
 #[cfg(target_os = "linux")]
 pub mod power_profile;
 pub mod request;
@@ -54,6 +48,16 @@ pub const ACTIONS: &[&str] = &[
     "sys_lock",
     "sys_power_profile",
     "sys_power_profile_set",
+    "sys_power",
+    "sys_power_status",
+    "sys_power_cancel",
+    "sys_app_close",
+    "sys_top",
+    "sys_disks",
+    "sys_volume_step",
+    "sys_brightness_step",
+    "sys_mic",
+    "sys_mic_mute",
     "system_status",
 ];
 
@@ -70,13 +74,40 @@ pub async fn handle_action(
         return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
     }
     match request::parse(action, params_json)? {
+        SysRequest::Power { action, minutes } => {
+            require(be.logind.as_ref(), "Linux systemd-logind")?
+                .schedule(action, minutes)
+                .await
+        }
+        SysRequest::Top { cpu, limit } => Ok(host::top(cpu, limit).await),
+        #[cfg(target_os = "linux")]
+        SysRequest::Close { pid, name } => close::close(pid, &name),
+        #[cfg(not(target_os = "linux"))]
+        SysRequest::Close { .. } => Err(SystemError::NotSupported("Linux pidfd process close")),
+        SysRequest::Step { delta } => {
+            let adjust = |percent: u32| (i64::from(percent) + delta).clamp(0, 100) as u8;
+            if action == "sys_volume_step" {
+                let vol = require(be.volume.as_ref(), "volume (install wpctl or pactl)")?;
+                let target = adjust(vol.get().await?.percent);
+                Ok(volume_json(vol.set(target).await?))
+            } else {
+                let screen = require(be.brightness.as_ref(), "brightness")?;
+                let target = adjust(screen.get().await?.into());
+                Ok(json!({"percent":screen.set(target).await?}))
+            }
+        }
         SysRequest::NoParams => handle_get(action, be).await,
         SysRequest::VolumeSet { percent } => {
             let v = require(be.volume.as_ref(), "volume")?.set(percent).await?;
             encode(volume_json(v))
         }
         SysRequest::VolumeMute { mode } => {
-            let v = require(be.volume.as_ref(), "volume")?.mute(mode).await?;
+            let audio = if action == "sys_mic_mute" {
+                require(be.mic.as_ref(), "microphone (install wpctl or pactl)")?
+            } else {
+                require(be.volume.as_ref(), "volume")?
+            };
+            let v = audio.mute(mode).await?;
             encode(volume_json(v))
         }
         SysRequest::BrightnessSet { percent } => {
@@ -96,6 +127,18 @@ pub async fn handle_action(
 
 async fn handle_get(action: &str, be: &SystemBackends) -> Result<serde_json::Value, SystemError> {
     match action {
+        "sys_disks" => Ok(host::disks()),
+        "sys_power_status" => Ok(require(be.logind.as_ref(), "Linux systemd-logind")?
+            .status()
+            .await),
+        "sys_power_cancel" => Ok(require(be.logind.as_ref(), "Linux systemd-logind")?
+            .cancel()
+            .await),
+        "sys_mic" => Ok(volume_json(
+            require(be.mic.as_ref(), "microphone (install wpctl or pactl)")?
+                .get()
+                .await?,
+        )),
         "sys_info" => encode(info::sys_info()),
         "sys_procs" => encode(info::sys_procs()),
         "sys_battery" => {
@@ -170,8 +213,7 @@ impl Plugin for SystemPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             // Broad access by design — keep strict (root ROADMAP): this is
-            // the one permission covering local system state queries and
-            // reversible setters.
+            // the one permission covering local system state queries and controls.
             permissions: vec!["PERMISSION_SYSTEM".into()],
             actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
             action_specs: vynkor_plugin_manifest::action_specs(),
@@ -252,6 +294,65 @@ mod tests {
                 percent: 42,
                 muted: mode == crate::request::MuteMode::On,
             })
+        }
+    }
+
+    struct FakeScreen;
+    #[async_trait::async_trait]
+    impl backends::Brightness for FakeScreen {
+        async fn get(&self) -> Result<u8, SystemError> {
+            Ok(42)
+        }
+        async fn set(&self, p: u8) -> Result<u8, SystemError> {
+            Ok(p.max(1))
+        }
+    }
+
+    #[tokio::test]
+    async fn steps_clamp_and_keep_screen_floor() {
+        let be = SystemBackends {
+            brightness: Some(Arc::new(FakeScreen)),
+            ..full_backends()
+        };
+        for action in ["sys_volume_step", "sys_brightness_step"] {
+            for (delta, want) in [
+                (-100, if action == "sys_volume_step" { 0 } else { 1 }),
+                (-5, 37),
+                (0, 42),
+                (100, 100),
+            ] {
+                let params = json!({"delta":delta}).to_string();
+                assert_eq!(
+                    handle_action(action, params.as_bytes(), &be).await.unwrap()["percent"],
+                    want
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bad_controls_rejected_before_dispatch() {
+        for (action, v) in [
+            (
+                "sys_power",
+                json!({"action":"shutdown","delay_minutes":1441}),
+            ),
+            ("sys_power", json!({"action":"shutdown","delay":15})),
+            ("sys_power", json!({"action":"sleep"})),
+            ("sys_power", json!({"action":"reboot","delay_minutes":-1})),
+            ("sys_app_close", json!({"pid":1,"name":"init"})),
+            ("sys_app_close", json!({"pid":22,"name":""})),
+            ("sys_top", json!({"by":"gpu"})),
+            ("sys_top", json!({"limit":0})),
+            ("sys_top", json!({"limit":31})),
+            ("sys_volume_step", json!({"delta":101})),
+            ("sys_brightness_step", json!({"delta":-101})),
+            ("sys_mic_mute", json!({"mode":"yes"})),
+        ] {
+            assert!(
+                request::parse(action, v.to_string().as_bytes()).is_err(),
+                "{action} {v}"
+            );
         }
     }
 
@@ -343,6 +444,14 @@ mod manifest_specs_tests {
             declared,
             "every declared action must produce a spec"
         );
+        assert_eq!(declared, super::ACTIONS.len());
+        for name in super::ACTIONS {
+            let spec = specs.iter().find(|s| s.name == *name).unwrap();
+            if matches!(*name, "sys_power" | "sys_app_close") {
+                assert!(spec.requires_confirmation);
+                assert_eq!(spec.risk, vynkor_sdk::proto::ActionRisk::High as i32);
+            }
+        }
         let undocumented: Vec<&str> = specs
             .iter()
             .filter(|s| s.description.is_empty())

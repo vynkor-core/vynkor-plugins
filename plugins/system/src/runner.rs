@@ -55,10 +55,41 @@ pub struct RealRunner;
 #[async_trait::async_trait]
 impl CommandRunner for RealRunner {
     async fn run(&self, program: &str, args: &[&str]) -> RunResult {
-        let output = tokio::time::timeout(
-            RUN_TIMEOUT,
-            tokio::process::Command::new(program).args(args).output(),
-        )
+        let output = tokio::time::timeout(RUN_TIMEOUT, async {
+            use std::process::Stdio;
+            use tokio::io::AsyncReadExt;
+            async fn read(
+                pipe: Option<impl tokio::io::AsyncRead + Unpin>,
+            ) -> std::io::Result<Vec<u8>> {
+                let mut buf = Vec::new();
+                pipe.ok_or_else(|| std::io::Error::other("missing pipe"))?
+                    .take(65537)
+                    .read_to_end(&mut buf)
+                    .await?;
+                if buf.len() > 65536 {
+                    return Err(std::io::Error::other("command output exceeds 64 KiB"));
+                }
+                Ok(buf)
+            }
+            let mut child = tokio::process::Command::new(program)
+                .args(args)
+                .env("LC_ALL", "C")
+                .kill_on_drop(true)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            let (stdout, stderr, status) = tokio::try_join!(
+                read(child.stdout.take()),
+                read(child.stderr.take()),
+                child.wait()
+            )?;
+            Ok::<_, std::io::Error>(std::process::Output {
+                stdout,
+                stderr,
+                status,
+            })
+        })
         .await
         .map_err(|_| RunnerError::Timeout(program.to_string()))?
         .map_err(|source| match source.kind() {

@@ -19,11 +19,26 @@ pub struct SysfsBrightness {
     /// Device directory containing `max_brightness` / `brightness`.
     device_dir: PathBuf,
     runner: Arc<dyn CommandRunner>,
+    #[cfg(test)]
+    write_error: Option<std::io::ErrorKind>,
 }
 
 impl SysfsBrightness {
     pub fn new(device_dir: PathBuf, runner: Arc<dyn CommandRunner>) -> Self {
-        Self { device_dir, runner }
+        Self {
+            device_dir,
+            runner,
+            #[cfg(test)]
+            write_error: None,
+        }
+    }
+
+    async fn write_raw(&self, value: u64) -> std::io::Result<()> {
+        #[cfg(test)]
+        if let Some(kind) = self.write_error {
+            return Err(kind.into());
+        }
+        tokio::fs::write(self.device_dir.join("brightness"), value.to_string()).await
     }
 
     async fn read_u64(&self, file: &str) -> Result<u64, SystemError> {
@@ -49,12 +64,7 @@ impl Brightness for SysfsBrightness {
         if max == 0 {
             return Err(SystemError::Backend("max_brightness is 0".into()));
         }
-        match tokio::fs::write(
-            self.device_dir.join("brightness"),
-            target_raw(max, percent).to_string(),
-        )
-        .await
-        {
+        match self.write_raw(target_raw(max, percent)).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 // No write access to the sysfs node — delegate to
@@ -215,16 +225,12 @@ mod tests {
     #[tokio::test]
     async fn permission_denied_falls_back_to_brightnessctl() {
         let dir = tmp_device("fallback", 1000, 500);
-        // Make the node read-only so the direct write hits EACCES.
-        let mut perm = std::fs::metadata(dir.join("brightness"))
-            .unwrap()
-            .permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o444);
-        std::fs::set_permissions(dir.join("brightness"), perm).unwrap();
-
         let runner = Arc::new(FakeRunner::ok());
-        let b = SysfsBrightness::new(dir.clone(), Arc::clone(&runner) as Arc<dyn CommandRunner>);
-        b.set(30).await.expect("fallback path succeeds");
+        let mut b = SysfsBrightness::new(dir.clone(), runner.clone());
+        // Privileged runners can write through chmod 0444. Inject the I/O
+        // failure at the write boundary and keep the real readback.
+        b.write_error = Some(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(b.set(30).await.expect("fallback path succeeds"), 50);
         assert_eq!(
             runner.ran(),
             vec!["brightnessctl set 30%".to_string()],
@@ -236,15 +242,13 @@ mod tests {
     #[tokio::test]
     async fn missing_brightnessctl_surfaces_backend_error() {
         let dir = tmp_device("nofallback", 1000, 500);
-        let mut perm = std::fs::metadata(dir.join("brightness"))
-            .unwrap()
-            .permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o444);
-        std::fs::set_permissions(dir.join("brightness"), perm).unwrap();
-
         let runner = Arc::new(FakeRunner::failing());
-        let b = SysfsBrightness::new(dir, runner);
+        let mut b = SysfsBrightness::new(dir.clone(), runner.clone());
+        b.write_error = Some(std::io::ErrorKind::PermissionDenied);
         let e = b.set(30).await.unwrap_err();
         assert_eq!(e.code().as_str(), "ERR_SYS_BACKEND");
+        assert!(e.to_string().contains("brightnessctl"));
+        assert_eq!(runner.ran(), ["brightnessctl set 30%"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -58,10 +58,33 @@ impl Profile {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SysRequest {
     NoParams,
-    VolumeSet { percent: u8 },
-    VolumeMute { mode: MuteMode },
-    BrightnessSet { percent: u8 },
-    PowerProfileSet { profile: Profile },
+    Power {
+        action: crate::power::Action,
+        minutes: u64,
+    },
+    Step {
+        delta: i64,
+    },
+    Top {
+        cpu: bool,
+        limit: usize,
+    },
+    Close {
+        pid: i32,
+        name: String,
+    },
+    VolumeSet {
+        percent: u8,
+    },
+    VolumeMute {
+        mode: MuteMode,
+    },
+    BrightnessSet {
+        percent: u8,
+    },
+    PowerProfileSet {
+        profile: Profile,
+    },
 }
 
 /// Percent-typed newtype range check shared by volume and brightness
@@ -105,7 +128,76 @@ pub fn parse(action: &str, params_json: &[u8]) -> Result<SysRequest, SystemError
         "sys_brightness_set" => Ok(SysRequest::BrightnessSet {
             percent: parse_percent(field(&expect_object(params_json)?, "percent")?, "percent")?,
         }),
-        "sys_volume_mute" => {
+        "sys_mic" | "sys_disks" | "sys_power_cancel" | "sys_power_status" => no_params(params_json),
+        "sys_power" => {
+            let v = expect_object(params_json)?;
+            if v.as_object().is_some_and(|o| {
+                o.keys()
+                    .any(|key| !matches!(key.as_str(), "action" | "delay_minutes"))
+            }) {
+                return Err(SystemError::BadParams(
+                    "use only action and delay_minutes".into(),
+                ));
+            }
+            use crate::power::Action;
+            let action = match field(&v, "action")?.as_str() {
+                Some("suspend") => Action::Suspend,
+                Some("hibernate") => Action::Hibernate,
+                Some("reboot") => Action::Reboot,
+                Some("shutdown") => Action::Shutdown,
+                _ => {
+                    return Err(SystemError::BadParams(
+                        "use action suspend|hibernate|reboot|shutdown".into(),
+                    ))
+                }
+            };
+            let minutes = v
+                .get("delay_minutes")
+                .map_or(Some(0), |x| x.as_u64())
+                .filter(|n| *n <= 1440)
+                .ok_or_else(|| SystemError::BadParams("use delay_minutes 0..1440".into()))?;
+            Ok(SysRequest::Power { action, minutes })
+        }
+        "sys_top" => {
+            let v = expect_object(params_json)?;
+            let cpu = match v.get("by").map(|x| x.as_str()) {
+                None | Some(Some("cpu")) => true,
+                Some(Some("memory")) => false,
+                _ => return Err(SystemError::BadParams("use by cpu|memory".into())),
+            };
+            let limit = v
+                .get("limit")
+                .map_or(Some(10), |x| x.as_u64())
+                .filter(|n| (1..=30).contains(n))
+                .ok_or_else(|| SystemError::BadParams("use limit 1..30".into()))?;
+            Ok(SysRequest::Top {
+                cpu,
+                limit: limit as usize,
+            })
+        }
+        "sys_app_close" => {
+            let v = expect_object(params_json)?;
+            let pid = field(&v, "pid")?
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|n| *n > 1)
+                .ok_or_else(|| SystemError::BadParams("use pid > 1 from sys_top".into()))?;
+            let name = field(&v, "name")?
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| SystemError::BadParams("use name from sys_top".into()))?
+                .to_owned();
+            Ok(SysRequest::Close { pid, name })
+        }
+        "sys_volume_step" | "sys_brightness_step" => {
+            let v = expect_object(params_json)?;
+            let delta = field(&v, "delta")?
+                .as_i64()
+                .filter(|n| (-100..=100).contains(n))
+                .ok_or_else(|| SystemError::BadParams("use integer delta -100..100".into()))?;
+            Ok(SysRequest::Step { delta })
+        }
+        "sys_volume_mute" | "sys_mic_mute" => {
             let obj = expect_object(params_json)?;
             let mode = field(&obj, "mode")?;
             let mode = mode.as_str().ok_or_else(|| {
