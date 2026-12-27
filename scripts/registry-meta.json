@@ -377,6 +377,13 @@
     ],
     "status": "experimental"
   },
+  "pdf": {
+    "name": "PDF",
+    "description": "Read, combine, split, compress and convert local documents.",
+    "category": "productivity",
+    "tags": ["pdf", "documents", "office"],
+    "status": "beta"
+  },
   "presence": {
     "name": "Presence",
     "description": "Who is home from phones on the Wi-Fi: arrived/left events for automations, no root needed.",
