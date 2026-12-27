@@ -1,6 +1,69 @@
 //! Request parsing/validation for the `contacts` plugin.
 
+use crate::store::{Contact, Labeled};
 use serde::Deserialize;
+#[derive(Debug, Default, PartialEq, Deserialize)]
+pub struct Extra {
+    telegram: Option<String>,
+    address: Option<String>,
+    birthday: Option<String>,
+    emails: Option<Vec<Labeled>>,
+    phones: Option<Vec<Labeled>>,
+}
+impl Extra {
+    fn validated(mut self) -> Result<Self, String> {
+        if let Some(t) = &self.telegram {
+            check_size("telegram", t, 256)?
+        }
+        if let Some(a) = &self.address {
+            check_size("address", a, 4096)?
+        }
+        if let Some(b) = &self.birthday {
+            if !b.is_empty() && crate::birthday(b).is_none() {
+                return Err("use a valid birthday YYYY-MM-DD or --MM-DD".into());
+            }
+        }
+        for (field, list, max) in [
+            ("emails", &mut self.emails, 256),
+            ("phones", &mut self.phones, 64),
+        ] {
+            if let Some(items) = list {
+                if items.len() > 32 {
+                    return Err(format!("use at most 32 {field}"));
+                }
+                for item in items {
+                    item.value = item.value.trim().into();
+                    if item.value.is_empty() {
+                        return Err(format!("provide a value for {field}"));
+                    }
+                    check_size("label", &item.label, 64)?;
+                    check_size(field, &item.value, max)?;
+                    if field == "emails" {
+                        validate_email(&item.value)?
+                    }
+                }
+            }
+        }
+        Ok(self)
+    }
+    pub fn apply(self, c: &mut Contact) {
+        if let Some(x) = self.telegram {
+            c.telegram = x
+        }
+        if let Some(x) = self.address {
+            c.address = x
+        }
+        if let Some(x) = self.birthday {
+            c.birthday = x
+        }
+        if let Some(x) = self.emails {
+            c.emails = x
+        }
+        if let Some(x) = self.phones {
+            c.phones = x
+        }
+    }
+}
 
 pub const MAX_NAME_BYTES: usize = 256;
 pub const MAX_EMAIL_BYTES: usize = 256;
@@ -14,6 +77,7 @@ pub const MAX_LIMIT: usize = 500;
 #[derive(Debug)]
 pub enum ContactsRequest {
     Create {
+        extra: Extra,
         name: String,
         email: String,
         phone: String,
@@ -24,12 +88,14 @@ pub enum ContactsRequest {
         id: String,
     },
     List {
+        trashed: bool,
         query: Option<String>,
         tag: Option<String>,
         limit: usize,
         offset: usize,
     },
     Update {
+        extra: Extra,
         id: String,
         name: Option<String>,
         email: Option<String>,
@@ -37,6 +103,11 @@ pub enum ContactsRequest {
         notes: Option<String>,
         tags: Option<Vec<String>>,
     },
+    Restore(String),
+    Resolve(String),
+    Birthdays(u32),
+    Import(String),
+    Export,
     Delete {
         id: String,
     },
@@ -44,6 +115,8 @@ pub enum ContactsRequest {
 
 #[derive(Deserialize)]
 struct CreateParams {
+    #[serde(flatten)]
+    extra: Extra,
     name: String,
     #[serde(default)]
     email: String,
@@ -63,6 +136,8 @@ struct IdParams {
 #[derive(Deserialize)]
 struct ListParams {
     #[serde(default)]
+    trashed: bool,
+    #[serde(default)]
     query: Option<String>,
     #[serde(default)]
     tag: Option<String>,
@@ -74,6 +149,8 @@ struct ListParams {
 
 #[derive(Deserialize)]
 struct UpdateParams {
+    #[serde(flatten)]
+    extra: Extra,
     id: String,
     #[serde(default)]
     name: Option<String>,
@@ -145,7 +222,52 @@ pub fn sanitize_tags(raw: &[String]) -> Result<Vec<String>, String> {
 }
 
 pub fn parse_request(action: &str, params_json: &[u8]) -> Result<ContactsRequest, String> {
+    #[derive(Deserialize)]
+    struct Resolve {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Days {
+        days: Option<u32>,
+    }
+    #[derive(Deserialize)]
+    struct Import {
+        data: String,
+    }
     match action {
+        "contact_restore" => Ok(ContactsRequest::Restore(require_nonempty_id(
+            serde_json::from_slice::<IdParams>(params_json)
+                .map_err(|_| "provide id")?
+                .id,
+        )?)),
+        "contact_resolve" => {
+            let name = serde_json::from_slice::<Resolve>(params_json)
+                .map_err(|_| "provide name")?
+                .name;
+            check_size("name", &name, 256)?;
+            if !name.chars().any(char::is_alphanumeric) {
+                return Err("provide a name with words".into());
+            }
+            Ok(ContactsRequest::Resolve(name))
+        }
+        "contact_birthdays" => Ok(ContactsRequest::Birthdays(
+            serde_json::from_slice::<Days>(if params_json.is_empty() {
+                b"{}"
+            } else {
+                params_json
+            })
+            .map_err(|_| "use nonnegative integer days")?
+            .days
+            .unwrap_or(30),
+        )),
+        "contact_import_vcf" => {
+            let data = serde_json::from_slice::<Import>(params_json)
+                .map_err(|_| "provide UTF-8 vCard data")?
+                .data;
+            check_size("data", &data, 5 * 1024 * 1024)?;
+            Ok(ContactsRequest::Import(data))
+        }
+        "contact_export_vcf" => Ok(ContactsRequest::Export),
         "contact_create" => {
             let p: CreateParams = serde_json::from_slice(params_json).map_err(|e| format!("invalid params for contact_create, expected {{name, email?, phone?, notes?, tags?}}: {e}"))?;
             let name = p.name.trim().to_string();
@@ -158,6 +280,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<ContactsRequest
             check_size("notes", &p.notes, MAX_NOTES_BYTES)?;
             validate_email(p.email.trim())?;
             Ok(ContactsRequest::Create {
+                extra: p.extra.validated()?,
                 name,
                 email: p.email.trim().to_string(),
                 phone: p.phone.trim().to_string(),
@@ -196,6 +319,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<ContactsRequest
                 }
             });
             Ok(ContactsRequest::List {
+                trashed: p.trashed,
                 query,
                 tag,
                 limit,
@@ -210,11 +334,9 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<ContactsRequest
                 && p.phone.is_none()
                 && p.notes.is_none()
                 && p.tags.is_none()
+                && p.extra == Extra::default()
             {
-                return Err(
-                    "contact_update requires at least one of name, email, phone, notes, tags"
-                        .into(),
-                );
+                return Err("contact_update requires at least one contact field".into());
             }
             if let Some(name) = &p.name {
                 if name.trim().is_empty() {
@@ -241,6 +363,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<ContactsRequest
             let email = p.email.map(|s| s.trim().to_string());
             let phone = p.phone.map(|s| s.trim().to_string());
             Ok(ContactsRequest::Update {
+                extra: p.extra.validated()?,
                 id,
                 name,
                 email,
