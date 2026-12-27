@@ -1,5 +1,7 @@
+mod detail;
 pub mod request;
 
+use request::{encode, GithubRequest};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
@@ -92,49 +94,36 @@ fn is_allowed_pat_env(name: &str, allowed: &[String]) -> bool {
 }
 
 async fn resolve_pat(rpc: &Rpc, pat_env: Option<String>) -> Result<String, String> {
-    let env_name = pat_env
-        .or_else(|| std::env::var("GITHUB_PLUGIN_PAT_ENV").ok())
-        .unwrap_or_else(|| "GITHUB_TOKEN".to_string());
-    if env_name.trim().is_empty() {
-        return Err("pat_env must not be empty".into());
+    let configured =
+        std::env::var("GITHUB_PLUGIN_PAT_ENV").unwrap_or_else(|_| "GITHUB_TOKEN".into());
+    let name = pat_env.unwrap_or_else(|| configured.clone());
+    let mut allowed = allowed_pat_envs();
+    if allowed.is_empty() {
+        // Without a list only the configured account: `pat_env` comes from the
+        // model and must not pick an arbitrary secret.
+        allowed.push(configured);
     }
-    let allowed = allowed_pat_envs();
-    // allowlist is default-deny: if set, the requested env must be listed
-    if !allowed.is_empty() && !is_allowed_pat_env(&env_name, &allowed) {
-        return Err(format!(
-            "pat_env '{}' is not in the operator's GITHUB_PLUGIN_ALLOWED_PAT_ENVS allowlist",
-            env_name
-        ));
+    if name.trim().is_empty() || name.contains(['\0', '=']) || !is_allowed_pat_env(&name, &allowed)
+    {
+        return Err("ERR_GITHUB_PAT_NAME choose an allowed GitHub secret name".into());
     }
-    // vault-first: try secrets plugin
     let vault = rpc
-        .call("secret_get", json!({"name": env_name}), 5000)
-        .await;
-    if let Ok(v) = vault {
-        if let Some(val) = v.get("value").and_then(|x| x.as_str()) {
-            if !val.trim().is_empty() {
-                return Ok(val.trim().to_string());
-            }
-        }
-        if v.get("found").and_then(|x| x.as_bool()) == Some(true) {
-            // found but maybe under 'secret' key?
-            if let Some(val) = v.get("secret").and_then(|x| x.as_str()) {
-                if !val.trim().is_empty() {
-                    return Ok(val.trim().to_string());
-                }
-            }
-        }
-    }
-    // fallback to process env
-    if let Ok(val) = std::env::var(&env_name) {
-        if !val.trim().is_empty() {
-            return Ok(val.trim().to_string());
-        }
-    }
-    Err(format!(
-        "GitHub PAT not found: neither vault secret '{}' nor env var '{}' is set (allowlist: {:?})",
-        env_name, env_name, allowed
-    ))
+        .call("secret_get", json!({"name":name}), 5000)
+        .await
+        .unwrap_or_default();
+    let token = vault["value"]
+        .as_str()
+        .or_else(|| vault["secret"].as_str())
+        .filter(|s| vault["found"] != false && !s.trim().is_empty())
+        .map(str::to_owned)
+        // Preserve the original operator-configured env fallback.
+        .or_else(|| std::env::var(name).ok());
+    token
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && !s.contains(char::is_control))
+        .ok_or_else(|| {
+            "ERR_GITHUB_NO_PAT store a GitHub token under the configured name in secrets".into()
+        })
 }
 
 pub async fn handle_action(
@@ -144,180 +133,228 @@ pub async fn handle_action(
     params_json: &[u8],
     _start: std::time::Instant,
 ) -> Result<ActionResult, String> {
-    if action == "github_status" {
-        let data = serde_json::to_vec(
-            &serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
-        )
-        .map_err(|e| format!("failed to encode response: {e}"))?;
-        return Ok(ActionResult { data, event: None });
+    let result = if action == "github_status" {
+        json!({"ok":true,"version":env!("CARGO_PKG_VERSION")})
+    } else {
+        let (req, name) = request::parse_request(action, params_json)?;
+        let pat = resolve_pat(&rpc, name).await?;
+        Api {
+            rpc,
+            pat,
+            timeout: config.fetch_timeout_ms,
+        }
+        .execute(req)
+        .await?
+    };
+    Ok(ActionResult {
+        data: serde_json::to_vec(&result)
+            .map_err(|_| "ERR_GITHUB_RESPONSE retry with fewer results")?,
+        event: None,
+    })
+}
+
+struct Api {
+    rpc: Rpc,
+    pat: String,
+    timeout: u32,
+}
+const INVALID: &str = "ERR_GITHUB_RESPONSE unexpected GitHub response, retry later";
+const RATE: &str = "ERR_GITHUB_RATE_LIMIT GitHub request limit reached, wait for it to reset";
+const SCOPE: &str = "ERR_GITHUB_SCOPE check token scopes and repository access";
+const MISSING: &str = "ERR_GITHUB_NOT_FOUND check the resource and token access";
+
+impl Api {
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<Value>,
+        log: bool,
+    ) -> Result<String, String> {
+        let mut params = json!({"method":method,"url":format!("{GITHUB_API}/{path}"),"timeout_ms":self.timeout,"follow_redirects":log,
+ "headers":{"Authorization":format!("Bearer {}",self.pat),"User-Agent":concat!("vynkor-github/",env!("CARGO_PKG_VERSION")),"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}});
+        if let Some(body) = payload {
+            params["body"] = body.to_string().into();
+            params["headers"]["Content-Type"] = "application/json".into();
+        }
+        let res = self
+            .rpc
+            .call("http_request", params, self.timeout)
+            .await
+            .map_err(|_| {
+                "ERR_GITHUB_NETWORK check network and request size, verify writes before retrying"
+            })?;
+        extract_body(res)
     }
-    let req = request::parse_request(action, params_json)?;
-    match req {
-        request::GithubRequest::ListIssues {
-            repo,
-            state,
-            limit,
-            pat_env,
-        } => {
-            let pat = resolve_pat(&rpc, pat_env).await?;
-            let url = format!("{GITHUB_API}/repos/{repo}/issues?state={state}&per_page={limit}");
-            let body = github_get(&rpc, &url, &pat, config.fetch_timeout_ms).await?;
-            let arr = parse_github_array(&body, "issues")?;
-            ok(json!({"issues": arr}), None)
+    async fn json(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<Value>,
+    ) -> Result<Value, String> {
+        let body = self.request(method, path, payload, false).await?;
+        serde_json::from_str(&body).map_err(|_| INVALID.into())
+    }
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        self.json("GET", path, None).await
+    }
+    async fn search(&self, q: &str, repos: bool, limit: u32) -> Result<Value, String> {
+        let kind = if repos { "repositories" } else { "issues" };
+        let mut result = self
+            .get(&format!("search/{kind}?q={}&per_page={limit}", encode(q)))
+            .await?;
+        if !result["items"].is_array() {
+            return Err(INVALID.into());
         }
-        request::GithubRequest::ListPrs {
-            repo,
-            state,
-            limit,
-            pat_env,
-        } => {
-            let pat = resolve_pat(&rpc, pat_env).await?;
-            let url = format!("{GITHUB_API}/repos/{repo}/pulls?state={state}&per_page={limit}");
-            let body = github_get(&rpc, &url, &pat, config.fetch_timeout_ms).await?;
-            let arr = parse_github_array(&body, "pulls")?;
-            ok(json!({"prs": arr}), None)
-        }
-        request::GithubRequest::CreateIssue {
-            repo,
-            title,
-            body,
-            pat_env,
-        } => {
-            let pat = resolve_pat(&rpc, pat_env).await?;
-            let url = format!("{GITHUB_API}/repos/{repo}/issues");
-            let payload = json!({"title": title, "body": body.unwrap_or_default()});
-            let body_str = github_post(&rpc, &url, &pat, payload, config.fetch_timeout_ms).await?;
-            let obj: Value = serde_json::from_str(&body_str)
-                .map_err(|e| format!("GitHub create issue returned invalid JSON: {e}"))?;
-            ok(json!({"issue": obj}), None)
-        }
-        request::GithubRequest::ListRuns {
-            repo,
-            branch,
-            limit,
-            pat_env,
-        } => {
-            let pat = resolve_pat(&rpc, pat_env).await?;
-            let mut url = format!("{GITHUB_API}/repos/{repo}/actions/runs?per_page={limit}");
-            if let Some(b) = branch {
-                url.push_str(&format!("&branch={}", urlencoding(&b)));
+        Ok(result["items"].take())
+    }
+    async fn execute(&self, req: GithubRequest) -> Result<Value, String> {
+        use GithubRequest::*;
+        Ok(match req {
+            ListIssues { repo, state, limit } => {
+                json!({"issues":self.get(&format!("repos/{repo}/issues?state={state}&per_page={limit}")).await?})
             }
-            let body = github_get(&rpc, &url, &pat, config.fetch_timeout_ms).await?;
-            // GitHub returns {workflow_runs: [...]}
-            let v: Value = serde_json::from_str(&body)
-                .map_err(|e| format!("GitHub runs returned invalid JSON: {e}"))?;
-            let runs = v.get("workflow_runs").cloned().unwrap_or_else(|| v.clone());
-            let arr = if runs.is_array() { runs } else { json!([]) };
-            let final_runs = if arr.is_array() { arr } else { json!([]) };
-            // Ensure it's array
-            let runs_arr = final_runs.as_array().cloned().unwrap_or_default();
-            ok(json!({"runs": runs_arr}), None)
-        }
+            ListPrs { repo, state, limit } => {
+                json!({"prs":self.get(&format!("repos/{repo}/pulls?state={state}&per_page={limit}")).await?})
+            }
+            ListRuns {
+                repo,
+                branch,
+                limit,
+            } => {
+                let runs = self
+                    .get(&format!(
+                        "repos/{repo}/actions/runs?per_page={limit}{}",
+                        branch_query(branch)
+                    ))
+                    .await?;
+                json!({"runs":runs.get("workflow_runs").unwrap_or(&runs)})
+            }
+            CreateIssue { repo, title, body } => {
+                json!({"issue":self.json("POST",&format!("repos/{repo}/issues"),Some(json!({"title":title,"body":body.unwrap_or_default()}))).await?})
+            }
+            Detail { repo, number, pr } => self.detail(&repo, number, pr).await?,
+            Failure {
+                repo,
+                run_id,
+                branch,
+            } => self.failure(&repo, run_id, branch).await?,
+            Notifications { unread, limit } => {
+                json!({"notifications":self.get(&format!("notifications?all={}&per_page={limit}",!unread)).await?})
+            }
+            Releases { repo, limit } => {
+                json!({"releases":self.get(&format!("repos/{repo}/releases?per_page={limit}")).await?})
+            }
+            Search {
+                query,
+                repos,
+                limit,
+            } => json!({"items":self.search(&query,repos,limit).await?}),
+            MyWork => {
+                let user = self.get("user").await?;
+                let login = user["login"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+                    .ok_or(INVALID)?;
+                let review_requested = self
+                    .search(
+                        &format!("is:open is:pr review-requested:{login}"),
+                        false,
+                        20,
+                    )
+                    .await?;
+                let prs = self
+                    .search(&format!("is:open is:pr author:{login}"), false, 20)
+                    .await?;
+                let issues = self
+                    .search(&format!("is:open is:issue assignee:{login}"), false, 20)
+                    .await?;
+                json!({"review_requested":review_requested,"prs":prs,"issues":issues})
+            }
+            Comment { repo, number, body } => {
+                json!({"comment":self.json("POST",&format!("repos/{repo}/issues/{number}/comments"),Some(json!({"body":body}))).await?})
+            }
+            State { repo, number, open } => {
+                let path = format!("repos/{repo}/issues/{number}");
+                // The issues endpoint also accepts PR numbers. Do not close a PR by accident.
+                let issue = self.get(&path).await?;
+                if issue.get("pull_request").is_some() {
+                    return Err(
+                        "ERR_GITHUB_INPUT choose an issue number, this is a pull request".into(),
+                    );
+                }
+                if issue["number"].as_u64() != Some(number) {
+                    return Err(INVALID.into());
+                }
+                let state = if open { "open" } else { "closed" };
+                json!({"issue":self.json("PATCH",&path,Some(json!({"state":state}))).await?})
+            }
+            Label {
+                repo,
+                number,
+                label,
+                remove,
+            } => {
+                let path = format!("repos/{repo}/issues/{number}/labels");
+                let labels = if remove {
+                    self.json("DELETE", &format!("{path}/{}", encode(&label)), None)
+                        .await?
+                } else {
+                    self.json("POST", &path, Some(json!({"labels":[label]})))
+                        .await?
+                };
+                json!({"labels":labels})
+            }
+            Rerun { repo, run_id } => {
+                self.request(
+                    "POST",
+                    &format!("repos/{repo}/actions/runs/{run_id}/rerun"),
+                    None,
+                    false,
+                )
+                .await?;
+                json!({"run_id":run_id,"requested":true})
+            }
+        })
     }
 }
 
-fn urlencoding(s: &str) -> String {
-    // minimal urlencode for branch names
-    s.replace(' ', "%20").replace('#', "%23")
-}
-
-async fn github_get(rpc: &Rpc, url: &str, pat: &str, timeout_ms: u32) -> Result<String, String> {
-    let headers = json!({
-        "Authorization": format!("Bearer {pat}"),
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "vynkor-github/0.1.0"
-    });
-    let req = json!({
-        "url": url,
-        "method": "GET",
-        "headers": headers,
-        "timeout_ms": timeout_ms
-    });
-    let res = rpc.call("http_request", req, timeout_ms).await?;
-    extract_body(res)
-}
-
-async fn github_post(
-    rpc: &Rpc,
-    url: &str,
-    pat: &str,
-    payload: Value,
-    timeout_ms: u32,
-) -> Result<String, String> {
-    let headers = json!({
-        "Authorization": format!("Bearer {pat}"),
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-        "User-Agent": "vynkor-github/0.1.0"
-    });
-    let req = json!({
-        "url": url,
-        "method": "POST",
-        "headers": headers,
-        "body": payload.to_string(),
-        "timeout_ms": timeout_ms
-    });
-    let res = rpc.call("http_request", req, timeout_ms).await?;
-    extract_body(res)
+fn branch_query(branch: Option<String>) -> String {
+    branch
+        .map(|s| format!("&branch={}", encode(&s)))
+        .unwrap_or_default()
 }
 
 fn extract_body(v: Value) -> Result<String, String> {
-    let status = v.get("status").and_then(|s| s.as_i64()).unwrap_or(0);
-    let body = v
-        .get("body")
-        .and_then(|b| b.as_str())
-        .unwrap_or("")
-        .to_string();
-    let encoding = v
-        .get("body_encoding")
-        .and_then(|e| e.as_str())
-        .unwrap_or("utf8");
-    let decoded = if encoding == "base64" {
+    let status = v["status"].as_u64().ok_or(INVALID)?;
+    let body = v["body"].as_str().unwrap_or_default();
+    let decoded = if v["body_encoding"] == "base64" {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&body)
-            .map_err(|e| format!("base64 decode failed: {e}"))?;
-        String::from_utf8_lossy(&bytes).to_string()
+            .decode(body)
+            .map_err(|_| INVALID)?;
+        String::from_utf8_lossy(&bytes).into_owned()
     } else {
-        body
+        body.into()
     };
-    if !(200..300).contains(&status) {
-        return Err(format!("GitHub API returned HTTP {status}: {decoded}"));
+    let headers = &v["headers"];
+    match status {
+        200..=299 => Ok(decoded),
+        429 => Err(RATE.into()),
+        403 if headers["x-ratelimit-remaining"] == "0"
+            || headers.get("retry-after").is_some()
+            || decoded.to_ascii_lowercase().contains("rate limit") =>
+        {
+            Err(RATE.into())
+        }
+        401 => Err("ERR_GITHUB_AUTH update the GitHub token in secrets".into()),
+        403 => Err(SCOPE.into()),
+        404 => Err(MISSING.into()),
+        _ => Err(format!(
+            "ERR_GITHUB_HTTP GitHub returned HTTP {status}, check inputs and access"
+        )),
     }
-    Ok(decoded)
-}
-
-fn parse_github_array(body: &str, label: &str) -> Result<Value, String> {
-    let v: Value = serde_json::from_str(body)
-        .map_err(|e| format!("GitHub {label} returned invalid JSON: {e}"))?;
-    if v.is_array() {
-        Ok(v)
-    } else if let Some(arr) = v
-        .get("issues")
-        .or_else(|| v.get("pulls"))
-        .or_else(|| v.get("workflow_runs"))
-    {
-        Ok(arr.clone())
-    } else {
-        // wrap object as single-item array for consistency, or return empty
-        Ok(json!([]))
-    }
-}
-
-fn ok(data: Value, event: Option<(String, Value)>) -> Result<ActionResult, String> {
-    let data = serde_json::to_vec(&data).map_err(|e| format!("failed to encode response: {e}"))?;
-    Ok(ActionResult { data, event })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn vault_allowlist() {
-        assert!(is_allowed_pat_env("GITHUB_TOKEN", &["GITHUB_TOKEN".into()]));
-        assert!(!is_allowed_pat_env("SECRET", &["GITHUB_TOKEN".into()]));
-        assert!(!is_allowed_pat_env("ANY", &[])); // empty allowlist means deny? Actually resolve checks if allowed.is_empty then deny? For test, we treat empty as deny in is_allowed, but resolve treats empty as allow-all? Keep simple.
-    }
-}
+mod tests;
