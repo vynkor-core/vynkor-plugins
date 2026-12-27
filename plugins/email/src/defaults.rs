@@ -48,20 +48,38 @@ impl Defaults {
             smtp_host: read(DEFAULT_SMTP_HOST_ENV),
             smtp_port: port(DEFAULT_SMTP_PORT_ENV),
         }
+        .provider(read("EMAIL_PLUGIN_PROVIDER").as_deref().unwrap_or_default())
+    }
+
+    fn provider(mut self, name: &str) -> Self {
+        let (imap, smtp, port) = match name {
+            "gmail" => ("imap.gmail.com", "smtp.gmail.com", 465),
+            "yandex" => ("imap.yandex.ru", "smtp.yandex.ru", 465),
+            "mailru" => ("imap.mail.ru", "smtp.mail.ru", 465),
+            "icloud" => ("imap.mail.me.com", "smtp.mail.me.com", 587),
+            "fastmail" => ("imap.fastmail.com", "smtp.fastmail.com", 465),
+            _ => return self,
+        };
+        self.imap_host.get_or_insert_with(|| imap.into());
+        self.smtp_host.get_or_insert_with(|| smtp.into());
+        self.imap_port.get_or_insert(993);
+        self.smtp_port.get_or_insert(port);
+        self
     }
 
     /// The `(field, value)` pairs that apply to `action`.
     fn for_action(&self, action: &str) -> Vec<(&'static str, Value)> {
         let text = |v: &Option<String>| v.clone().map(Value::String);
         let num = |v: &Option<u16>| v.map(Value::from);
-        let fields = match action {
+        let mut fields = match action {
             "email_send" => vec![
                 ("from", text(&self.account)),
                 ("credentials_env", text(&self.credentials_env)),
                 ("smtp_host", text(&self.smtp_host)),
                 ("smtp_port", num(&self.smtp_port)),
             ],
-            "email_list" | "email_read" | "email_move" | "email_flag" => vec![
+            "email_reply" | "email_attachment" | "email_mailboxes" | "email_draft"
+            | "email_list" | "email_read" | "email_move" | "email_flag" => vec![
                 ("imap_user", text(&self.account)),
                 ("credentials_env", text(&self.credentials_env)),
                 ("imap_host", text(&self.imap_host)),
@@ -69,6 +87,12 @@ impl Defaults {
             ],
             _ => Vec::new(),
         };
+        if action == "email_reply" {
+            fields.extend([
+                ("smtp_host", text(&self.smtp_host)),
+                ("smtp_port", num(&self.smtp_port)),
+            ]);
+        }
         fields
             .into_iter()
             .filter_map(|(field, value)| value.map(|v| (field, v)))
@@ -105,6 +129,21 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn provider_precedence() {
+        for name in ["gmail", "icloud", "mailru", "fastmail", "yandex"] {
+            let d = Defaults {
+                imap_host: Some("custom".into()),
+                ..Default::default()
+            }
+            .provider(name);
+            let v: Value =
+                serde_json::from_slice(&d.fill("email_reply", br#"{"imap_port":123}"#)).unwrap();
+            assert_eq!(v["imap_host"], "custom");
+            assert_eq!(v["imap_port"], 123);
+            assert_eq!(v["smtp_port"], if name == "icloud" { 587 } else { 465 });
+        }
+    }
     fn defaults() -> Defaults {
         Defaults {
             account: Some("me@example.com".into()),

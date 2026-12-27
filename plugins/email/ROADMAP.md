@@ -98,10 +98,15 @@ surfaces).
 - `email_list` combines server-side sender, subject, full-text, date,
   unread and starred filters in one IMAP search.
 
+## Shipped — 0.2.6
+
+Folder discovery, confined downloads, threaded drafts and replies, and five
+provider presets. Larger messages need streaming MIME support to bound memory.
+Outlook awaits OAuth token handling. Only the configured address is excluded
+from reply-all because aliases cannot be inferred reliably.
+
 ## Next — inbound
 
-- **Reply** — `email_send {in_reply_to}` setting `In-Reply-To`/`References`
-  so threads stay intact.
 - **Mailbox profiles** — `EMAIL_PLUGIN_ACCOUNTS` with per-account
   host/port/user, so callers stop passing `imap_host`/`smtp_host` on every
   call (the agent currently has to know them).

@@ -905,15 +905,17 @@ dependencies = [
 
 [[package]]
 name = "email-plugin"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64 0.23.1",
  "imap",
+ "imap-proto",
  "lettre",
  "mail-parser",
  "rustls-connector",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "vynkor-plugin-manifest",
  "vynkor-sdk",

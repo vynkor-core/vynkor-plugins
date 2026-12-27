@@ -46,27 +46,10 @@ pub async fn resolve_secret(client: &mut VynkorClient, handle: &str) -> Result<S
                          falling back to env var '{handle}'"
                     );
                 }
-                Err(e) => {
-                    eprintln!(
-                        "[email] secrets vault returned a malformed reply for '{handle}' \
-                         ({e}), falling back to env var '{handle}'"
-                    );
-                }
+                Err(_) => eprintln!("[email] malformed vault response, using environment fallback"),
             }
         }
-        Ok(resp) => {
-            eprintln!(
-                "[email] secrets vault unavailable for '{handle}' ({}), \
-                 falling back to env var '{handle}'",
-                resp.error
-            );
-        }
-        Err(e) => {
-            eprintln!(
-                "[email] secrets vault unavailable for '{handle}' ({e}), \
-                 falling back to env var '{handle}'"
-            );
-        }
+        _ => eprintln!("[email] secrets vault unavailable, using environment fallback"),
     }
 
     // Hop 2: the plugin's own environment (the pre-vault mechanism).

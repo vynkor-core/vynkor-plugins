@@ -434,7 +434,9 @@ fn target_from(raw: RawTarget) -> Result<ImapTarget, String> {
     })
 }
 
-fn split<T: serde::de::DeserializeOwned>(params_json: &[u8]) -> Result<(ImapTarget, T), String> {
+pub(crate) fn split<T: serde::de::DeserializeOwned>(
+    params_json: &[u8],
+) -> Result<(ImapTarget, T), String> {
     let target: RawTarget =
         serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
     let rest: T = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
