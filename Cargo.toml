@@ -42,6 +42,7 @@ members = [
     "plugins/agent",
     "plugins/ai",
     "plugins/automations",
+    "plugins/backup",
     "plugins/browser",
     "plugins/calendar",
     "plugins/capture",

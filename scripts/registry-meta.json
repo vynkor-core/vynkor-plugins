@@ -47,6 +47,13 @@
     ],
     "status": "stable"
   },
+  "backup": {
+    "name": "Backup",
+    "description": "Create, verify and extract snapshots of assistant data for offline recovery.",
+    "category": "data",
+    "tags": ["backup", "sqlite", "recovery"],
+    "status": "beta"
+  },
   "browser": {
     "name": "Browser",
     "description": "Let the agent list, open and read tabs in your real browser through an extension.",

@@ -221,6 +221,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "backup-plugin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "flate2",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-plugin-runtime",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
