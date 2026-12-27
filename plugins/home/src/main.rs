@@ -19,7 +19,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "home";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 8] = [
+const ACTIONS: [&str; 12] = [
     "home_devices",
     "home_discover_vdp",
     "home_import_vdp",
@@ -28,6 +28,10 @@ const ACTIONS: [&str; 8] = [
     "home_set",
     "home_set_confirmed",
     "home_status",
+    "home_history",
+    "home_scenes",
+    "home_scene_run",
+    "home_automations",
 ];
 
 fn manifest() -> PluginManifest {
@@ -95,7 +99,14 @@ async fn serve(client: VynkorClient, path: Option<std::path::PathBuf>) -> Result
                 .subscribe(MQTT_EVENTS.iter().map(|event| (*event).into()).collect())
                 .await;
         }));
-        let engine = Arc::new(Home::new(Arc::new(RpcKernel(kernel)), path));
+        let engine = Arc::new(
+            Home::new(Arc::new(RpcKernel(kernel)), path).with_assistant(
+                &std::env::var("HOME_ASSISTANT_PLUGIN_URL").unwrap_or_default(),
+                std::env::var("HOME_ASSISTANT_PLUGIN_TOKEN_NAME")
+                    .unwrap_or_else(|_| "HOME_ASSISTANT_TOKEN".into()),
+                &std::env::var("HOME_ASSISTANT_PLUGIN_SENSITIVE").unwrap_or_default(),
+            ),
+        );
         let observer = engine.clone();
         tasks.push(tokio::spawn(async move {
             loop {
