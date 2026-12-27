@@ -271,6 +271,13 @@
     ],
     "status": "stable"
   },
+  "maps": {
+    "name": "Maps",
+    "description": "Find places, nearby services and driving routes with OpenStreetMap.",
+    "category": "integration",
+    "tags": ["maps", "directions", "openstreetmap"],
+    "status": "beta"
+  },
   "media": {
     "name": "Media",
     "description": "Control MPRIS players and per-app audio streams: play/pause/seek/volume/shuffle/loop.",

@@ -69,6 +69,7 @@ members = [
     "plugins/notify",
     "plugins/phone",
     "plugins/presence",
+    "plugins/maps",
     "plugins/rss",
     "plugins/scheduler",
     "plugins/search",
