@@ -1831,6 +1831,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "vynkor-plugin-manifest",
+ "vynkor-plugin-runtime",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "media-plugin"
 version = "0.1.4"
 dependencies = [

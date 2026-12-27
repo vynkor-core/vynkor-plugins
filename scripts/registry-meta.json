@@ -285,6 +285,13 @@
     "tags": ["maps", "directions", "openstreetmap"],
     "status": "beta"
   },
+  "mcp": {
+    "name": "MCP",
+    "description": "Discover and call tools on operator-configured Model Context Protocol servers.",
+    "category": "integration",
+    "tags": ["mcp", "tools", "integration"],
+    "status": "beta"
+  },
   "media": {
     "name": "Media",
     "description": "Control MPRIS players and per-app audio streams: play/pause/seek/volume/shuffle/loop.",
