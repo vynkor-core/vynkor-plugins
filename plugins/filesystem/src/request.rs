@@ -7,6 +7,7 @@ use base64::Engine as _;
 #[derive(Debug)]
 pub enum Request {
     List(ListParams),
+    Search(SearchParams),
     Read(ReadParams),
     Write(WriteParams),
     Delete(DeleteParams),
@@ -19,6 +20,20 @@ pub enum Request {
 pub struct ListParams {
     pub path: String,
     pub include_hidden: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchParams {
+    pub path: Option<String>,
+    pub query: Option<String>,
+    pub kind: Option<String>,
+    pub extensions: Option<Vec<String>>,
+    pub modified_after_ms: Option<u64>,
+    pub modified_before_ms: Option<u64>,
+    #[serde(default)]
+    pub include_hidden: bool,
+    pub limit: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -134,6 +149,42 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<Request, String
                 path: require_nonempty_path(p.path, "fs_list")?,
                 include_hidden: p.include_hidden,
             }))
+        }
+        "fs_search" => {
+            let mut p: SearchParams = serde_json::from_slice(params_json)
+                .map_err(|e| format!("ERR_FILES_BAD_PARAMS: invalid params for fs_search: {e}"))?;
+            if p.query.is_none()
+                && p.extensions.is_none()
+                && p.modified_after_ms.is_none()
+                && p.modified_before_ms.is_none()
+            {
+                return Err("ERR_FILES_BAD_PARAMS: fs_search requires query, extensions, modified_after_ms or modified_before_ms".into());
+            }
+            if let Some(q) = &p.query {
+                if q.trim().is_empty() || q.chars().count() > 200 {
+                    return Err(
+                        "ERR_FILES_BAD_PARAMS: query must be 1..200 characters and nonblank".into(),
+                    );
+                }
+            }
+            if !matches!(p.kind.as_deref(), None | Some("any" | "file" | "dir")) {
+                return Err("ERR_FILES_BAD_PARAMS: kind must be any, file or dir".into());
+            }
+            if let Some(exts) = &mut p.extensions {
+                if !(1..=20).contains(&exts.len()) {
+                    return Err("ERR_FILES_BAD_PARAMS: extensions must have 1..20 items".into());
+                }
+                for ext in exts {
+                    *ext = ext.strip_prefix('.').unwrap_or(ext).to_lowercase();
+                    if ext.trim().is_empty() {
+                        return Err("ERR_FILES_BAD_PARAMS: extensions cannot be blank".into());
+                    }
+                }
+            }
+            if !matches!(p.limit, None | Some(1..=200)) {
+                return Err("ERR_FILES_BAD_PARAMS: limit must be 1..200".into());
+            }
+            Ok(Request::Search(p))
         }
         "fs_read" => {
             let p: ReadRaw = serde_json::from_slice(params_json).map_err(|e| {

@@ -22,7 +22,7 @@ impl ConcurrentHandler for Handler {
     }
 
     fn version(&self) -> &str {
-        "0.1.0"
+        env!("CARGO_PKG_VERSION")
     }
 
     fn manifest(&self) -> PluginManifest {
@@ -33,6 +33,7 @@ impl ConcurrentHandler for Handler {
             ],
             actions: vec![
                 "fs_list".into(),
+                "fs_search".into(),
                 "fs_read".into(),
                 "fs_write".into(),
                 "fs_delete".into(),
@@ -47,12 +48,18 @@ impl ConcurrentHandler for Handler {
     }
 
     async fn on_action(&self, req: ActionRequest) -> Vec<Envelope> {
-        let result = self
-            .handle(&req.action, &req.params_json)
-            .and_then(|value| {
-                serde_json::to_vec(&value)
-                    .map_err(|e| format!("ERR_FILES_IO: failed to encode response: {e}"))
-            });
+        let result = if req.action == "fs_search" {
+            let handler = self.clone();
+            tokio::task::spawn_blocking(move || handler.handle(&req.action, &req.params_json))
+                .await
+                .unwrap_or_else(|e| Err(format!("ERR_FILES_IO: search task failed: {e}")))
+        } else {
+            self.handle(&req.action, &req.params_json)
+        }
+        .and_then(|value| {
+            serde_json::to_vec(&value)
+                .map_err(|e| format!("ERR_FILES_IO: failed to encode response: {e}"))
+        });
         vec![response_envelope(req.action_id, result)]
     }
 }

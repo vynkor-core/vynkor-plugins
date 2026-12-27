@@ -100,3 +100,35 @@ async fn unknown_action_is_not_found() {
     let resp = call_action(&mut kernel, "t2", "fs_frobnicate", b"{}").await;
     assert_eq!(resp.status, ActionStatus::ActionError as i32);
 }
+
+#[tokio::test]
+async fn fs_search_finds_a_nested_file_without_a_path() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("downloads")).unwrap();
+    let file = dir.path().join("downloads/Contract.pdf");
+    std::fs::write(&file, b"pdf").unwrap();
+    let sandbox = Sandbox::from_raw_roots(&[dir.path().display().to_string()]);
+    let (plugin_side, kernel_side) = tokio::net::UnixStream::pair().unwrap();
+    spawn_plugin(sandbox, Config::from_env(), plugin_side).await;
+    let mut kernel = VynkorClient::from_stream(kernel_side, None);
+    handshake(&mut kernel).await;
+
+    let resp = call_action(
+        &mut kernel,
+        "search",
+        "fs_search",
+        br#"{"query":"contract"}"#,
+    )
+    .await;
+    assert_eq!(resp.status, ActionStatus::ActionOk as i32);
+    let data: serde_json::Value = serde_json::from_slice(&resp.data_json).unwrap();
+    assert_eq!(
+        data["results"][0]["path"],
+        file.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(data["results"][0]["size_bytes"], 3);
+    assert_eq!(data["total_matched"], 1);
+    assert_eq!(data["scanned"], 2);
+    assert_eq!(data["incomplete"], false);
+    assert_eq!(data["truncated"], false);
+}

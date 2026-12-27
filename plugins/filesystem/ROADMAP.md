@@ -1,9 +1,14 @@
 # filesystem plugin roadmap
 
-Sandboxed local file browse/read/write: `fs_list` / `fs_read` / `fs_write` /
+Sandboxed local file browse/read/write: `fs_search` / `fs_list` / `fs_read` / `fs_write` /
 `fs_delete` / `fs_mkdir` / `fs_rename` / `fs_move` over an operator-configured
 allowlist of absolute directory roots. No outbound RPC, no network, no secrets
 — plain `std::fs` behind the sandbox in `src/sandbox.rs`.
+
+## Shipped in 0.1.3
+
+- `fs_search` — bounded, read-only search by name, kind, extension and
+  modification time across allowed roots. No content indexing.
 
 ## v1 scope (shipped, 0.1.0)
 

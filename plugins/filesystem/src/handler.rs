@@ -22,6 +22,9 @@ use crate::request::{
 };
 use crate::sandbox::Sandbox;
 
+mod search;
+
+#[derive(Clone)]
 pub struct Handler {
     sandbox: Sandbox,
     config: Config,
@@ -38,6 +41,7 @@ impl Handler {
         }
         match parse_request(action, params_json)? {
             Request::List(p) => self.fs_list(&p),
+            Request::Search(p) => self.fs_search(&p, 200_000),
             Request::Read(p) => self.fs_read(&p),
             Request::Write(p) => self.fs_write(&p),
             Request::Delete(p) => self.fs_delete(&p),
@@ -1130,5 +1134,163 @@ mod tests {
             })
             .unwrap_err();
         assert!(err.contains("ERR_FILES_NOT_FOUND"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    use std::time::Duration;
+
+    fn handler(roots: &[&Path]) -> Handler {
+        let paths: Vec<_> = roots.iter().map(|r| r.display().to_string()).collect();
+        Handler::new(Sandbox::from_raw_roots(&paths), Config::from_env())
+    }
+
+    fn search(h: &Handler, params: Value) -> Value {
+        h.handle("fs_search", params.to_string().as_bytes())
+            .unwrap()
+    }
+
+    #[test]
+    fn words_match_only_the_name_and_extensions_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("Договор.PDF")).unwrap();
+        fs::write(root.join("Договор.PDF/July.txt"), b"").unwrap();
+        fs::write(root.join("Договор JULY.Pdf"), b"").unwrap();
+        let h = handler(&[root]);
+        let out = search(&h, json!({"query":"jul  ДОГОВОР"}));
+        assert_eq!(out["total_matched"], 1);
+        assert_eq!(out["results"][0]["name"], "Договор JULY.Pdf");
+        assert_eq!(
+            search(&h, json!({"extensions":[".PDF","tXt"]}))["total_matched"],
+            2
+        );
+        assert_eq!(
+            search(&h, json!({"query":"договор","kind":"dir"}))["total_matched"],
+            1
+        );
+        assert_eq!(
+            search(&h, json!({"query":"jul","path":root.join("Договор.PDF")}))["total_matched"],
+            1
+        );
+    }
+
+    #[test]
+    fn dates_and_newest_first_with_path_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, sec) in [("a", 10), ("c", 20), ("b", 20), ("z", 30)] {
+            File::create(dir.path().join(name))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(sec))
+                .unwrap();
+        }
+        let h = handler(&[dir.path()]);
+        let out = search(
+            &h,
+            json!({"modified_after_ms":20000,"modified_before_ms":30000,"limit":2}),
+        );
+        assert_eq!(out["total_matched"], 2);
+        assert_eq!(out["truncated"], false);
+        assert_eq!(out["results"][1]["name"], "c");
+        let out = search(&h, json!({"modified_after_ms":0,"limit":2}));
+        assert_eq!(out["results"][0]["name"], "z");
+        assert_eq!(out["results"][1]["name"], "b");
+        assert_eq!(out["total_matched"], 4);
+        assert_eq!(out["truncated"], true);
+        assert_eq!(out["incomplete"], false);
+    }
+
+    #[test]
+    fn hidden_subtrees_nested_roots_and_lossy_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join("sub");
+        fs::create_dir_all(sub.join(".hidden")).unwrap();
+        fs::write(sub.join(".hidden/hit"), b"").unwrap();
+        fs::write(sub.join(".hit"), b"").unwrap();
+        fs::write(sub.join(std::ffi::OsStr::from_bytes(b"hit\xff")), b"").unwrap();
+        let h = handler(&[&sub, root]);
+        let out = search(&h, json!({"query":"hit"}));
+        assert_eq!(out["scanned"], 4);
+        assert_eq!(out["total_matched"], 1);
+        assert_eq!(
+            search(&h, json!({"query":"hit","include_hidden":true}))["total_matched"],
+            3
+        );
+    }
+
+    #[test]
+    fn links_are_results_and_never_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("link-secret"), b"").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        symlink(outside.path(), root.join("link-out")).unwrap();
+        symlink(&root, root.join("link-loop")).unwrap();
+        let h = handler(&[&root]);
+        let out = search(&h, json!({"query":"link"}));
+        assert_eq!(out["scanned"], 2);
+        assert_eq!(out["total_matched"], 2);
+        assert_eq!(out["results"][0]["kind"], "symlink");
+        // A link whose target is inside a root is a valid place to start.
+        let out = search(&h, json!({"query":"link","path":root.join("link-loop")}));
+        assert_eq!(out["total_matched"], 2);
+        fs::write(root.join("note.txt"), b"").unwrap();
+        for (path, code) in [
+            (root.join("note.txt"), "ERR_FILES_NOT_A_DIRECTORY"),
+            (root.join("missing"), "ERR_FILES_NOT_FOUND"),
+            (root.join("link-out"), "ERR_FILES_PATH_ESCAPES_ROOT"),
+            (root.join(".."), "ERR_FILES_PATH_ESCAPES_ROOT"),
+        ] {
+            let params = json!({"query":"link","path":path});
+            assert!(h
+                .handle("fs_search", params.to_string().as_bytes())
+                .unwrap_err()
+                .starts_with(code));
+        }
+        assert!(handler(&[])
+            .handle("fs_search", br#"{"query":"x"}"#)
+            .unwrap_err()
+            .starts_with("ERR_FILES_NO_ROOTS"));
+    }
+
+    #[test]
+    fn entry_budget_counts_nonmatches() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            fs::write(dir.path().join(i.to_string()), b"").unwrap();
+        }
+        let Request::Search(p) = parse_request("fs_search", br#"{"query":"missing"}"#).unwrap()
+        else {
+            panic!()
+        };
+        let out = handler(&[dir.path()]).fs_search(&p, 2).unwrap();
+        assert_eq!(
+            out,
+            json!({"results":[],"scanned":2,"total_matched":0,"truncated":false,"incomplete":true})
+        );
+    }
+
+    #[test]
+    fn rejects_missing_filters_and_invalid_options() {
+        for params in [
+            json!({}),
+            json!({"kind":"file"}),
+            json!({"query":" "}),
+            json!({"query":"я".repeat(201)}),
+            json!({"extensions":[]}),
+            json!({"extensions":["."]}),
+            json!({"extensions":vec!["a";21]}),
+            json!({"query":"a","limit":0}),
+            json!({"query":"a","limit":201}),
+            json!({"query":"a","kind":"link"}),
+        ] {
+            assert!(parse_request("fs_search", params.to_string().as_bytes())
+                .unwrap_err()
+                .starts_with("ERR_FILES_BAD_PARAMS"));
+        }
     }
 }
