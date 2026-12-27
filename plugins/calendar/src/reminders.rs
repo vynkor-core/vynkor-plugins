@@ -1,9 +1,7 @@
 //! Pure reminder-selection logic for the `calendar` plugin.
 //!
-//! An event participates in reminders only when `remind_before_ms` is set.
-//! A one-shot event reminds once (`reminder_fired` guards re-firing) at
-//! `start_ms - remind_before_ms`. A recurring event reminds once per
-//! occurrence; `last_reminded_ms` records the occurrence already handled.
+//! Leads share the same scan. Each has its own persisted occurrence marker.
+//! Legacy flags remain readable for documents created before 0.3.2.
 //! Selection is a pure function so the scan loop stays trivial and testable.
 
 use crate::recur;
@@ -16,6 +14,7 @@ pub struct DueFire {
     /// Start of the occurrence this reminder is for (`start_ms` for a
     /// one-shot event).
     pub occurrence_ms: i64,
+    pub lead: i64,
     pub remind_at_ms: i64,
     /// True when the reminder's time already passed the occurrence start —
     /// the plugin was down past it, or the scan interval overshot.
@@ -24,13 +23,35 @@ pub struct DueFire {
 
 /// The reminder `event` owes at `now_ms`, if any.
 pub fn due_for(e: &EventDoc, now_ms: i64) -> Option<DueFire> {
-    let lead = e.remind_before_ms?;
+    leads(e).find_map(|l| due_lead(e, now_ms, l))
+}
+fn leads(e: &EventDoc) -> impl Iterator<Item = i64> + '_ {
+    e.remind_before_ms.into_iter().chain(
+        e.reminders_ms
+            .iter()
+            .copied()
+            .filter(|l| Some(*l) != e.remind_before_ms),
+    )
+}
+fn due_lead(e: &EventDoc, now_ms: i64, lead: i64) -> Option<DueFire> {
+    let legacy = e.remind_before_ms == Some(lead);
+    let last = e
+        .handled
+        .get(&lead)
+        .copied()
+        .or(if legacy { e.last_reminded_ms } else { None });
     let occurrence_ms = match &e.rrule {
-        Some(rule) => {
-            recur::latest_due_occurrence(e.start_ms, rule, lead, e.last_reminded_ms, now_ms)?
-        }
+        Some(rule) => recur::latest_due_occurrence(
+            e.start_ms,
+            rule,
+            e.zone.as_deref(),
+            &e.exclusions,
+            lead,
+            last.or_else(|| (!legacy).then_some(e.created_at_ms.saturating_sub(1))),
+            now_ms,
+        )?,
         None => {
-            if e.reminder_fired {
+            if last.is_some() || (legacy && e.reminder_fired) {
                 return None;
             }
             e.start_ms
@@ -43,6 +64,7 @@ pub fn due_for(e: &EventDoc, now_ms: i64) -> Option<DueFire> {
     Some(DueFire {
         event: e.clone(),
         occurrence_ms,
+        lead,
         remind_at_ms: remind_at,
         late: now_ms > occurrence_ms,
     })
@@ -50,6 +72,10 @@ pub fn due_for(e: &EventDoc, now_ms: i64) -> Option<DueFire> {
 
 /// Mark `fire` as handled on `doc` (the freshly read stored copy).
 pub fn mark_handled(doc: &mut EventDoc, fire: &DueFire) {
+    doc.handled.insert(fire.lead, fire.occurrence_ms);
+    if doc.remind_before_ms != Some(fire.lead) {
+        return;
+    }
     if doc.rrule.is_some() {
         doc.last_reminded_ms = Some(fire.occurrence_ms);
     } else {
@@ -63,13 +89,25 @@ pub fn already_due_occurrence(e: &EventDoc, now_ms: i64) -> Option<i64> {
     let lead = e.remind_before_ms?;
     let rule = e.rrule.as_deref()?;
     // A reminder due right now (not yet past its occurrence) still fires.
-    recur::latest_due_occurrence(e.start_ms, rule, lead, None, now_ms).filter(|occ| *occ < now_ms)
+    recur::latest_due_occurrence(
+        e.start_ms,
+        rule,
+        e.zone.as_deref(),
+        &e.exclusions,
+        lead,
+        None,
+        now_ms,
+    )
+    .filter(|occ| *occ < now_ms)
 }
 
 /// Select every event whose reminder is due at `now_ms` and not yet fired.
 /// Order follows the input slice order; the caller sorts if it cares.
 pub fn due_events(events: &[EventDoc], now_ms: i64) -> Vec<DueFire> {
-    events.iter().filter_map(|e| due_for(e, now_ms)).collect()
+    events
+        .iter()
+        .flat_map(|e| leads(e).filter_map(move |l| due_lead(e, now_ms, l)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -78,6 +116,12 @@ mod tests {
 
     fn event(id: &str, start_ms: i64, remind_before_ms: Option<i64>, fired: bool) -> EventDoc {
         EventDoc {
+            location: String::new(),
+            reminders_ms: vec![],
+            handled: Default::default(),
+            source: None,
+            exclusions: vec![],
+            zone: None,
             id: id.to_string(),
             title: format!("event-{id}"),
             description: String::new(),
@@ -141,5 +185,35 @@ mod tests {
         assert_eq!(fires.len(), 1);
         assert!(fires[0].remind_at_ms < 5_000);
         assert!(fires[0].late);
+    }
+
+    #[test]
+    fn independent_leads_survive_restart() {
+        let mut e = event("1", 10000, Some(500), false);
+        e.reminders_ms = vec![500, 0];
+        e.rrule = Some("FREQ=DAILY;COUNT=2".into());
+        for t in [10000, 86410000] {
+            let fires = due_events(&[e.clone()], t);
+            assert_eq!(fires.len(), 2);
+            for fire in fires {
+                mark_handled(&mut e, &fire);
+                e = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
+            }
+            assert!(due_for(&e, t).is_none());
+        }
+    }
+    #[test]
+    fn bounds() {
+        let mut e = event("1", 10000, None, false);
+        e.location = "猫".repeat(512);
+        e.reminders_ms = vec![0, 1, 2, 3, 4];
+        assert!(crate::validate_extra(&e).is_ok());
+        e.location.push('a');
+        assert!(crate::validate_extra(&e).is_err());
+        e.location.clear();
+        for leads in [vec![0, 1, 2, 3, 4, 5], vec![-1], vec![1, 1]] {
+            e.reminders_ms = leads;
+            assert!(crate::validate_extra(&e).is_err());
+        }
     }
 }

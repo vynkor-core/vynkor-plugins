@@ -135,6 +135,27 @@ pub struct ActionResult {
     pub event: Option<ChangeEvent>,
 }
 
+pub mod subscriptions;
+fn validate_extra(e: &EventDoc) -> Result<(), String> {
+    if e.location.chars().count() > 512 {
+        return Err("ERR_CALENDAR_LOCATION shorten location to 512 characters".into());
+    }
+    let mut leads = e.reminders_ms.clone();
+    leads.sort_unstable();
+    leads.dedup();
+    if leads.len() != e.reminders_ms.len()
+        || leads.len() + usize::from(e.remind_before_ms.is_some_and(|l| !leads.contains(&l))) > 5
+        || leads
+            .iter()
+            .any(|l| !(0..=request::MAX_REMIND_BEFORE_MS).contains(l))
+    {
+        return Err(
+            "ERR_CALENDAR_REMINDERS use up to five distinct leads between 0 and 315360000000 ms"
+                .into(),
+        );
+    }
+    Ok(())
+}
 /// Handle one kernel-routed action. Storage failures (including "not found"
 /// on update) surface as `Err` → `ACTION_ERROR`; reading a missing event is
 /// a `{"found": false}` result, deleting a missing one a `{"deleted": false}`
@@ -151,8 +172,18 @@ pub async fn handle_action(
             event: None,
         });
     }
+    if subscriptions::handles(action) {
+        return subscriptions::action(&rpc, action, params_json).await;
+    }
     let req = request::parse_request(action, params_json)?;
-    let db = store::Db::new(rpc, config.db_timeout_ms);
+    if matches!(&req, request::CalendarRequest::Update{id,..}|request::CalendarRequest::Delete{id} if id.starts_with("sub:"))
+    {
+        return Err(
+            "ERR_CALENDAR_READ_ONLY use calendar_unsubscribe to remove a subscribed calendar"
+                .into(),
+        );
+    }
+    let db = store::Db::new(rpc.clone(), config.db_timeout_ms);
     match req {
         request::CalendarRequest::Create(e) => {
             let id = db.next_id().await?.to_string();
@@ -161,6 +192,8 @@ pub async fn handle_action(
                 id: id.clone(),
                 title: e.title,
                 description: e.description,
+                location: e.location,
+                reminders_ms: e.reminders_ms,
                 start_ms: e.start_ms,
                 end_ms: e.end_ms,
                 all_day: e.all_day,
@@ -170,11 +203,16 @@ pub async fn handle_action(
                 ics_uid: None,
                 rrule: e.rrule,
                 last_reminded_ms: None,
+                handled: Default::default(),
+                source: None,
+                exclusions: vec![],
+                zone: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             };
             // Occurrences already past when the series is created are not
             // "missed" reminders.
+            validate_extra(&doc)?;
             doc.last_reminded_ms = reminders::already_due_occurrence(&doc, now);
             db.put(&doc).await?;
             ok(
@@ -196,14 +234,19 @@ pub async fn handle_action(
             let now = store::now_ms();
             let window_from = from_ms.unwrap_or(now - DAY_MS);
             let window_to = to_ms.unwrap_or(now.saturating_add(90 * DAY_MS));
-            let mut expanded =
-                expand_window(db.list().await?, from_ms, to_ms, window_from, window_to);
+            let docs = subscriptions::combined(&rpc, db.list().await?).await?;
+            let mut expanded = expand_window(&docs, from_ms, to_ms, window_from, window_to);
             if let Some(tag) = &tag {
-                expanded.retain(|e| e.tags.iter().any(|t| t == tag));
+                expanded.retain(|(_, e)| e.tags.iter().any(|t| t == tag));
             }
             sort_by_start(&mut expanded);
             let total = expanded.len();
-            let page: Vec<&EventDoc> = expanded.iter().skip(offset).take(limit).collect();
+            let page: Vec<_> = expanded
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(materialize)
+                .collect();
             ok(json!({"events": page, "total": total}), None)
         }
         request::CalendarRequest::Upcoming {
@@ -213,12 +256,13 @@ pub async fn handle_action(
         } => {
             let now = store::now_ms();
             let to = now.saturating_add(i64::from(horizon_days) * DAY_MS);
-            let mut events = expand_window(db.list().await?, Some(now), Some(to), now, to);
+            let docs = subscriptions::combined(&rpc, db.list().await?).await?;
+            let mut events = expand_window(&docs, Some(now), Some(to), now, to);
             if let Some(tag) = &tag {
-                events.retain(|e| e.tags.iter().any(|t| t == tag));
+                events.retain(|(_, e)| e.tags.iter().any(|t| t == tag));
             }
             sort_by_start(&mut events);
-            events.truncate(limit);
+            let events: Vec<_> = events.into_iter().take(limit).map(materialize).collect();
             ok(json!({"events": events}), None)
         }
         request::CalendarRequest::Update { id, patch } => {
@@ -226,6 +270,12 @@ pub async fn handle_action(
                 .get(&id)
                 .await?
                 .ok_or_else(|| format!("event not found: {id}"))?;
+            if let Some(l) = patch.location {
+                doc.location = l
+            }
+            if let Some(r) = patch.reminders_ms {
+                doc.reminders_ms = r
+            }
             if let Some(t) = patch.title {
                 doc.title = t;
             }
@@ -273,7 +323,9 @@ pub async fn handle_action(
                     ));
                 }
             }
+            validate_extra(&doc)?;
             if times_changed {
+                doc.handled.clear();
                 doc.reminder_fired = false;
                 doc.last_reminded_ms = reminders::already_due_occurrence(&doc, store::now_ms());
             }
@@ -329,58 +381,79 @@ async fn import_ics(db: &store::Db, ics_base64: &str) -> Result<ActionResult, St
     let mut docs_written: usize = 0;
 
     for event in &parsed {
-        for start in ics::occurrences(event, window_start, window_end) {
-            if docs_written >= ics::MAX_IMPORT_DOCS {
-                return Err(format!(
-                    "import exceeds {} documents — narrow the calendar or the window",
-                    ics::MAX_IMPORT_DOCS
-                ));
-            }
-            let duration = event.end_ms.map(|end| end - event.start_ms);
-            match by_uid.get_mut(&event.uid) {
-                Some(doc) if !event.uid.is_empty() => {
-                    if doc.start_ms != start || doc.title != event.title {
-                        doc.reminder_fired = false;
-                    }
-                    doc.title = event.title.clone();
-                    doc.description = event.description.clone();
-                    doc.start_ms = start;
-                    doc.end_ms = duration.map(|d| start + d);
-                    doc.all_day = event.all_day;
-                    doc.remind_before_ms = event.remind_before_ms;
-                    doc.updated_at_ms = store::now_ms();
-                    db.put(doc).await?;
-                    touched_ids.push(doc.id.clone());
-                    updated += 1;
-                }
-                _ => {
-                    let id = db.next_id().await?.to_string();
-                    let doc = EventDoc {
-                        id: id.clone(),
-                        title: event.title.clone(),
-                        description: event.description.clone(),
-                        start_ms: start,
-                        end_ms: duration.map(|d| start + d),
-                        all_day: event.all_day,
-                        remind_before_ms: event.remind_before_ms,
-                        reminder_fired: false,
-                        tags: Vec::new(),
-                        ics_uid: (!event.uid.is_empty()).then(|| event.uid.clone()),
-                        rrule: None,
-                        last_reminded_ms: None,
-                        created_at_ms: now,
-                        updated_at_ms: now,
-                    };
-                    db.put(&doc).await?;
-                    if !event.uid.is_empty() {
-                        by_uid.insert(event.uid.clone(), doc);
-                    }
-                    touched_ids.push(id);
-                    imported += 1;
-                }
-            }
-            docs_written += 1;
+        // One stored event per VEVENT: a series keeps its rule, so that all of
+        // its occurrences show up and not only the ones inside the window.
+        let rrule = event
+            .rrule
+            .as_deref()
+            .and_then(|rule| request::validate_rrule(rule).ok());
+        let in_window = match &rrule {
+            Some(rule) => !recur::occurrences(
+                event.start_ms,
+                rule,
+                event.zone.as_deref(),
+                window_start,
+                window_end,
+                1,
+            )
+            .is_empty(),
+            None => (window_start..=window_end).contains(&event.start_ms),
+        };
+        if !in_window {
+            continue;
         }
+        if docs_written >= ics::MAX_IMPORT_DOCS {
+            return Err(format!(
+                "import exceeds {} documents — narrow the calendar or the window",
+                ics::MAX_IMPORT_DOCS
+            ));
+        }
+        // A moved occurrence shares the UID of its series.
+        let uid = match event.replaces_ms {
+            Some(ms) if !event.uid.is_empty() => format!("{}#{ms}", event.uid),
+            _ => event.uid.clone(),
+        };
+        let known = by_uid.get(&uid).filter(|_| !uid.is_empty()).cloned();
+        let new = known.is_none();
+        let mut doc = match known {
+            Some(doc) => doc,
+            None => EventDoc {
+                id: db.next_id().await?.to_string(),
+                ics_uid: (!uid.is_empty()).then(|| uid.clone()),
+                created_at_ms: now,
+                ..Default::default()
+            },
+        };
+        let rescheduled = doc.start_ms != event.start_ms || doc.rrule != rrule;
+        if rescheduled || doc.title != event.title {
+            doc.reminder_fired = false;
+            doc.handled.clear();
+        }
+        doc.title = event.title.clone();
+        doc.description = event.description.clone();
+        doc.location = event.location.clone();
+        doc.start_ms = event.start_ms;
+        doc.end_ms = event.end_ms;
+        doc.all_day = event.all_day;
+        doc.remind_before_ms = event.remind_before_ms;
+        doc.exclusions = event.exclusions.clone();
+        doc.zone = rrule.as_ref().and(event.zone.clone());
+        doc.rrule = rrule;
+        if new || rescheduled {
+            doc.last_reminded_ms = reminders::already_due_occurrence(&doc, now);
+        }
+        doc.updated_at_ms = store::now_ms();
+        db.put(&doc).await?;
+        touched_ids.push(doc.id.clone());
+        if new {
+            imported += 1;
+        } else {
+            updated += 1;
+        }
+        if !uid.is_empty() {
+            by_uid.insert(uid, doc);
+        }
+        docs_written += 1;
     }
     ok(
         json!({
@@ -509,50 +582,58 @@ const DAY_MS: i64 = 86_400_000;
 /// expanded into their occurrences inside `[window_from, window_to]`
 /// (occurrence ids are `<id>#<start_ms>`).
 fn expand_window(
-    events: Vec<EventDoc>,
+    events: &[EventDoc],
     from_ms: Option<i64>,
     to_ms: Option<i64>,
     window_from: i64,
     window_to: i64,
-) -> Vec<EventDoc> {
+) -> Vec<(i64, &EventDoc)> {
     let mut out = Vec::new();
     for e in events {
         match &e.rrule {
             Some(rule) => {
-                let duration = e.end_ms.map(|end| end - e.start_ms);
                 for ms in recur::occurrences(
                     e.start_ms,
                     rule,
+                    e.zone.as_deref(),
                     window_from,
                     window_to,
                     recur::MAX_OCCURRENCES,
                 ) {
-                    let mut occ = e.clone();
-                    occ.id = format!("{}#{}", e.id, ms);
-                    occ.start_ms = ms;
-                    occ.end_ms = duration.map(|d| ms + d);
-                    out.push(occ);
+                    if e.exclusions.contains(&ms) {
+                        continue;
+                    }
+                    out.push((ms, e));
                 }
             }
             None => {
-                if from_ms.is_some_and(|from| e.start_ms < from)
+                if e.exclusions.contains(&e.start_ms)
+                    || from_ms.is_some_and(|from| e.start_ms < from)
                     || to_ms.is_some_and(|to| e.start_ms > to)
                 {
                     continue;
                 }
-                out.push(e);
+                out.push((e.start_ms, e));
             }
         }
     }
     out
 }
 
-fn sort_by_start(events: &mut [EventDoc]) {
-    events.sort_by(|a, b| {
-        a.start_ms
-            .cmp(&b.start_ms)
-            .then_with(|| id_num(a).cmp(&id_num(b)))
-    });
+fn sort_by_start(events: &mut [(i64, &EventDoc)]) {
+    events.sort_by_key(|(ms, e)| (*ms, id_num(e)));
+}
+// Only copy full feed text for occurrences on the requested page.
+fn materialize((ms, e): (i64, &EventDoc)) -> EventDoc {
+    let mut occ = e.clone();
+    if e.rrule.is_some() {
+        occ.id = format!("{}#{}", e.id, ms);
+        occ.start_ms = ms;
+        occ.end_ms = e
+            .end_ms
+            .map(|end| ms.saturating_add(end.saturating_sub(e.start_ms)));
+    }
+    occ
 }
 
 fn ok(data: Value, event: Option<ChangeEvent>) -> Result<ActionResult, String> {

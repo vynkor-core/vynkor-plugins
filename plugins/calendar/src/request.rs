@@ -25,6 +25,8 @@ pub const MAX_REMIND_BEFORE_MS: i64 = 315_360_000_000;
 pub struct NewEvent {
     pub title: String,
     pub description: String,
+    pub location: String,
+    pub reminders_ms: Vec<i64>,
     pub start_ms: i64,
     pub end_ms: Option<i64>,
     pub all_day: bool,
@@ -37,6 +39,8 @@ pub struct NewEvent {
 pub struct EventPatch {
     pub title: Option<String>,
     pub description: Option<String>,
+    pub location: Option<String>,
+    pub reminders_ms: Option<Vec<i64>>,
     pub start_ms: Option<i64>,
     pub end_ms: Option<i64>,
     pub all_day: Option<bool>,
@@ -85,6 +89,10 @@ struct CreateParams {
     title: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    location: String,
+    #[serde(default)]
+    reminders_ms: Vec<i64>,
     start_ms: i64,
     #[serde(default)]
     end_ms: Option<i64>,
@@ -124,6 +132,8 @@ struct UpdateParams {
     title: Option<String>,
     #[serde(default)]
     description: Option<String>,
+    location: Option<String>,
+    reminders_ms: Option<Vec<i64>>,
     #[serde(default)]
     start_ms: Option<i64>,
     #[serde(default)]
@@ -237,7 +247,7 @@ pub fn sanitize_tags(raw: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn validate_rrule(rrule: &str) -> Result<String, String> {
+pub(crate) fn validate_rrule(rrule: &str) -> Result<String, String> {
     let s = rrule.trim();
     if s.is_empty() {
         return Err("params.rrule must not be empty when present".into());
@@ -313,6 +323,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<CalendarRequest
             Ok(CalendarRequest::Create(NewEvent {
                 title: p.title,
                 description: p.description,
+                location: p.location,
+                reminders_ms: p.reminders_ms,
                 start_ms: p.start_ms,
                 end_ms: p.end_ms,
                 all_day: p.all_day,
@@ -382,6 +394,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<CalendarRequest
             let patch = EventPatch {
                 title: p.title,
                 description: p.description,
+                location: p.location,
+                reminders_ms: p.reminders_ms,
                 start_ms: p.start_ms,
                 end_ms: p.end_ms,
                 all_day: p.all_day,
@@ -390,6 +404,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<CalendarRequest
                 rrule: rrule_patch,
             };
             if patch.title.is_none()
+                && patch.location.is_none()
+                && patch.reminders_ms.is_none()
                 && patch.description.is_none()
                 && patch.start_ms.is_none()
                 && patch.end_ms.is_none()

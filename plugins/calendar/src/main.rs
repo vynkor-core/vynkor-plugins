@@ -24,7 +24,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "calendar";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 17] = [
+const ACTIONS: [&str; 21] = [
     "event_create",
     "event_get",
     "event_list",
@@ -42,6 +42,10 @@ const ACTIONS: [&str; 17] = [
     "google_event_create",
     "google_event_update",
     "google_event_delete",
+    "calendar_subscribe",
+    "calendar_subscriptions",
+    "calendar_unsubscribe",
+    "calendar_refresh",
 ];
 
 fn manifest() -> PluginManifest {
@@ -72,7 +76,15 @@ impl vynkor_plugin_runtime::Handler for Handler {
         if action.starts_with("google_") {
             return self.google.handle(&rpc, action, params).await;
         }
-        let result = handle_action(rpc.clone(), &self.config, action, params).await?;
+        let result = handle_action(rpc.clone(), &self.config, action, params)
+            .await
+            .map_err(|e| {
+                if e.starts_with("ERR_CALENDAR_") {
+                    e
+                } else {
+                    format!("ERR_CALENDAR_ACTION check the request and retry: {e}")
+                }
+            })?;
         if let Some(ev) = result.event {
             rpc.publish(ev.event_type, &ev.payload);
         }
@@ -110,6 +122,9 @@ async fn serve(
     let config = Arc::new(config);
     let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
         println!("[{PLUGIN_ID}] registered with kernel");
+        tokio::spawn(calendar_plugin::subscriptions::run(Rpc::new(
+            kernel.clone(),
+        )));
         if config.scan_secs > 0 {
             println!("[{PLUGIN_ID}] reminder scan every {}s", config.scan_secs);
             tokio::spawn(scan_loop(kernel.clone(), Arc::clone(&config)));
@@ -172,6 +187,21 @@ mod tests {
                     .to_string()
             }
             match action {
+                "http_request" => {
+                    assert_eq!(params["url"], "https://example.org/feed");
+                    let n = self
+                        .kv
+                        .entry("requests".to_string())
+                        .or_insert(serde_json::json!(0));
+                    let count = n.as_i64().unwrap() + 1;
+                    *n = serde_json::json!(count);
+                    let body = match count {
+ 1 => "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Team\nDTSTART:20260101T000000Z\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20260102T000000Z\nEND:VEVENT\nEND:VCALENDAR",
+ 2=>"invalid",
+ _=>"BEGIN:VCALENDAR\nEND:VCALENDAR",
+};
+                    Ok(serde_json::json!({"status":200,"body":body}))
+                }
                 "db_incr" => {
                     let k = key(&params);
                     let delta = params.get("delta").and_then(Value::as_i64).unwrap_or(1);
@@ -477,6 +507,61 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn snapshots_are_isolated() {
+        use serde_json::json;
+        let shim = start_plugin(Config::default()).await;
+        shim.call(
+            "event_create",
+            json!({"title":"Mine","start_ms":1767225600000i64}),
+        )
+        .await
+        .unwrap();
+        assert!(shim
+            .call(
+                "calendar_subscribe",
+                json!({"name":"A","url":"http://example.org/feed"})
+            )
+            .await
+            .is_err());
+        let sub = shim
+            .call(
+                "calendar_subscribe",
+                json!({"name":"A","url":"webcal://example.org/feed"}),
+            )
+            .await
+            .unwrap();
+        let range = json!({"from_ms":1767225600000i64,"to_ms":1767484800000i64});
+        assert_eq!(
+            shim.call("calendar_refresh", json!({})).await.unwrap()["failed"],
+            json!([sub["id"]])
+        );
+        let list = shim.call("event_list", range.clone()).await.unwrap();
+        assert_eq!(list["total"], 3);
+        assert_eq!(list["events"][2]["source"], "A");
+        assert!(shim
+            .call(
+                "event_update",
+                json!({"id":list["events"][2]["id"],"title":"bad"})
+            )
+            .await
+            .is_err());
+        shim.call("calendar_refresh", json!({})).await.unwrap();
+        assert_eq!(shim.call("event_list", range).await.unwrap()["total"], 1);
+        shim.call("calendar_unsubscribe", json!({"id":sub["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(
+            shim.call("calendar_subscriptions", json!({}))
+                .await
+                .unwrap()["subscriptions"],
+            json!([])
+        );
+        assert_eq!(
+            shim.call("event_get", json!({"id":"1"})).await.unwrap()["event"]["title"],
+            "Mine"
+        );
+    }
     const DAY: i64 = 86_400_000;
 
     #[tokio::test]
@@ -951,6 +1036,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ics_import_keeps_a_series_whole() {
+        use base64::Engine as _;
+        use calendar_plugin::ics::{self, MS_PER_DAY};
+        let shim = start_plugin(Config::default()).await;
+        // A daily meeting that began long before the import window.
+        let first = store::now_ms() / MS_PER_DAY * MS_PER_DAY - 200 * MS_PER_DAY + 3_600_000;
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s@x\r\nSUMMARY:Standup\r\nDTSTART:{}\r\n\
+             RRULE:FREQ=DAILY\r\nEXDATE:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            ics::fmt_dt(first, false),
+            ics::fmt_dt(first + 203 * MS_PER_DAY, false),
+        );
+        let ics = serde_json::json!({"ics_base64": base64::engine::general_purpose::STANDARD.encode(ics)});
+        let done = shim.call("calendar_ics_import", ics.clone()).await.unwrap();
+        assert_eq!(
+            (&done["imported"], &done["updated"]),
+            (&1.into(), &0.into())
+        );
+        let range = serde_json::json!({
+            "from_ms": first + 201 * MS_PER_DAY, "to_ms": first + 205 * MS_PER_DAY
+        });
+        let list = shim.call("event_list", range.clone()).await.unwrap();
+        assert_eq!(list["total"], 4, "five days less the cancelled one");
+        // Importing again changes nothing.
+        let again = shim.call("calendar_ics_import", ics).await.unwrap();
+        assert_eq!(
+            (&again["imported"], &again["updated"]),
+            (&0.into(), &1.into())
+        );
+        assert_eq!(shim.call("event_list", range).await.unwrap()["total"], 4);
+    }
+
+    #[tokio::test]
     async fn ics_import_export_roundtrip() {
         use base64::Engine as _;
         use calendar_plugin::ics::{fmt_dt, MS_PER_DAY};
@@ -958,7 +1076,7 @@ mod tests {
         let shim = start_plugin(Config::default()).await;
 
         // A VEVENT inside the import window ([now-1d, now+90d]) so the
-        // importer materializes it; LOCATION folds into the description.
+        // importer materializes it; LOCATION remains separate.
         let start_ms = store::now_ms() + 2 * MS_PER_DAY;
         let end_ms = start_ms + 3_600_000;
         let ics = format!(
@@ -1012,8 +1130,8 @@ mod tests {
         assert!(exported_ics.contains("UID:roundtrip-1@example.com"));
         assert!(exported_ics.contains("Daily sync with the team"));
         assert!(
-            exported_ics.contains("Room 42"),
-            "location folded into description"
+            exported_ics.contains("LOCATION:Room 42"),
+            "location missing from export"
         );
     }
 }

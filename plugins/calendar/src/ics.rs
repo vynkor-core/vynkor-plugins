@@ -2,12 +2,11 @@
 //! `calendar_ics_export`.
 //!
 //! Scope (v1, see PLANS.md EXI-01): VEVENT properties SUMMARY,
-//! DESCRIPTION, LOCATION, UID, DTSTART, DTEND, RRULE (DAILY/WEEKLY/MONTHLY
-//! with INTERVAL/COUNT/UNTIL/BYDAY-for-weekly) and VALARM TRIGGER as a
-//! relative duration before the start. Line folding, text escaping and the
-//! UTC/date value formats are handled here; TZID values are read as their
-//! naive wall-clock time interpreted as UTC (a documented limitation — full
-//! timezone support stays out until a real calendar source needs it).
+//! DESCRIPTION, LOCATION, UID, DTSTART, DTEND, RRULE, EXDATE, RECURRENCE-ID,
+//! STATUS and VALARM TRIGGER as a relative duration before the start. Line
+//! folding, text escaping and value formats are handled here. A `TZID` is an
+//! IANA name or one of the Windows names Outlook writes; times without any
+//! zone mean the computer's own. Recurrence itself is in [`crate::recur`].
 //!
 //! Date arithmetic is pure integer math over unix-milliseconds (civil-days
 //! conversion, weekday), so every piece below is unit-testable offline.
@@ -23,8 +22,14 @@ pub const MS_PER_DAY: i64 = 86_400_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedEvent {
     pub title: String,
-    /// DESCRIPTION plus LOCATION folded in as a first line (`Location: …`).
     pub description: String,
+    pub location: String,
+    /// Starts of occurrences that are cancelled or moved.
+    pub exclusions: Vec<i64>,
+    /// IANA zone the start is given in: repeats keep its wall-clock time.
+    pub zone: Option<String>,
+    /// The occurrence of the series `uid` that this event replaces.
+    pub replaces_ms: Option<i64>,
     pub start_ms: i64,
     pub end_ms: Option<i64>,
     pub all_day: bool,
@@ -59,10 +64,6 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-fn weekday_mon0(days: i64) -> u32 {
-    (((days + 3) % 7) + 7) as u32 % 7
 }
 
 fn is_leap(y: i64) -> bool {
@@ -247,11 +248,15 @@ pub fn parse_duration(value: &str) -> Option<i64> {
             'H' if in_time => hours = n,
             'M' if in_time => minutes = n,
             'S' if in_time => seconds = n,
-            'W' if !in_time => days = n * 7,
+            'W' if !in_time => days = n.checked_mul(7)?,
             _ => return None,
         }
     }
-    Some(sign * (days * MS_PER_DAY + hours * 3_600_000 + minutes * 60_000 + seconds * 1_000))
+    days.checked_mul(MS_PER_DAY)?
+        .checked_add(hours.checked_mul(3600000)?)?
+        .checked_add(minutes.checked_mul(60000)?)?
+        .checked_add(seconds.checked_mul(1000)?)?
+        .checked_mul(sign)
 }
 
 /// Compact positive-duration form used in generated VALARMs.
@@ -269,142 +274,91 @@ fn fmt_duration_before(ms: i64) -> String {
 // RRULE expansion
 // ---------------------------------------------------------------------------
 
-fn parse_byday(value: &str) -> Vec<u32> {
-    const DAYS: [(&str, u32); 7] = [
-        ("MO", 0),
-        ("TU", 1),
-        ("WE", 2),
-        ("TH", 3),
-        ("FR", 4),
-        ("SA", 5),
-        ("SU", 6),
-    ];
-    value
-        .split(',')
-        .filter_map(|token| {
-            let token = token.trim();
-            DAYS.iter()
-                .find(|(name, _)| token.ends_with(name))
-                .map(|(_, wd)| *wd)
-        })
-        .collect()
-}
-
-/// Expand an RRULE into occurrence start times strictly AFTER `first_ms`,
-/// capped by `horizon_end_ms`, `count_remaining` (occurrences still allowed
-/// AFTER the first — the caller owns the COUNT-includes-first arithmetic)
-/// and a hard expansion cap so a pathological rule cannot explode.
-pub fn expand_rrule(
-    first_ms: i64,
-    rrule: &str,
-    horizon_end_ms: i64,
-    count_remaining: Option<i64>,
-    max_occurrences: usize,
-) -> Vec<i64> {
-    let mut freq = String::new();
-    let mut interval = 1_i64;
-    let mut count: Option<i64> = count_remaining;
-    let mut until_ms: Option<i64> = None;
-    let mut byday: Vec<u32> = Vec::new();
-    for part in rrule.split(';') {
-        let Some((key, value)) = part.split_once('=') else {
-            continue;
-        };
-        match key.trim().to_ascii_uppercase().as_str() {
-            "FREQ" => freq = value.trim().to_ascii_uppercase(),
-            "INTERVAL" => interval = value.trim().parse().unwrap_or(1).max(1),
-            "UNTIL" => until_ms = parse_dt(value.trim()).ok().map(|(ms, _)| ms),
-            "BYDAY" => byday = parse_byday(value),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    let mut push = |ms: i64, out: &mut Vec<i64>| -> bool {
-        if ms <= first_ms || ms > horizon_end_ms {
-            return true;
-        }
-        if let Some(until) = until_ms {
-            if ms > until {
-                return false;
-            }
-        }
-        if let Some(c) = count {
-            if c <= 0 {
-                return false;
-            }
-            count = Some(c - 1);
-        }
-        out.push(ms);
-        out.len() < max_occurrences
-    };
-
-    let mut cursor_days = first_ms.div_euclid(MS_PER_DAY);
-    match freq.as_str() {
-        "DAILY" => {
-            while cursor_days * MS_PER_DAY <= horizon_end_ms {
-                let ms = cursor_days * MS_PER_DAY + first_ms.rem_euclid(MS_PER_DAY);
-                if !push(ms, &mut out) {
-                    break;
-                }
-                cursor_days += interval;
-            }
-        }
-        "WEEKLY" if !byday.is_empty() => {
-            // Weeks are Monday-anchored; the anchor week contains first_ms.
-            let week_start = cursor_days - weekday_mon0(cursor_days) as i64;
-            let mut week = week_start;
-            'weeks: while week * MS_PER_DAY <= horizon_end_ms {
-                for offset in 0..7_u32 {
-                    let day = week + offset as i64;
-                    if !byday.contains(&weekday_mon0(day)) {
-                        continue;
-                    }
-                    let ms = day * MS_PER_DAY + first_ms.rem_euclid(MS_PER_DAY);
-                    if !push(ms, &mut out) {
-                        break 'weeks;
-                    }
-                }
-                week += 7 * interval;
-            }
-        }
-        "WEEKLY" => {
-            while cursor_days * MS_PER_DAY <= horizon_end_ms {
-                let ms = cursor_days * MS_PER_DAY + first_ms.rem_euclid(MS_PER_DAY);
-                if !push(ms, &mut out) {
-                    break;
-                }
-                cursor_days += 7 * interval;
-            }
-        }
-        "MONTHLY" => {
-            let (y0, m0, day_of_month) = civil_from_days(first_ms.div_euclid(MS_PER_DAY));
-            let time_of_day = first_ms.rem_euclid(MS_PER_DAY);
-            let mut index = 1_i64;
-            loop {
-                let total = (m0 as i64 - 1) + index * interval;
-                let y = y0 + total.div_euclid(12);
-                let m = (total.rem_euclid(12) + 1) as u32;
-                let d = day_of_month.min(days_in_month(y, m));
-                let ms = days_from_civil(y, m, d) * MS_PER_DAY + time_of_day;
-                if ms > horizon_end_ms || index > 1200 {
-                    break;
-                }
-                if !push(ms, &mut out) {
-                    break;
-                }
-                index += 1;
-            }
-        }
-        // YEARLY / SECONDLY / MINUTELY and unknown rules stay unexpanded —
-        // the first occurrence still imports (documented limitation).
-        _ => {}
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------
 // VCALENDAR parsing
 // ---------------------------------------------------------------------------
+
+/// Properties whose value is a date or a time.
+const DATES: [&str; 4] = ["DTSTART", "DTEND", "EXDATE", "RECURRENCE-ID"];
+/// Key the zone of `DTSTART` is kept under; not a name a file can contain.
+const ZONE: &str = " zone";
+
+/// Outlook and Exchange name zones the Windows way.
+const WINDOWS_ZONES: [(&str, &str); 30] = [
+    ("AUS Eastern Standard Time", "Australia/Sydney"),
+    ("Arab Standard Time", "Asia/Riyadh"),
+    ("Arabian Standard Time", "Asia/Dubai"),
+    ("Belarus Standard Time", "Europe/Minsk"),
+    ("Caucasus Standard Time", "Asia/Yerevan"),
+    ("Central Asia Standard Time", "Asia/Bishkek"),
+    ("Central Europe Standard Time", "Europe/Budapest"),
+    ("Central European Standard Time", "Europe/Warsaw"),
+    ("Central Standard Time", "America/Chicago"),
+    ("China Standard Time", "Asia/Shanghai"),
+    ("E. South America Standard Time", "America/Sao_Paulo"),
+    ("Eastern Standard Time", "America/New_York"),
+    ("Ekaterinburg Standard Time", "Asia/Yekaterinburg"),
+    ("FLE Standard Time", "Europe/Kiev"),
+    ("GMT Standard Time", "Europe/London"),
+    ("GTB Standard Time", "Europe/Bucharest"),
+    ("Georgian Standard Time", "Asia/Tbilisi"),
+    ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+    ("India Standard Time", "Asia/Kolkata"),
+    ("Israel Standard Time", "Asia/Jerusalem"),
+    ("Korea Standard Time", "Asia/Seoul"),
+    ("Mountain Standard Time", "America/Denver"),
+    ("Pacific Standard Time", "America/Los_Angeles"),
+    ("Romance Standard Time", "Europe/Paris"),
+    ("Russian Standard Time", "Europe/Moscow"),
+    ("Singapore Standard Time", "Asia/Singapore"),
+    ("Tokyo Standard Time", "Asia/Tokyo"),
+    ("Turkey Standard Time", "Europe/Istanbul"),
+    ("W. Europe Standard Time", "Europe/Berlin"),
+    ("West Asia Standard Time", "Asia/Tashkent"),
+];
+
+fn local_zone() -> chrono_tz::Tz {
+    iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|name| name.parse().ok())
+        .unwrap_or(chrono_tz::UTC)
+}
+
+/// The zone a date property is given in; `None` for whole days and UTC.
+fn zone_of(line: &str, value: &str) -> Option<chrono_tz::Tz> {
+    if !value.contains('T') || value.ends_with(['Z', 'z']) {
+        return None;
+    }
+    let params = &line[..line.len() - value.len() - 1];
+    let name = params
+        .split(';')
+        .find_map(|p| {
+            let (key, name) = p.split_once('=')?;
+            key.trim().eq_ignore_ascii_case("TZID").then_some(name)
+        })
+        .map(|n| n.trim().trim_matches('"'));
+    let known = name.and_then(|n| {
+        WINDOWS_ZONES
+            .iter()
+            .find(|(windows, _)| windows.eq_ignore_ascii_case(n))
+            .map_or(n, |(_, iana)| iana)
+            .parse()
+            .ok()
+    });
+    Some(known.unwrap_or_else(local_zone))
+}
+
+/// Rewrite a wall-clock value of `zone` as UTC. Values [`parse_dt`] rejects
+/// pass through for the caller to report.
+fn to_utc(value: &str, zone: Option<chrono_tz::Tz>) -> String {
+    let (Some(zone), Ok((wall_ms, false))) = (zone, parse_dt(value)) else {
+        return value.to_string();
+    };
+    match crate::recur::wall_to_ms(wall_ms, zone) {
+        Some(ms) => fmt_dt(ms, false),
+        None => value.to_string(),
+    }
+}
 
 struct RawEvent {
     props: Vec<(String, String)>,
@@ -451,6 +405,18 @@ fn collect_events(lines: &[String]) -> Vec<RawEvent> {
                             None => continue,
                         }
                     };
+                    if !in_alarm && DATES.contains(&name.as_str()) {
+                        let zone = zone_of(line, &value);
+                        if name == "DTSTART" {
+                            if let Some(zone) = zone {
+                                target.push((ZONE.into(), zone.name().into()));
+                            }
+                        }
+                        for one in value.split(',') {
+                            target.push((name.clone(), to_utc(one.trim(), zone)));
+                        }
+                        continue;
+                    }
                     target.push((name, unescape_text(&value)));
                 }
                 _ => {}
@@ -485,7 +451,8 @@ pub fn parse_ics(input: &str) -> Result<Vec<ParsedEvent>, String> {
     if !has_calendar {
         return Err("no VCALENDAR/VEVENT components found".to_string());
     }
-    let mut out = Vec::new();
+    let mut out: Vec<ParsedEvent> = Vec::new();
+    let mut moved = Vec::new();
     for raw in collect_events(&lines) {
         let get = |prop: &str| -> Option<String> {
             raw.props
@@ -511,59 +478,52 @@ pub fn parse_ics(input: &str) -> Result<Vec<ParsedEvent>, String> {
             None => None,
         };
         let title = get("SUMMARY").unwrap_or_else(|| "(untitled)".to_string());
-        let mut description = get("DESCRIPTION").unwrap_or_default();
-        if let Some(location) = get("LOCATION") {
-            if !location.is_empty() {
-                description = format!("Location: {location}\n{description}");
-            }
+        let description = get("DESCRIPTION").unwrap_or_default();
+        // Meeting invitations put whole paragraphs here.
+        let location = get("LOCATION")
+            .unwrap_or_default()
+            .chars()
+            .take(512)
+            .collect();
+        let exclusions = raw
+            .props
+            .iter()
+            .filter(|(k, _)| k == "EXDATE")
+            .filter_map(|(_, v)| parse_dt(v).ok().map(|x| x.0))
+            .collect();
+        let replaces_ms = get("RECURRENCE-ID").and_then(|v| parse_dt(&v).ok().map(|x| x.0));
+        let uid = get("UID").unwrap_or_default();
+        if let Some(ms) = replaces_ms {
+            moved.push((uid.clone(), ms));
+        }
+        if get("STATUS").is_some_and(|s| s.eq_ignore_ascii_case("CANCELLED")) {
+            continue;
         }
         out.push(ParsedEvent {
+            zone: get(ZONE),
+            replaces_ms,
+            location,
+            exclusions,
             title,
             description,
             start_ms,
             end_ms,
             all_day,
             remind_before_ms: alarm_remind_before(&raw.alarms),
-            uid: get("UID").unwrap_or_default(),
+            uid,
             rrule: get("RRULE"),
         });
     }
+    // A moved or cancelled occurrence comes as an event of its own.
+    for (uid, ms) in moved {
+        for series in out
+            .iter_mut()
+            .filter(|e| e.uid == uid && e.replaces_ms.is_none())
+        {
+            series.exclusions.push(ms);
+        }
+    }
     Ok(out)
-}
-
-/// All occurrence start times of `event` within `[window_start_ms,
-/// window_end_ms]`, including the first occurrence itself when inside.
-pub fn occurrences(event: &ParsedEvent, window_start_ms: i64, window_end_ms: i64) -> Vec<i64> {
-    if event.start_ms > window_end_ms {
-        return Vec::new();
-    }
-    if event.rrule.is_none() {
-        return (event.start_ms >= window_start_ms)
-            .then_some(event.start_ms)
-            .into_iter()
-            .collect();
-    }
-    let rrule = event.rrule.as_deref().unwrap_or_default();
-    let count_total = rrule.split(';').find_map(|part| {
-        part.split_once('=')
-            .filter(|(k, _)| k.eq_ignore_ascii_case("COUNT"))
-            .and_then(|(_, v)| v.parse::<i64>().ok())
-    });
-    // COUNT includes the first occurrence; expansion generates the tail.
-    let count_remaining = count_total.map(|c| (c - 1).max(0));
-    let mut starts = Vec::new();
-    if event.start_ms >= window_start_ms && event.start_ms <= window_end_ms {
-        starts.push(event.start_ms);
-    }
-    starts.extend(expand_rrule(
-        event.start_ms,
-        rrule,
-        window_end_ms,
-        count_remaining,
-        MAX_IMPORT_DOCS,
-    ));
-    starts.retain(|ms| *ms >= window_start_ms);
-    starts
 }
 
 // ---------------------------------------------------------------------------
@@ -622,6 +582,9 @@ pub fn generate_ics(docs: &[crate::store::EventDoc]) -> String {
                 .unwrap_or_else(|| format!("cal-{}@vynkor.calendar", doc.id)),
         ));
         out.push_str(&prop("SUMMARY", escape_text(&doc.title)));
+        if !doc.location.is_empty() {
+            out.push_str(&prop("LOCATION", escape_text(&doc.location)));
+        }
         if !doc.description.is_empty() {
             out.push_str(&prop("DESCRIPTION", escape_text(&doc.description)));
         }
@@ -634,13 +597,29 @@ pub fn generate_ics(docs: &[crate::store::EventDoc]) -> String {
                 out.push_str(&format!("DTEND;VALUE=DATE:{}\r\n", fmt_dt(end, true)));
             }
         } else {
-            out.push_str(&prop("DTSTART", fmt_dt(doc.start_ms, false)));
+            // Repeats follow the wall clock of their zone, so it has to be kept.
+            let zoned = doc.rrule.as_ref().and(doc.zone.as_deref()).and_then(|z| {
+                let zone = z.parse().ok()?;
+                let wall = fmt_dt(crate::recur::ms_to_wall(doc.start_ms, zone)?, false);
+                Some((format!("DTSTART;TZID={z}"), wall.replace('Z', "")))
+            });
+            match zoned {
+                Some((name, wall)) => out.push_str(&prop(&name, wall)),
+                None => out.push_str(&prop("DTSTART", fmt_dt(doc.start_ms, false))),
+            }
             if let Some(end) = doc.end_ms {
                 out.push_str(&prop("DTEND", fmt_dt(end, false)));
             }
         }
         if let Some(rule) = &doc.rrule {
             out.push_str(&prop("RRULE", rule.clone()));
+            for ms in &doc.exclusions {
+                if doc.all_day {
+                    out.push_str(&prop("EXDATE;VALUE=DATE", fmt_dt(*ms, true)));
+                } else {
+                    out.push_str(&prop("EXDATE", fmt_dt(*ms, false)));
+                }
+            }
         }
         if let Some(remind) = doc.remind_before_ms {
             out.push_str("BEGIN:VALARM\r\nACTION:DISPLAY\r\n");
@@ -665,8 +644,6 @@ mod tests {
             assert_eq!(civil_from_days(days), (y, m, d), "{y}-{m}-{d}");
         }
         assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(weekday_mon0(0), 3, "1970-01-01 was a Thursday");
-        assert_eq!(weekday_mon0(days_from_civil(2026, 8, 26)), 2, "Wednesday");
     }
 
     #[test]
@@ -746,12 +723,8 @@ mod tests {
         let event = &events[0];
         assert_eq!(event.title, "Dentist");
         assert_eq!(event.uid, "evt-1@example.com");
-        assert!(
-            event.description.starts_with("Location: Main St 1\n"),
-            "{}",
-            event.description
-        );
-        assert!(event.description.ends_with("checkup, bring card"));
+        assert_eq!(event.location, "Main St 1");
+        assert_eq!(event.description, "checkup, bring card");
         assert_eq!(event.remind_before_ms, Some(900_000));
         assert!(!event.all_day);
         let expected_start = parse_dt("20260901T090000Z").unwrap().0;
@@ -767,91 +740,62 @@ mod tests {
         assert!(parse_ics(ics).unwrap().is_empty());
     }
 
+    fn series(props: &str) -> Vec<ParsedEvent> {
+        parse_ics(&format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\n{props}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn zoned_times_become_utc() {
+        for zone in [
+            "Europe/Moscow",
+            "\"Europe/Moscow\"",
+            "Russian Standard Time",
+        ] {
+            let e = &series(&format!(
+                "DTSTART;TZID={zone}:20260901T100000\r\nDTEND;TZID={zone}:20260901T110000\r\nEXDATE;TZID={zone}:20260908T100000,20260915T100000\r\n"
+            ))[0];
+            let utc = |v: &str| parse_dt(v).unwrap().0;
+            assert_eq!(e.start_ms, utc("20260901T070000Z"), "{zone}");
+            assert_eq!(e.end_ms, Some(utc("20260901T080000Z")));
+            assert_eq!(
+                e.exclusions,
+                [utc("20260908T070000Z"), utc("20260915T070000Z")]
+            );
+            assert_eq!(e.zone.as_deref(), Some("Europe/Moscow"));
+        }
+        let day = &series("DTSTART;VALUE=DATE:20260901\r\n")[0];
+        assert!(day.all_day && day.zone.is_none());
+        assert!(series("DTSTART:20260901T100000Z\r\n")[0].zone.is_none());
+    }
+
+    #[test]
+    fn moved_and_cancelled_occurrences_leave_the_series() {
+        let events = series(
+            "DTSTART:20260901T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID:20260902T100000Z\r\nDTSTART:20260902T150000Z\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID:20260903T100000Z\r\nDTSTART:20260903T100000Z\r\nSTATUS:CANCELLED\r\n",
+        );
+        assert_eq!(events.len(), 2, "the cancelled one is gone");
+        assert_eq!(events[0].exclusions.len(), 2);
+        assert_eq!(events[1].replaces_ms, Some(events[0].exclusions[0]));
+        assert!(events[1].exclusions.is_empty());
+    }
+
+    #[test]
+    fn long_location_is_shortened_not_rejected() {
+        let e = &series(&format!(
+            "DTSTART:20260901\r\nLOCATION:{}\r\n",
+            "я".repeat(900)
+        ))[0];
+        assert_eq!(e.location.chars().count(), 512);
+    }
+
     #[test]
     fn rejects_payload_without_components() {
         assert!(parse_ics("just some text").is_err());
-    }
-
-    #[test]
-    fn non_recurring_single_occurrence_in_window() {
-        let events = parse_ics(&sample_event("")).unwrap();
-        let window_start = parse_dt("20260826T000000Z").unwrap().0;
-        let window_end = parse_dt("20261124T000000Z").unwrap().0;
-        let starts = occurrences(&events[0], window_start, window_end);
-        assert_eq!(starts, vec![events[0].start_ms]);
-    }
-
-    #[test]
-    fn weekly_byday_expands_within_horizon() {
-        let extra = "RRULE:FREQ=WEEKLY;BYDAY=TU,TH\r\n";
-        let events = parse_ics(&sample_event(extra)).unwrap();
-        let event = &events[0];
-        // 2026-09-01 is a Tuesday.
-        let window_start = parse_dt("20260901T000000Z").unwrap().0;
-        let window_end = parse_dt("20261001T000000Z").unwrap().0;
-        let starts = occurrences(event, window_start, window_end);
-        assert_eq!(
-            starts.len(),
-            9,
-            "Sep has Tue/Thu on 1,3,8,10,15,17,22,24,29: {starts:?}"
-        );
-        for pair in starts.windows(2) {
-            let gap_days = (pair[1] - pair[0]) / MS_PER_DAY;
-            assert!(
-                gap_days == 2 || gap_days == 5,
-                "gap {gap_days} between {pair:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn daily_interval_respects_count() {
-        let extra = "RRULE:FREQ=DAILY;COUNT=4\r\n";
-        let events = parse_ics(&sample_event(extra)).unwrap();
-        let window_start = parse_dt("20260901T000000Z").unwrap().0;
-        let window_end = parse_dt("20270101T000000Z").unwrap().0;
-        let starts = occurrences(&events[0], window_start, window_end);
-        assert_eq!(
-            starts.len(),
-            4,
-            "COUNT=4 caps expansion including the first: {starts:?}"
-        );
-    }
-
-    #[test]
-    fn monthly_clamps_short_months() {
-        let ics = sample_event("RRULE:FREQ=MONTHLY\r\n")
-            .replace("DTSTART:20260901T090000Z", "DTSTART:20260131T090000Z")
-            .replace("DTEND:20260901T100000Z", "DTEND:20260131T100000Z");
-        let events = parse_ics(&ics).unwrap();
-        let window_start = parse_dt("20260101T000000Z").unwrap().0;
-        let window_end = parse_dt("20260701T000000Z").unwrap().0;
-        let starts = occurrences(&events[0], window_start, window_end);
-        let months: Vec<(i64, u32)> = starts
-            .iter()
-            .map(|ms| civil_from_days(ms.div_euclid(MS_PER_DAY)))
-            .map(|(y, m, _)| (y, m))
-            .collect();
-        assert_eq!(
-            months,
-            vec![
-                (2026, 1),
-                (2026, 2),
-                (2026, 3),
-                (2026, 4),
-                (2026, 5),
-                (2026, 6)
-            ]
-        );
-    }
-
-    #[test]
-    fn yearly_rule_stays_unexpanded() {
-        let extra = "RRULE:FREQ=YEARLY\r\n";
-        let events = parse_ics(&sample_event(extra)).unwrap();
-        let window_start = parse_dt("20260826T000000Z").unwrap().0;
-        let window_end = parse_dt("20300101T000000Z").unwrap().0;
-        assert_eq!(occurrences(&events[0], window_start, window_end).len(), 1);
     }
 
     #[test]
@@ -867,6 +811,12 @@ mod tests {
             reminder_fired: false,
             tags: vec![],
             last_reminded_ms: None,
+            location: "Room, 3".into(),
+            handled: Default::default(),
+            reminders_ms: vec![],
+            source: None,
+            exclusions: vec![],
+            zone: None,
             created_at_ms: 0,
             updated_at_ms: 1_787_700_000_000,
             ics_uid: Some("round-trip@test".to_string()),
@@ -880,6 +830,7 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].title, doc.title);
         assert_eq!(parsed[0].description, doc.description);
+        assert_eq!(parsed[0].location, doc.location);
         assert_eq!(parsed[0].start_ms, doc.start_ms);
         assert_eq!(parsed[0].end_ms, doc.end_ms);
         assert_eq!(parsed[0].remind_before_ms, Some(900_000));
@@ -899,6 +850,12 @@ mod tests {
             reminder_fired: false,
             tags: vec![],
             last_reminded_ms: None,
+            location: "Room, 3".into(),
+            handled: Default::default(),
+            reminders_ms: vec![],
+            source: None,
+            exclusions: vec![],
+            zone: None,
             created_at_ms: 0,
             updated_at_ms: 0,
             ics_uid: None,

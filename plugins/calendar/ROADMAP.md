@@ -38,9 +38,6 @@ deferred and what comes next.
 
 - **No timezone conversion helpers.** Times are UTC unix-ms only; rendering
   and tz math belong to clients (web UI / agent prompts).
-- **No multiple reminder leads per event** (e.g. day-before + 15-min).
-  One opt-in lead covers v1 use cases; multiple leads want a per-event
-  reminders array and a different fired-tracking shape.
 - **No scheduler-plugin integration yet.** The scan loop is internal and
   self-contained. When the planned `scheduler` plugin ships, firing could
   migrate to it (one-shot schedule per reminder) — revisit then; until that
@@ -54,3 +51,9 @@ deferred and what comes next.
   per occurrence in the import window); storing the RRULE instead would
   keep imported series going past the window.
 - Digest mode: one grouped notification per scan instead of one per reminder.
+
+## Implemented in 0.3.2
+
+Local locations, multiple reminder leads and read-only ICS subscriptions.
+Authenticated feeds and write-back remain out of scope because they require
+credential management and a conflict policy.

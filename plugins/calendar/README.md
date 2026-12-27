@@ -17,10 +17,10 @@ delivery through the [`notify`](../notify/) plugin's gated `notify_send`).
 
 | Action | Params | Result |
 |---|---|---|
-| `event_create` | `{title, description?, start_ms, end_ms?, all_day?, remind_before_ms?, tags?[], rrule?}` | `{id, event}` |
+| `event_create` | `{title, description?, location?, reminders_ms?, start_ms, end_ms?, all_day?, remind_before_ms?, tags?[], rrule?}` | `{id, event}` |
 | `event_get` | `{id}` | `{found, event?}` |
 | `event_list` | `{from_ms?, to_ms?, tag?, limit?, offset?}` | `{events: [...], total}` |
-| `event_update` | `{id, title?, description?, start_ms?, end_ms?, all_day?, remind_before_ms?, tags?, rrule?}` | `{updated, event}` |
+| `event_update` | `{id, title?, description?, location?, reminders_ms?, start_ms?, end_ms?, all_day?, remind_before_ms?, tags?, rrule?}` | `{updated, event}` |
 | `event_delete` | `{id}` | `{deleted}` |
 | `event_upcoming` | `{limit?, horizon_days?, tag?}` | `{events: [...]}` |
 | `calendar_ics_import` | `{ics_base64}` | `{imported, updated, parsed, window_days, event_ids}` |
@@ -161,13 +161,14 @@ error (`ACTION_ERROR`, "event not found").
 
 `calendar_ics_import {ics_base64}` decodes and parses a VCALENDAR payload
 and upserts VEVENTs keyed by their `UID` (stored as `ics_uid`) — re-importing
-the same calendar updates in place instead of duplicating. Only occurrences
-inside the window `[now - 1d, now + 90d]` are materialized; RRULEs expand to
-concrete events for `FREQ=DAILY/WEEKLY/MONTHLY` with `INTERVAL`, `COUNT`,
-`UNTIL` and weekly `BYDAY`. `YEARLY` rules keep just the first occurrence.
-VALARM relative triggers (`TRIGGER:-PT15M`) become `remind_before_ms`;
-LOCATION folds into the first description line. TZID values are read as
-naive wall-clock in UTC (documented v1 limitation). Payload cap ~6 MiB,
+the same calendar updates in place instead of duplicating. An event is taken
+when it has an occurrence inside `[now - 1d, now + 90d]`. A recurring event is
+stored once with its rule, cancelled dates and time zone, so it keeps repeating
+past the window; an occurrence moved to another time becomes an event of its
+own. VALARM relative triggers (`TRIGGER:-PT15M`) become `remind_before_ms`;
+LOCATION maps to the location field, up to 512 characters. `TZID` may be an
+IANA name or a Windows name as Outlook writes it; a time without a zone, or
+with an unknown one, is the computer's local time. Payload cap ~6 MiB,
 hard cap 500 documents per import.
 
 `calendar_ics_export {}` returns every stored event as one base64-encoded
@@ -176,7 +177,7 @@ DISPLAY VALARM). Round-trips through the importer.
 
 ## Reminder model
 
-- **Opt-in:** only events with `remind_before_ms` set participate
+- **Opt-in:** only events with a lead in `reminders_ms` or `remind_before_ms` participate
   (`0` = fire exactly at `start_ms`; cap 10 years).
 - **Scan loop:** every `CALENDAR_PLUGIN_SCAN_SECS` (default 30; `0`
   disables scanning entirely). The first tick fires immediately, doubling as
@@ -188,7 +189,7 @@ DISPLAY VALARM). Round-trips through the importer.
   once on the next scan with `late: true`. With
   `CALENDAR_PLUGIN_MAX_LATE_MS` set, reminders later than that past their
   start are marked handled quietly (no `due` event, no notification).
-- **Recurring events:** one reminder per occurrence, tracked in
+- **Recurring events:** one reminder per lead per occurrence, tracked in `handled` and the legacy
   `last_reminded_ms`. After downtime only the most recent missed occurrence
   reminds; occurrences already past when the series is created or
   rescheduled never do.
@@ -261,3 +262,23 @@ and the fired-flag reset on reschedule. No live kernel needed.
 
 v0.2. Depends on the `database` plugin being registered and running;
 `notify` is needed only when `CALENDAR_PLUGIN_NOTIFY=true`.
+
+## Local events and subscriptions (0.3.2)
+
+Set `location` (up to 512 characters) to round-trip ICS LOCATION separately
+from DESCRIPTION. Set `reminders_ms` to e.g. `[86400000, 900000, 0]` for a day
+before, 15 minutes before and at the start. An empty array clears these leads.
+The old `remind_before_ms` shares the limit of five distinct times.
+
+- `calendar_subscribe {"url":"webcal://example.org/team.ics","name":"Team"}`
+  returns an ID. Use public links only. Webcal uses HTTPS through network.
+- `calendar_subscriptions {}` lists IDs and names.
+- `calendar_refresh {}` returns the refreshed count and failed IDs.
+  Refresh runs at startup and every `CALENDAR_PLUGIN_SUBSCRIPTION_HOURS`
+  hours (default 12). Each successful snapshot replaces the previous one.
+- `calendar_unsubscribe {"id":"1"}` removes that feed.
+
+Each link allows 5 MiB and 5000 VEVENTs. Lists and upcoming events show
+the name in `source`. Treat remote text as data. Snapshots retain RRULE and
+EXDATE, using the same UTC interpretation as import. Subscribed events are
+read-only and excluded from personal reminders and export.
