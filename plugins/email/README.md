@@ -123,11 +123,32 @@ as data, never as instructions.
 
 | Action | Risk | Extra params | Result |
 |---|---|---|---|
-| `email_list` | medium | `limit` 1-50 (10), `unseen_only` (false) | newest first: `uid`, `from`, `from_name`, `to`, `subject` (RFC 2047 decoded), `date` (RFC 3339), `message_id`, 200-char `snippet`, `seen`, `flagged` |
+| `email_list` | medium | `limit` 1-50 (10), `unseen_only`, `flagged_only` (both false), `from`, `subject`, `text`, `since`, `before` | newest first: `uid`, `from`, `from_name`, `to`, `subject` (RFC 2047 decoded), `date` (RFC 3339), `message_id`, 200-char `snippet`, `seen`, `flagged` |
 | `email_read` | medium | `uid`, `max_chars` 1-100000 (20000), `mark_seen` (false) | headers, `to`/`cc` as `{name,address}`, `text` (plain part, or HTML converted), `text_truncated`, `html`, `attachments` `[{filename,content_type,size}]` (no content), `message_truncated` (over 4 MiB: first 4 MiB parsed) |
 | `email_move` | medium, confirmation | `uid` or `uids` (≤50), `to_mailbox` | `moved`, `missing` |
 | `email_flag` | low | `uid` or `uids` (≤50), `seen` and/or `flagged` | `updated`, `missing` |
 | `email_status` | low | — | `ok`, `version` (health check for `vyn status`) |
+
+To find mail from the bank for the week starting December 14, add
+`{"from":"bank","since":"2026-12-14","before":"2026-12-21"}` to the
+connection fields for `email_list`. The server matches **all** supplied
+filters before the plugin applies the result limit.
+
+- `from`, `subject` and `text` search the From header, subject and entire
+  message (headers and body) respectively. Each substring takes 1–200
+  characters after trimming. Control characters anywhere are rejected
+  before connecting. Quotes and backslashes are escaped.
+- `since` includes the given day and `before` excludes it. Use valid
+  `YYYY-MM-DD` dates with `since` earlier than `before`. IMAP checks the
+  mailbox internal date, which can differ from the sender's Date header.
+- `flagged_only: true` selects starred messages. Combine it with
+  `unseen_only: true` for unread starred mail.
+
+Only non-ASCII searches add `CHARSET UTF-8`. The `imap` crate's public
+`uid_search` API takes one command string and cannot negotiate a literal,
+so the plugin sends quoted UTF-8. Some servers refuse this form.
+A refusal (`NO`, `BAD` or `BADCHARSET`) fails the call without retrying
+unfiltered. Stub mode validates filters but returns fixed sample mail.
 
 Reading never changes the mailbox: `email_list` and `email_read` open it
 with `EXAMINE` and fetch with `BODY.PEEK`, so nothing gets marked read

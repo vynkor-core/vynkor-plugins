@@ -283,9 +283,8 @@ pub async fn handle_email_list(
         }));
     }
 
-    let (mailbox, limit, unseen_only) = (params.mailbox.clone(), params.limit, params.unseen_only);
     imap_call(params.target(), password, move |s| {
-        imap_ops::list(s, &mailbox, limit, unseen_only)
+        imap_ops::list_matching(s, &params.mailbox, params.limit, &params.query)
     })
     .await
 }

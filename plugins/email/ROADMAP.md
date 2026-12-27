@@ -93,10 +93,13 @@ surfaces).
   never marks mail read.
 - Triage recipe for the agent in the README.
 
+## Shipped — 0.2.5
+
+- `email_list` combines server-side sender, subject, full-text, date,
+  unread and starred filters in one IMAP search.
+
 ## Next — inbound
 
-- **`email_search {query, since?, from?, unseen?}`** — IMAP `SEARCH`
-  mapped from a small safe grammar (no raw IMAP passthrough).
 - **Reply** — `email_send {in_reply_to}` setting `In-Reply-To`/`References`
   so threads stay intact.
 - **Mailbox profiles** — `EMAIL_PLUGIN_ACCOUNTS` with per-account

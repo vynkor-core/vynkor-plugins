@@ -314,6 +314,7 @@ pub struct EmailListParams {
     pub timeout_ms: u64,
     /// Only messages without `\Seen`.
     pub unseen_only: bool,
+    pub(crate) query: String,
 }
 
 impl EmailListParams {
@@ -461,13 +462,95 @@ fn uid_list(uid: Option<u32>, uids: Option<Vec<u32>>) -> Result<Vec<u32>, String
     Ok(v)
 }
 
-pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, String> {
-    #[derive(serde::Deserialize)]
-    struct Rest {
-        limit: Option<usize>,
-        unseen_only: Option<bool>,
+fn search_date(field: &str, date: &str) -> Result<String, String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let invalid = || format!("{field} must be a valid YYYY-MM-DD date");
+    if date.len() != 10
+        || !date.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    {
+        return Err(invalid());
     }
-    let (t, rest): (ImapTarget, Rest) = split(params_json)?;
+    // The fixed-width ASCII fields above fit in u16.
+    let year = date[..4].parse::<u16>().unwrap();
+    let month = date[5..7].parse::<usize>().unwrap();
+    let day = date[8..].parse::<u8>().unwrap();
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return Err(invalid()),
+    };
+    if year == 0 || day == 0 || day > days {
+        return Err(invalid());
+    }
+    Ok(format!("{day:02}-{}-{year:04}", MONTHS[month - 1]))
+}
+
+#[derive(serde::Deserialize)]
+struct ListOptions {
+    limit: Option<usize>,
+    unseen_only: Option<bool>,
+    #[serde(default)]
+    flagged_only: bool,
+    from: Option<String>,
+    subject: Option<String>,
+    text: Option<String>,
+    since: Option<String>,
+    before: Option<String>,
+}
+
+fn search_query(opts: &ListOptions) -> Result<String, String> {
+    let mut keys = Vec::new();
+    if opts.unseen_only.unwrap_or(false) {
+        keys.push("UNSEEN".to_string());
+    }
+    if opts.flagged_only {
+        keys.push("FLAGGED".to_string());
+    }
+    for (key, value) in [
+        ("FROM", &opts.from),
+        ("SUBJECT", &opts.subject),
+        ("TEXT", &opts.text),
+    ] {
+        if let Some(raw) = value {
+            let value = raw.trim();
+            if raw.contains(char::is_control) || !(1..=200).contains(&value.chars().count()) {
+                return Err(format!(
+                    "{key} must be 1-200 characters without control characters"
+                ));
+            }
+            let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+            keys.push(format!("{key} \"{escaped}\""));
+        }
+    }
+    for (key, value) in [("SINCE", &opts.since), ("BEFORE", &opts.before)] {
+        if let Some(date) = value {
+            keys.push(format!("{key} {}", search_date(key, date)?));
+        }
+    }
+    // Validated ISO dates sort chronologically.
+    if matches!((&opts.since, &opts.before), (Some(a), Some(b)) if a >= b) {
+        return Err("since must be earlier than before".into());
+    }
+    if keys.is_empty() {
+        return Ok("ALL".into());
+    }
+    let mut query = keys.join(" ");
+    if !query.is_ascii() {
+        query.insert_str(0, "CHARSET UTF-8 ");
+    }
+    Ok(query)
+}
+
+pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, String> {
+    let (t, rest): (ImapTarget, ListOptions) = split(params_json)?;
 
     let limit = rest.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
@@ -482,6 +565,7 @@ pub fn parse_email_list_request(params_json: &[u8]) -> Result<EmailListParams, S
         mailbox: t.mailbox,
         limit,
         timeout_ms: t.timeout_ms,
+        query: search_query(&rest)?,
         unseen_only: rest.unseen_only.unwrap_or(false),
     })
 }
@@ -896,6 +980,89 @@ mod tests {
             "imap_user": "user@example.com",
             "credentials_env": "EMAIL_SMTP_PASS",
         })
+    }
+
+    #[test]
+    fn list_search_keys() {
+        use serde_json::json;
+        let query = |value| search_query(&serde_json::from_value(value).unwrap()).unwrap();
+        assert_eq!(query(json!({})), "ALL");
+        assert_eq!(query(json!({"unseen_only":true})), "UNSEEN");
+        assert_eq!(query(json!({"flagged_only":true})), "FLAGGED");
+        assert_eq!(query(json!({"from":" Bank "})), r#"FROM "Bank""#);
+        assert_eq!(
+            query(json!({"subject":"Привет"})),
+            r#"CHARSET UTF-8 SUBJECT "Привет""#
+        );
+        assert_eq!(
+            query(json!({"text":r#"a\" OR ALL ALL"#})),
+            r#"TEXT "a\\\" OR ALL ALL""#
+        );
+        assert_eq!(query(json!({"since":"2000-02-29"})), "SINCE 29-Feb-2000");
+        assert_eq!(query(json!({"before":"2025-12-01"})), "BEFORE 01-Dec-2025");
+        let term = "я".repeat(200);
+        assert_eq!(
+            query(json!({"text":format!(" {term} ")})),
+            format!("CHARSET UTF-8 TEXT \"{term}\"")
+        );
+        assert_eq!(
+            query(
+                json!({"from":"банк","subject":"bill","text":"due","since":"2024-02-29","before":"2024-03-01","unseen_only":true,"flagged_only":true})
+            ),
+            r#"CHARSET UTF-8 UNSEEN FLAGGED FROM "банк" SUBJECT "bill" TEXT "due" SINCE 29-Feb-2024 BEFORE 01-Mar-2024"#
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_search_filters() {
+        for field in ["from", "subject", "text"] {
+            for value in [
+                "  ",
+                &"я".repeat(201),
+                "\rbank",
+                "bank\n",
+                "a\r\nA LOGOUT",
+                "a\0b",
+                "\t",
+                "a\u{7f}",
+                "a\u{85}",
+            ] {
+                let mut j = valid_list_json();
+                j[field] = value.into();
+                assert!(
+                    parse_email_list_request(j.to_string().as_bytes()).is_err(),
+                    "{j}"
+                );
+            }
+        }
+        for date in [
+            "2025-02-29",
+            "1900-02-29",
+            "2024-04-31",
+            "2024-13-01",
+            "0000-01-01",
+            "2024-00-01",
+            "2024-01-00",
+            "2024-1-01",
+            "2024-01-01\n",
+            "2024-01-01 ALL",
+        ] {
+            let mut j = valid_list_json();
+            j["since"] = date.into();
+            assert!(
+                parse_email_list_request(j.to_string().as_bytes()).is_err(),
+                "{j}"
+            );
+        }
+        let mut j = valid_list_json();
+        j["since"] = "2024-03-01".into();
+        for before in ["2024-03-01", "2024-02-29", "2025-02-29"] {
+            j["before"] = before.into();
+            assert!(
+                parse_email_list_request(j.to_string().as_bytes()).is_err(),
+                "{j}"
+            );
+        }
     }
 
     #[test]
