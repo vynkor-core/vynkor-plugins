@@ -503,6 +503,13 @@
     ],
     "status": "stable"
   },
+  "timers": {
+    "name": "Timers and alarms",
+    "description": "Set countdowns and local alarms, repeat on weekdays, snooze or stop ringing.",
+    "category": "productivity",
+    "tags": ["timer", "alarm", "snooze"],
+    "status": "beta"
+  },
   "tts": {
     "name": "TTS (legacy)",
     "description": "Standalone text-to-speech — superseded by the speech plugin; kept for existing installs.",

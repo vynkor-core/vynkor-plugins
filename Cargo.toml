@@ -79,6 +79,7 @@ members = [
     "plugins/system",
     "plugins/tasks",
     "plugins/telegram-bot",
+    "plugins/timers",
     "plugins/tts",
     "plugins/uptime",
     "plugins/weather",

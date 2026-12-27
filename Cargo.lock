@@ -3399,6 +3399,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 
 [[package]]
+name = "timers-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz 0.10.4",
+ "iana-time-zone",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-plugin-runtime",
+ "vynkor-plugin-schema",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
