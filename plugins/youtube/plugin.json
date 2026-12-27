@@ -4,6 +4,7 @@
   "permissions": ["PERMISSION_NETWORK"],
   "kernel_compatibility_range": { "min": "0.1.0", "max": "*" },
   "binary": "youtube",
+  "sandbox": false,
   "events": [],
   "files": ["youtube", "plugin.json"],
   "actions": [
