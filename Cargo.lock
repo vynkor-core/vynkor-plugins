@@ -867,6 +867,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "docker-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "vynkor-plugin-manifest",
+ "vynkor-plugin-runtime",
+ "vynkor-sdk",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

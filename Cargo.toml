@@ -52,6 +52,7 @@ members = [
     "plugins/connectivity",
     "plugins/contacts",
     "plugins/daemon",
+    "plugins/docker",
     "plugins/email",
     "plugins/filesystem",
     "plugins/github",

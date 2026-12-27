@@ -168,6 +168,17 @@
     ],
     "status": "stable"
   },
+  "docker": {
+    "name": "Docker",
+    "description": "Check Docker or Podman containers, read logs and control selected services.",
+    "category": "system",
+    "tags": [
+      "docker",
+      "podman",
+      "containers"
+    ],
+    "status": "beta"
+  },
   "email": {
     "name": "Email",
     "description": "Send mail over SMTP and list IMAP mailboxes, with vault-first credentials.",
