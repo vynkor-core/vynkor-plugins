@@ -72,6 +72,7 @@ members = [
     "plugins/presence",
     "plugins/maps",
     "plugins/mcp",
+    "plugins/money",
     "plugins/rss",
     "plugins/scheduler",
     "plugins/search",

@@ -389,6 +389,13 @@
     ],
     "status": "beta"
   },
+  "money": {
+    "name": "Money",
+    "description": "Track expenses and budgets, look up reference exchange rates and convert currencies and everyday units.",
+    "category": "productivity",
+    "tags": ["currency", "rates", "units"],
+    "status": "beta"
+  },
   "rss": {
     "name": "RSS",
     "description": "Subscribe to RSS/Atom feeds, fetch and query deduplicated articles.",
