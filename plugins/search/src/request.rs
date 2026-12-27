@@ -46,6 +46,7 @@ pub fn is_allowed_key_env(name: &str, allowed: &std::collections::HashSet<String
 pub enum Provider {
     Brave,
     Tavily,
+    Searxng,
 }
 
 impl Provider {
@@ -53,6 +54,7 @@ impl Provider {
         match self {
             Provider::Brave => "brave",
             Provider::Tavily => "tavily",
+            Provider::Searxng => "searxng",
         }
     }
 }
@@ -73,6 +75,15 @@ pub struct WebSearchParams {
 /// human-readable error message on any validation failure — caller maps that
 /// straight into `ActionResponse.error`.
 pub fn parse_request(params_json: &[u8]) -> Result<WebSearchParams, String> {
+    parse_with(params_json, |name| {
+        std::env::var(name).ok().filter(|s| !s.trim().is_empty())
+    })
+}
+
+fn parse_with(
+    params_json: &[u8],
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<WebSearchParams, String> {
     #[derive(serde::Deserialize)]
     struct Raw {
         query: Option<String>,
@@ -83,7 +94,8 @@ pub fn parse_request(params_json: &[u8]) -> Result<WebSearchParams, String> {
         timeout_ms: Option<u64>,
     }
 
-    let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let raw: Raw = serde_json::from_slice(params_json)
+        .map_err(|_| "invalid JSON: check web_search field types")?;
 
     let query = raw.query.ok_or("missing required field: query")?;
     let query = query.trim().to_string();
@@ -97,25 +109,51 @@ pub fn parse_request(params_json: &[u8]) -> Result<WebSearchParams, String> {
         ));
     }
 
-    let provider = match raw.provider.as_deref() {
+    let provider = match raw
+        .provider
+        .or_else(|| env("SEARCH_PLUGIN_PROVIDER"))
+        .as_deref()
+    {
         None | Some("brave") => Provider::Brave,
         Some("tavily") => Provider::Tavily,
-        Some(other) => return Err(format!("unsupported provider: {other}")),
+        Some("searxng") => Provider::Searxng,
+        Some(_) => return Err("unsupported provider: choose brave, tavily or searxng".into()),
     };
 
-    let api_key_env = raw
-        .api_key_env
-        .ok_or("missing required field: api_key_env")?;
-    if api_key_env.is_empty() {
-        return Err("api_key_env must not be empty".to_string());
-    }
-
-    let base_url = match raw.base_url {
-        Some(u) if !u.is_empty() => u,
-        _ => match provider {
-            Provider::Brave => DEFAULT_BRAVE_BASE_URL.to_string(),
-            Provider::Tavily => DEFAULT_TAVILY_BASE_URL.to_string(),
-        },
+    let (api_key_env, base_url) = if provider == Provider::Searxng {
+        if raw.base_url.is_some() {
+            return Err("omit base_url for searxng; configure SEARCH_PLUGIN_SEARXNG_URL".into());
+        }
+        let base =
+            env("SEARCH_PLUGIN_SEARXNG_URL").ok_or("set SEARCH_PLUGIN_SEARXNG_URL for searxng")?;
+        let url = crate::handler::http_url(&base)?;
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err("set SEARCH_PLUGIN_SEARXNG_URL without query or fragment".into());
+        }
+        (String::new(), base)
+    } else {
+        let key = raw
+            .api_key_env
+            .or_else(|| env("SEARCH_PLUGIN_DEFAULT_KEY_ENV"))
+            .filter(|k| !k.trim().is_empty())
+            .ok_or("provide api_key_env or set SEARCH_PLUGIN_DEFAULT_KEY_ENV")?;
+        let default = if provider == Provider::Brave {
+            DEFAULT_BRAVE_BASE_URL
+        } else {
+            DEFAULT_TAVILY_BASE_URL
+        };
+        let base = raw.base_url.filter(|u| !u.is_empty());
+        // The key travels to this address, so only the operator may add one.
+        if let Some(url) = &base {
+            let same = |a: &str| a.trim().trim_end_matches('/') == url.trim_end_matches('/');
+            let allowed = env("SEARCH_PLUGIN_ALLOWED_BASE_URLS").unwrap_or_default();
+            if !same(default) && !allowed.split(',').any(same) {
+                return Err(
+                    "omit base_url or add it to SEARCH_PLUGIN_ALLOWED_BASE_URLS first".into(),
+                );
+            }
+        }
+        (key, base.unwrap_or_else(|| default.into()))
     };
 
     let count = raw.count.unwrap_or(DEFAULT_COUNT).min(MAX_COUNT);
@@ -134,6 +172,50 @@ pub fn parse_request(params_json: &[u8]) -> Result<WebSearchParams, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_defaults_and_explicit_overrides() {
+        let settings = |name: &str| match name {
+            "SEARCH_PLUGIN_PROVIDER" => Some("tavily".into()),
+            "SEARCH_PLUGIN_DEFAULT_KEY_ENV" => Some("DEFAULT".into()),
+            _ => None,
+        };
+        let p = parse_with(br#"{"query":"x"}"#, settings).unwrap();
+        assert_eq!(p.provider, Provider::Tavily);
+        assert_eq!(p.api_key_env, "DEFAULT");
+        let p = parse_with(
+            br#"{"query":"x","provider":"brave","api_key_env":"OTHER"}"#,
+            settings,
+        )
+        .unwrap();
+        assert_eq!(p.provider, Provider::Brave);
+        assert_eq!(p.api_key_env, "OTHER");
+    }
+
+    #[test]
+    fn searxng_only_uses_operator_url() {
+        use crate::provider::{searxng::SearxngProvider, Provider as _};
+        let input = br#"{"query":"x&y","provider":"searxng"}"#;
+        assert!(parse_with(input, |_| None).is_err());
+        let env = |_: &str| Some("https://example.org/base/".to_owned());
+        assert!(parse_with(
+            br#"{"query":"x","provider":"searxng","base_url":"https://other.test"}"#,
+            env
+        )
+        .is_err());
+        let p = parse_with(input, env).unwrap();
+        let req = SearxngProvider.build_http_request(&p, "ignored");
+        assert_eq!(
+            req.url,
+            "https://example.org/base/search?q=x%26y&format=json"
+        );
+        assert!(req.headers.is_empty());
+        let hits = SearxngProvider
+            .parse_response(br#"{"results":[{"url":"u","title":"t","content":null}]}"#)
+            .unwrap();
+        assert_eq!(hits[0].snippet, "");
+        assert!(SearxngProvider.parse_response(b"{}").is_err());
+    }
 
     fn valid_json() -> serde_json::Value {
         serde_json::json!({
@@ -202,10 +284,16 @@ mod tests {
     }
 
     #[test]
-    fn accepts_explicit_base_url() {
+    fn accepts_base_url_only_from_operator_list() {
         let mut body = valid_json();
         body["base_url"] = "http://localhost:8080".into();
-        let params = parse_request(body.to_string().as_bytes()).unwrap();
+        let input = body.to_string();
+        assert!(parse_with(input.as_bytes(), |_| None).is_err());
+        let env = |name: &str| {
+            (name == "SEARCH_PLUGIN_ALLOWED_BASE_URLS")
+                .then(|| "https://gateway.example, http://localhost:8080/".to_owned())
+        };
+        let params = parse_with(input.as_bytes(), env).unwrap();
         assert_eq!(params.base_url, "http://localhost:8080");
     }
 

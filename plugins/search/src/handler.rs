@@ -1,96 +1,159 @@
-//! Glue: validate a `web_search` request, resolve the provider key, dispatch
-//! to the right provider adapter, send the resulting HTTP request through
-//! `network`'s `http_request` action, and map the response back to
-//! `search`'s normalized shape.
-
+//! All HTTP goes through network. Never echo provider bodies or RPC errors.
+use crate::provider::{
+    brave::BraveProvider, searxng::SearxngProvider, tavily::TavilyProvider, HttpRequestJson,
+    Provider, SearchResponse,
+};
+use crate::request::{self, Provider as RequestProvider};
+use std::collections::HashMap;
+use url::Url;
 use vynkor_sdk::VynkorClient;
 
-use crate::provider::{brave::BraveProvider, tavily::TavilyProvider, Provider, SearchResponse};
-use crate::request::{self, Provider as RequestProvider};
+pub async fn handle(
+    client: &mut VynkorClient,
+    action: &str,
+    input: &[u8],
+) -> Result<Vec<u8>, String> {
+    let result = match action {
+        "web_search" => handle_web_search(client, input).await,
+        "web_read" => crate::page::read(client, input).await,
+        _ => crate::wiki::handle(client, action, input).await,
+    };
+    result.map_err(|e| {
+        if e.starts_with("ERR_SEARCH_") {
+            e
+        } else {
+            format!("ERR_SEARCH_INPUT: {e}")
+        }
+    })
+}
 
-/// `network`'s `http_request` response shape (see
-/// `plugins/network/src/handler.rs::HttpResponseJson`) — only the fields
-/// `search` needs to decode.
+pub(crate) fn http_url(raw: &str) -> Result<Url, String> {
+    Url::parse(raw)
+        .ok()
+        .filter(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.has_host()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+        .ok_or_else(|| "use an HTTP or HTTPS URL without credentials".into())
+}
+
 #[derive(serde::Deserialize)]
-struct NetworkHttpResponse {
-    status: u16,
+pub(crate) struct NetworkHttpResponse {
+    pub status: u16,
+    #[serde(default)]
+    headers: HashMap<String, String>,
     body: String,
     body_encoding: String,
 }
 
-/// Handle one `web_search` action end to end. Returns the JSON to place in
-/// `ActionResponse.data_json` on success, or a human-readable error (never
-/// containing the resolved API key) on failure.
-pub async fn handle_web_search(
-    client: &mut VynkorClient,
-    params_json: &[u8],
-) -> Result<Vec<u8>, String> {
-    let params = request::parse_request(params_json)?;
-
-    let allowed_key_envs = request::parse_allowed_key_envs(
-        &std::env::var(request::ALLOWED_KEY_ENVS_ENV).unwrap_or_default(),
-    );
-    if !request::is_allowed_key_env(&params.api_key_env, &allowed_key_envs) {
-        return Err(format!(
-            "api_key_env '{}' is not in the operator's {} allowlist",
-            params.api_key_env,
-            request::ALLOWED_KEY_ENVS_ENV
-        ));
+impl NetworkHttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
-    let api_key = crate::key_resolve::resolve_api_key(client, &params.api_key_env).await?;
+    pub fn bytes(self) -> Result<Vec<u8>, String> {
+        use base64::Engine;
+        if !(200..300).contains(&self.status) {
+            let hint = if self.status == 401 {
+                "unauthorized, check provider credentials"
+            } else {
+                "check the address or retry later"
+            };
+            return Err(format!("ERR_SEARCH_HTTP: HTTP {} {hint}", self.status));
+        }
+        match self.body_encoding.as_str() {
+            "base64" => base64::engine::general_purpose::STANDARD
+                .decode(self.body)
+                .map_err(|_| "ERR_SEARCH_RESPONSE: invalid base64, retry the request".into()),
+            "utf8" => Ok(self.body.into_bytes()),
+            _ => Err("ERR_SEARCH_RESPONSE: check network body encoding".into()),
+        }
+    }
+}
 
+pub(crate) async fn fetch(
+    client: &mut VynkorClient,
+    req: HttpRequestJson,
+) -> Result<NetworkHttpResponse, String> {
+    let data = serde_json::to_vec(&req).map_err(|_| "check HTTP request parameters")?;
+    let err = "ERR_SEARCH_NETWORK: check network plugin, host policy and connectivity";
+    let resp = client
+        .send_action("http_request", &data, req.timeout_ms as u32)
+        .await
+        .map_err(|_| err)?;
+    if resp.status != vynkor_sdk::proto::ActionStatus::ActionOk as i32 {
+        return Err(err.into());
+    }
+    serde_json::from_slice(&resp.data_json)
+        .map_err(|_| "ERR_SEARCH_RESPONSE: check network response format".into())
+}
+
+pub(crate) async fn get(
+    client: &mut VynkorClient,
+    url: &Url,
+) -> Result<NetworkHttpResponse, String> {
+    fetch(
+        client,
+        HttpRequestJson {
+            method: "GET",
+            url: url.to_string(),
+            headers: HashMap::from([(
+                "User-Agent".into(),
+                concat!(
+                    "VynkorSearch/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (Vynkor personal assistant)"
+                )
+                .into(),
+            )]),
+            body: String::new(),
+            timeout_ms: request::MAX_TIMEOUT_MS,
+        },
+    )
+    .await
+}
+
+pub async fn handle_web_search(client: &mut VynkorClient, input: &[u8]) -> Result<Vec<u8>, String> {
+    let params = request::parse_request(input)?;
     let provider: &dyn Provider = match params.provider {
         RequestProvider::Brave => &BraveProvider,
         RequestProvider::Tavily => &TavilyProvider,
+        RequestProvider::Searxng => &SearxngProvider,
     };
-
-    let http_req = provider.build_http_request(&params, &api_key);
-    let http_req_json = serde_json::to_vec(&http_req)
-        .map_err(|e| format!("failed to encode outbound http request: {e}"))?;
-
-    // `params.timeout_ms` is clamped to MAX_TIMEOUT_MS (30_000) at parse time,
-    // so this u64 → u32 narrowing is value-preserving (the SDK's send_action
-    // takes u32).
-    let action_resp = client
-        .send_action("http_request", &http_req_json, params.timeout_ms as u32)
-        .await
-        .map_err(|e| format!("network plugin call failed: {e}"))?;
-
-    if action_resp.status != vynkor_sdk::proto::ActionStatus::ActionOk as i32 {
-        return Err(format!("network plugin error: {}", action_resp.error));
-    }
-
-    let net_resp: NetworkHttpResponse = serde_json::from_slice(&action_resp.data_json)
-        .map_err(|e| format!("malformed network response: {e}"))?;
-
-    if !(200..300).contains(&net_resp.status) {
-        return Err(format!(
-            "provider returned HTTP {}: {}",
-            net_resp.status, net_resp.body
-        ));
-    }
-
-    let body_bytes: Vec<u8> = match net_resp.body_encoding.as_str() {
-        "base64" => {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD
-                .decode(&net_resp.body)
-                .map_err(|e| format!("malformed base64 response body: {e}"))?
+    let key = if params.provider == RequestProvider::Searxng {
+        String::new()
+    } else {
+        let allowed = request::parse_allowed_key_envs(
+            &std::env::var(request::ALLOWED_KEY_ENVS_ENV).unwrap_or_default(),
+        );
+        if !request::is_allowed_key_env(&params.api_key_env, &allowed) {
+            return Err(
+                "ERR_SEARCH_KEY: choose a key name on the SEARCH_PLUGIN_ALLOWED_KEY_ENVS allowlist"
+                    .into(),
+            );
         }
-        _ => net_resp.body.into_bytes(),
+        crate::key_resolve::resolve_api_key(client, &params.api_key_env)
+            .await
+            .map_err(|e| format!("ERR_SEARCH_KEY: {e}, configure the named secret"))?
     };
-
-    let results = provider.parse_response(&body_bytes)?;
-
-    serde_json::to_vec(&SearchResponse {
+    let bytes = fetch(client, provider.build_http_request(&params, &key))
+        .await?
+        .bytes()?;
+    let mut results = provider
+        .parse_response(&bytes)
+        .map_err(|_| "ERR_SEARCH_RESPONSE: check provider JSON support and endpoint")?;
+    if params.provider == RequestProvider::Searxng {
+        results.truncate(params.count as usize);
+    }
+    Ok(serde_json::json!(SearchResponse {
         query: params.query,
-        results,
+        results
     })
-    .map_err(|e| format!("failed to encode response: {e}"))
+    .to_string()
+    .into_bytes())
 }
-
-// The non-2xx → clear-error mapping and the full request/response flow are
-// exercised end-to-end in the fake-kernel integration test in `main.rs` (the
-// handler needs a live `VynkorClient` for the `secret_get`/`http_request`
-// hops, so the unit test lives there alongside the serve loop).

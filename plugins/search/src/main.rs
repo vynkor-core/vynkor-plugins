@@ -25,7 +25,15 @@ fn manifest() -> PluginManifest {
         // callers of a gated action to hold its permission too (matches
         // plugin.json `permissions`; Manifest v2 per-action model).
         permissions: vec!["PERMISSION_NETWORK".into(), "PERMISSION_SECRETS".into()],
-        actions: vec!["web_search".to_string(), "search_status".to_string()],
+        actions: [
+            "web_search",
+            "web_read",
+            "wiki_search",
+            "wiki_read",
+            "search_status",
+        ]
+        .map(String::from)
+        .into(),
         action_specs: vynkor_plugin_manifest::action_specs(),
         ..Default::default()
     }
@@ -52,25 +60,29 @@ async fn handle_action_request(
             .unwrap_or_default(),
             error: String::new(),
         },
-        "web_search" => match handler::handle_web_search(client, &req.params_json).await {
-            Ok(data_json) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionOk as i32,
-                data_json,
-                error: String::new(),
-            },
-            Err(error) => ActionResponse {
-                action_id: req.action_id,
-                status: ActionStatus::ActionError as i32,
-                data_json: Vec::new(),
-                error,
-            },
-        },
+        "web_search" | "web_read" | "wiki_search" | "wiki_read" => {
+            match handler::handle(client, &req.action, &req.params_json).await {
+                Ok(data_json) => ActionResponse {
+                    action_id: req.action_id,
+                    status: ActionStatus::ActionOk as i32,
+                    data_json,
+                    error: String::new(),
+                },
+                Err(error) => ActionResponse {
+                    action_id: req.action_id,
+                    status: ActionStatus::ActionError as i32,
+                    data_json: Vec::new(),
+                    error,
+                },
+            }
+        }
         other => ActionResponse {
             action_id: req.action_id,
             status: ActionStatus::ActionNotFound as i32,
             data_json: Vec::new(),
-            error: format!("unknown action: {other}"),
+            error: format!(
+                "ERR_SEARCH_ACTION: unknown action {other}, choose a registered search action"
+            ),
         },
     };
     Envelope {
@@ -118,8 +130,8 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                 let resp = handle_action_request(&mut client, req).await;
                 let _ = client.send("kernel", resp).await;
             }
-            other => {
-                println!("[{PLUGIN_ID}] unhandled message: {other:?}");
+            _ => {
+                println!("[{PLUGIN_ID}] unhandled message");
             }
         }
     }
@@ -166,6 +178,9 @@ mod tests {
                 "SEARCH_BRAVE_KEY,SEARCH_TAVILY_KEY",
             );
             std::env::set_var("SEARCH_BRAVE_KEY", ENV_DECOY_KEY);
+            std::env::set_var("SEARCH_PLUGIN_SEARXNG_URL", "https://example.org/instance/");
+            std::env::set_var("SEARCH_PLUGIN_PROVIDER", "searxng");
+            std::env::set_var("SEARCH_PLUGIN_DEFAULT_KEY_ENV", "UNLISTED_KEY");
         });
     }
 
@@ -234,7 +249,9 @@ mod tests {
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client).await;
+            serve(plugin_client)
+                .await
+                .expect("search serve loop failed");
         });
 
         let (tx, rx) = tokio::sync::mpsc::channel::<Cmd>(16);
@@ -317,8 +334,9 @@ mod tests {
                                     Ok(secret_data.clone())
                                 }
                                 "http_request" => {
-                                    http_requests.lock().await.push(params);
-                                    Ok(http_data.clone())
+                                    let mut requests = http_requests.lock().await;
+                                    requests.push(params);
+                                    Ok(http_data.get(requests.len()-1).unwrap_or(&http_data).clone())
                                 }
                                 other => Err(format!("unexpected outbound action: {other}")),
                             };
@@ -403,6 +421,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn operator_defaults_and_keyless_search() {
+        use serde_json::json;
+        let shim=start_plugin(secret_found(VAULT_KEY),http_ok(r#"{"results":[{"title":"a","url":"u","content":"test"},{"title":"b","url":"v","content":null}]}"#)).await;
+        let out = shim
+            .call("web_search", json!({"query":"a&b","count":1}))
+            .await
+            .unwrap();
+        assert_eq!(
+            out["results"],
+            json!([{"title":"a","url":"u","snippet":"test"}])
+        );
+        let requests = shim.http_requests().await;
+        assert_eq!(
+            requests[0]["url"],
+            "https://example.org/instance/search?q=a%26b&format=json"
+        );
+        assert_eq!(requests[0]["headers"], json!({}));
+        assert!(shim
+            .call("web_search", json!({"query":"a","provider":"brave"}))
+            .await
+            .unwrap_err()
+            .contains("allowlist"));
+        assert!(shim
+            .call(
+                "web_search",
+                json!({"query":"a","base_url":"https://evil.test"})
+            )
+            .await
+            .is_err());
+        assert!(shim.secret_gets().await.is_empty());
+        assert_eq!(shim.http_requests().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn keyless_reads() {
+        use serde_json::json;
+        let shim = start_plugin(json!({}),json!([
+            {"status":302,"headers":{"Location":"../final"},"body_encoding":"utf8","body":""},
+            {"status":200,"headers":{"Content-Type":"text/plain; charset=windows-1251"},"body_encoding":"base64","body":"z/Do4uXy"}
+        ])).await;
+        let out = shim
+            .call("web_read", json!({"url":"https://example.org/page"}))
+            .await
+            .unwrap();
+        assert_eq!(out["text"], "Привет");
+        assert_eq!(out["url"], "https://example.org/final");
+        assert!(shim.secret_gets().await.is_empty());
+        let wiki = start_plugin(
+            json!({}),
+            http_ok(r#"{"query":{"pages":[{"title":"New title","extract":"abc"}]}}"#),
+        )
+        .await;
+        let out = wiki
+            .call("wiki_read", json!({"title":"A&B","max_chars":2}))
+            .await
+            .unwrap();
+        assert_eq!(out["url"], "https://en.wikipedia.org/wiki/New_title");
+        assert_eq!(out["text"], "ab");
+        let requests = wiki.http_requests().await;
+        let url = requests[0]["url"].as_str().unwrap();
+        assert!(url.contains("explaintext=1") && url.contains("titles=A%26B"));
+        for n in [0, 11] {
+            assert!(wiki
+                .call("wiki_search", json!({"query":"q","limit":n}))
+                .await
+                .is_err());
+        }
+        assert!(wiki.secret_gets().await.is_empty());
+    }
+
+    #[tokio::test]
     async fn brave_search_end_to_end_vault_wins_and_header_carries_key() {
         let shim = start_plugin(secret_found(VAULT_KEY), http_ok(BRAVE_FIXTURE)).await;
 
@@ -484,7 +573,7 @@ mod tests {
     async fn non_2xx_status_maps_to_clear_error_without_key_leak() {
         let shim = start_plugin(
             secret_found(VAULT_KEY),
-            serde_json::json!({"status": 401, "body": "unauthorized", "body_encoding": "utf8"}),
+            serde_json::json!({"status": 401, "body": VAULT_KEY, "body_encoding": "utf8"}),
         )
         .await;
 

@@ -83,7 +83,7 @@ impl Provider for BraveProvider {
 
 /// Percent-encode `s` for use in a URL query string: every byte outside the
 /// RFC 3986 unreserved set becomes `%XX` (UTF-8 bytes, space → `%20`).
-fn urlencode_query(s: &str) -> String {
+pub(super) fn urlencode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
