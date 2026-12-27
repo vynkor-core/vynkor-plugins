@@ -89,4 +89,5 @@ members = [
     "plugins/uptime",
     "plugins/weather",
     "plugins/window",
+    "plugins/youtube",
 ]

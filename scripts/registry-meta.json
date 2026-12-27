@@ -598,5 +598,16 @@
       "hyprland"
     ],
     "status": "stable"
+  },
+  "youtube": {
+    "name": "YouTube",
+    "description": "Search YouTube, read captions and play videos in mpv or a browser.",
+    "category": "media",
+    "tags": [
+      "youtube",
+      "video",
+      "music"
+    ],
+    "status": "beta"
   }
 }
