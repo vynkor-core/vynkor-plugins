@@ -4,15 +4,16 @@
 > file holds the plugin-level backlog. **STAT-01** (rename a bare `status`
 > action to `<slug>_status`) applies wherever this plugin declares `status`.
 
-## Implemented (unreleased)
+## Implemented in 0.1.4
+
+- Calendar repeats, priority and deadline filters, and 30-day trash.
 
 - Due reminders use the stored task deadline and notify inbox. Native Android
   delivery and notification actions remain open.
 
 ## Next
 
-- **Priority + recurrence** — `priority` (1..4), `rrule` reusing
-  `calendar`'s RRULE code; completing a recurring task spawns the next one.
+- Complex recurrence rules and occurrence history remain out of scope to keep one record per task.
 - **Subtasks / checklist items.**
 - **Google Tasks sync** (INT-19 remainder) — after the shared OAuth crate
   (ARCH-02).

@@ -25,13 +25,14 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "tasks";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     "task_create",
     "task_get",
     "task_list",
     "task_update",
     "task_done",
     "task_delete",
+    "task_restore",
     "tasks_status",
 ];
 
@@ -390,7 +391,9 @@ mod tests {
         let pc = VynkorClient::from_stream(ps, None);
         let kc = VynkorClient::from_stream(ks, None);
         tokio::spawn(async move {
-            let _ = serve(pc, config).await;
+            if let Err(err) = serve(pc, config).await {
+                eprintln!("test plugin stopped: {err}");
+            }
         });
         let (tx, rx) = mpsc::channel(16);
         let published = Arc::new(Mutex::new(Vec::new()));
