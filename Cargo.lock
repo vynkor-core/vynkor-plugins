@@ -2752,14 +2752,17 @@ dependencies = [
 
 [[package]]
 name = "rss-plugin"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
+ "atom_syndication",
  "base64 0.23.1",
  "chrono",
+ "quick-xml",
  "rss",
  "serde",
  "serde_json",
  "tokio",
+ "url",
  "vynkor-plugin-manifest",
  "vynkor-sdk",
  "vynkor-wire",

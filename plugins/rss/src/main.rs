@@ -10,7 +10,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "rss";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 8] = [
+const ACTIONS: [&str; 10] = [
     "rss_add",
     "rss_remove",
     "rss_list",
@@ -19,6 +19,8 @@ const ACTIONS: [&str; 8] = [
     "rss_articles",
     "rss_mark_read",
     "rss_status",
+    "rss_import_opml",
+    "rss_export_opml",
 ];
 
 fn manifest() -> PluginManifest {
@@ -68,7 +70,10 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
     let config = Arc::new(config);
     let (out_tx, mut out_rx) = mpsc::channel::<Envelope>(64);
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<RpcCall>(64);
-    let rpc = Rpc::new(rpc_tx);
+    let mut rpc = Rpc::new(rpc_tx);
+    let (events, mut notifications) = mpsc::channel::<Value>(64);
+    rpc.events = Some(events);
+    let background = tokio::spawn(rss_plugin::background(rpc.clone(), config.clone()));
     let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
         HashMap::new();
     let mut seq: u64 = 0;
@@ -96,8 +101,18 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                             let _ = reply.send(result);
                         }
                     }
-                    other => println!("[{PLUGIN_ID}] unhandled {other:?}"),
+                    _ => {}
                 }
+            }
+            Some(payload) = notifications.recv() => {
+                let event = vynkor_sdk::proto::EventPublish {
+                    event_type: "plugin.rss.new_articles".into(),
+                    payload_json: payload.to_string().into_bytes(),
+                };
+                let _ = client.send("kernel", Envelope {
+                    payload: Some(envelope::Payload::EventPublish(event)),
+                    ..Default::default()
+                }).await;
             }
             Some(env) = out_rx.recv() => { let _ = client.send("kernel", env).await; }
             Some(call) = rpc_rx.recv() => {
@@ -107,6 +122,7 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
             }
         }
     }
+    background.abort();
     println!("[{PLUGIN_ID}] shutting down");
     Ok(())
 }
@@ -195,6 +211,185 @@ mod tests {
             }
         }
     }
+    #[tokio::test]
+    async fn a_dead_feed_does_not_stop_the_others() {
+        let (tx, mut rx) = mpsc::channel::<RpcCall>(16);
+        let rpc = Rpc::new(tx);
+        tokio::spawn(async move {
+            let mut db = FakeDb::default();
+            while let Some(call) = rx.recv().await {
+                let p: Value = serde_json::from_slice(&call.params_json).unwrap();
+                let dead = p["url"].as_str().is_some_and(|u| u.contains("dead"));
+                let result = if dead {
+                    Ok(serde_json::json!({"status":503,"body":""}))
+                } else {
+                    db.handle(&call.action, p)
+                };
+                call.reply.send(result).unwrap();
+            }
+        });
+        let run = |action: &'static str, params: Value| {
+            let rpc = rpc.clone();
+            async move {
+                let p = params.to_string();
+                let start = std::time::Instant::now();
+                let r = handle_action(rpc, &Config::default(), action, p.as_bytes(), start).await;
+                serde_json::from_slice::<Value>(&r.unwrap().data).unwrap()
+            }
+        };
+        let opml = "<opml><body><outline xmlUrl='https://dead/'/><outline xmlUrl='https://live/'/></body></opml>";
+        run("rss_import_opml", serde_json::json!({"data": opml})).await;
+        let done = run("rss_fetch_all", serde_json::json!({})).await;
+        assert_eq!((&done["new"], &done["feeds"]), (&1.into(), &2.into()));
+        assert_eq!(done["failed"].as_array().unwrap().len(), 1);
+        assert_eq!(done["failed"][0]["id"], "1");
+    }
+    #[tokio::test]
+    async fn import_refresh_and_prune() {
+        let (tx, mut rx) = mpsc::channel::<RpcCall>(16);
+        let mut rpc = Rpc::new(tx);
+        let (events, mut notifications) = mpsc::channel(8);
+        rpc.events = Some(events);
+        let worker = tokio::spawn(async move {
+            let mut db = FakeDb::default();
+            let mut calls = 0;
+            while let Some(call) = rx.recv().await {
+                let p: Value = serde_json::from_slice(&call.params_json).unwrap();
+                let result = if call.action == "http_request" {
+                    calls += 1;
+                    if calls > 1 {
+                        assert_eq!(p["headers"]["If-None-Match"], "v1");
+                        assert_eq!(p["headers"]["If-Modified-Since"], "date");
+                    }
+                    Ok(match calls {
+                        2 => serde_json::json!({"status":503,"body":"private"}),
+                        3 => serde_json::json!({"status":304}),
+                        _ => {
+                            let extra = if calls > 3 {
+                                "<item><link>third</link></item>"
+                            } else {
+                                ""
+                            };
+                            serde_json::json!({"status":200,"headers":{"ETag":"v1","last-modified":"date"},"body":format!("<rss version='2.0'><channel><title>News</title><link>https://site.test/</link>{extra}<item><link>first</link></item><item><link>second</link></item></channel></rss>")})
+                        }
+                    })
+                } else {
+                    db.handle(&call.action, p)
+                };
+                call.reply.send(result).unwrap();
+            }
+            calls
+        });
+        let cfg = Config {
+            keep: 2,
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        macro_rules! invoke {
+            ($name:expr,$p:expr) => {{
+                let r = handle_action(
+                    rpc.clone(),
+                    &cfg,
+                    $name,
+                    &serde_json::to_vec(&$p).unwrap(),
+                    start,
+                )
+                .await
+                .unwrap();
+                serde_json::from_slice::<Value>(&r.data).unwrap()
+            }};
+        }
+        use serde_json::json;
+        let data="<opml><body><outline text='Tech'><outline xmlUrl='https://x'/><outline xmlUrl='https://x/'/></outline></body></opml>";
+        assert_eq!(
+            invoke!("rss_import_opml", json!({"data":data})),
+            json!({"imported":1,"skipped":1})
+        );
+        assert_eq!(
+            invoke!("rss_import_opml", json!({"data":data}))["imported"],
+            0
+        );
+        assert!(invoke!("rss_export_opml", json!({}))["data"]
+            .as_str()
+            .unwrap()
+            .contains("Tech"));
+        let id = json!({"id":"1"});
+        assert_eq!(invoke!("rss_fetch", id)["new"], 2);
+        assert!(notifications.try_recv().is_err());
+        invoke!("rss_mark_read", id);
+        let err = handle_action(rpc.clone(), &cfg, "rss_fetch", br#"{"id":"1"}"#, start)
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("ERR_RSS_HTTP") && !err.contains("private"));
+        let listed = invoke!("rss_list", json!({}));
+        assert_eq!(listed["feeds"][0]["last_error"], err);
+        assert_eq!(listed["feeds"][0]["unread_count"], 1);
+        assert_eq!(invoke!("rss_fetch", id)["new"], 0);
+        assert!(invoke!("rss_list", json!({}))["feeds"][0]["last_error"].is_null());
+        assert_eq!(invoke!("rss_fetch", id)["new"], 1);
+        assert_eq!(
+            notifications.try_recv().unwrap(),
+            json!({"feed_id":"1","title":"News","count":1})
+        );
+        assert_eq!(invoke!("rss_fetch", id)["new"], 0);
+        let articles = invoke!("rss_articles", json!({"tag":"Tech","since_ms":0}));
+        assert_eq!(articles["total"], 2);
+        assert!(articles["articles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["read"] == false));
+        assert_eq!(invoke!("rss_articles", json!({"tag":"Other"}))["total"], 0);
+        assert_eq!(
+            invoke!("rss_articles", json!({"since_ms":i64::MAX}))["total"],
+            0
+        );
+        drop(rpc);
+        assert_eq!(worker.await.unwrap(), 5);
+    }
+    #[tokio::test]
+    async fn import_is_checked_even_when_periodic_refresh_is_off() {
+        use serde_json::json;
+        let (tx, mut rx) = mpsc::channel::<RpcCall>(16);
+        let rpc = Rpc::new(tx);
+        let (done, mut checked) = mpsc::channel(1);
+        let worker = tokio::spawn(async move {
+            let mut db = FakeDb::default();
+            while let Some(call) = rx.recv().await {
+                let params: Value = serde_json::from_slice(&call.params_json).unwrap();
+                let result = db.handle(&call.action, params.clone());
+                let _ = call.reply.send(result);
+                if call.action == "db_set" && params["value"]["last_fetch_ms"].is_number() {
+                    done.send(params["value"].clone()).await.unwrap();
+                }
+            }
+        });
+        let cfg = Arc::new(Config {
+            refresh_minutes: 0,
+            ..Default::default()
+        });
+        let task = tokio::spawn(rss_plugin::background(rpc.clone(), cfg.clone()));
+        handle_action(
+            rpc,
+            &cfg,
+            "rss_import_opml",
+            &serde_json::to_vec(
+                &json!({"data":"<opml><body><outline xmlUrl='https://x'/></body></opml>"}),
+            )
+            .unwrap(),
+            std::time::Instant::now(),
+        )
+        .await
+        .unwrap();
+        let feed = tokio::time::timeout(Duration::from_secs(2), checked.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(feed["pending"], false);
+        assert_eq!(feed["title"], "Test");
+        task.abort();
+        worker.await.unwrap();
+    }
     enum Cmd {
         Call {
             action: String,
@@ -227,7 +422,7 @@ mod tests {
         let pc = VynkorClient::from_stream(ps, None);
         let kc = VynkorClient::from_stream(ks, None);
         tokio::spawn(async move {
-            let _ = serve(pc, cfg).await;
+            serve(pc, cfg).await.expect("rss test server");
         });
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(run_shim(kc, rx));
@@ -293,6 +488,7 @@ mod tests {
         Config {
             db_timeout_ms: 5000,
             fetch_timeout_ms: 5000,
+            ..Default::default()
         }
     }
     #[tokio::test]
@@ -331,7 +527,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res["fetched"], 1);
-        assert_eq!(res["new"], 1);
+        assert_eq!(res["new"], 0, "rss_add has stored it already");
         let arts = shim
             .call("rss_articles", serde_json::json!({}))
             .await
