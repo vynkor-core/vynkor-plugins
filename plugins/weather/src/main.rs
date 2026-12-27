@@ -15,6 +15,7 @@ fn manifest() -> PluginManifest {
         actions: vec![
             "weather_now".into(),
             "weather_forecast".into(),
+            "weather_hourly".into(),
             "weather_status".into(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
@@ -51,24 +52,8 @@ async fn handle_action_request(
     defaults: &Defaults,
 ) -> Envelope {
     let reply = match req.action.as_str() {
-        "weather_now" => {
-            match handler::handle_weather_now(client, &req.params_json, defaults).await {
-                Ok(data_json) => ActionResponse {
-                    action_id: req.action_id,
-                    status: ActionStatus::ActionOk as i32,
-                    data_json,
-                    error: String::new(),
-                },
-                Err(e) => ActionResponse {
-                    action_id: req.action_id,
-                    status: ActionStatus::ActionError as i32,
-                    data_json: Vec::new(),
-                    error: e,
-                },
-            }
-        }
-        "weather_forecast" => {
-            match handler::handle_weather_forecast(client, &req.params_json, defaults).await {
+        "weather_now" | "weather_forecast" | "weather_hourly" => {
+            match handler::handle_weather(client, &req.action, &req.params_json, defaults).await {
                 Ok(data_json) => ActionResponse {
                     action_id: req.action_id,
                     status: ActionStatus::ActionOk as i32,
@@ -163,6 +148,7 @@ async fn main() -> Result<(), VynkorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::collections::HashMap as StdHashMap;
     use std::sync::Arc;
     use std::time::Duration;
@@ -214,12 +200,16 @@ mod tests {
     }
 
     async fn start_with(body: &str) -> Shim {
+        start_with_defaults(body, Defaults::default()).await
+    }
+
+    async fn start_with_defaults(body: &str, defaults: Defaults) -> Shim {
         let http_data = serde_json::json!({"status": 200, "body": body, "body_encoding": "utf8"});
         let (plugin_side, kernel_side) = UnixStream::pair().unwrap();
         let pc = VynkorClient::from_stream(plugin_side, None);
         let kc = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(pc, Defaults::default()).await;
+            serve(pc, defaults).await.unwrap();
         });
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let http: HttpRequests = Arc::new(Mutex::new(Vec::new()));
@@ -270,6 +260,13 @@ mod tests {
                         Some(envelope::Payload::ActionRequest(req)) => {
                             if req.action == "http_request" {
                                 let p: serde_json::Value = serde_json::from_slice(&req.params_json).unwrap_or_default();
+                                let mut http_data = http_data.clone();
+                                if p["url"].as_str().unwrap().starts_with("https://geocoding-api.") {
+                                    tokio::time::sleep(Duration::from_millis(10)).await;
+                                    if !p["url"].as_str().unwrap().contains("Nowhere") {
+                                        http_data["body"] = json!(r#"{"results":[{"name":"Новый Мир","admin1":"Region","latitude":10.5,"longitude":11.5,"timezone":"UTC"},{}]}"#);
+                                    }
+                                }
                                 http.lock().await.push(p);
                                 let resp = ProtoActionResponse { action_id: req.action_id, status: ActionStatus::ActionOk as i32, data_json: serde_json::to_vec(&http_data).unwrap(), error: String::new() };
                                 let _ = kernel.send("weather", Envelope { payload: Some(envelope::Payload::ActionResponse(resp)), ..Default::default() }).await;
@@ -290,6 +287,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn home_timezone_does_not_leak_to_place() {
+        let shim = start_with_defaults(
+            "{}",
+            Defaults {
+                lat: Some(1.0),
+                lon: Some(2.0),
+                timezone: "Asia/Tashkent".into(),
+                ..Defaults::default()
+            },
+        )
+        .await;
+        let home = shim
+            .call("weather_hourly", json!({"hours":48,"units":"imperial"}))
+            .await
+            .unwrap();
+        assert_eq!(home["timezone"], "Asia/Tashkent");
+        assert!(home.get("place").is_none());
+        assert!(shim.http_requests().await[0]["url"]
+            .as_str()
+            .unwrap()
+            .contains("forecast_hours=48&temperature_unit=fahrenheit"));
+        let named = shim
+            .call("weather_now", json!({"place":"Samarkand"}))
+            .await
+            .unwrap();
+        assert_eq!(named["timezone"], "auto");
+        assert_eq!(named["latitude"], 10.5);
+    }
+
+    #[tokio::test]
+    async fn hourly_by_place_shares_cache_and_timeout() {
+        let shim = start_with(r#"{"hourly":{"temperature_2m":[20],"weather_code":[0]},"hourly_units":{"temperature_2m":"°C"}}"#).await;
+        let out = shim
+            .call(
+                "weather_hourly",
+                json!({"place":" Новый Мир ","timeout_ms":2000}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            out["place"],
+            json!({"name":"Новый Мир","admin1":"Region","lat":10.5,"lon":11.5})
+        );
+        assert_eq!(out["hourly"], out["raw"]["hourly"]);
+        assert_eq!(out["summary"], "clear, 20 °C");
+        let reqs = shim.http_requests().await;
+        assert_eq!(reqs[0]["url"],"https://geocoding-api.open-meteo.com/v1/search?name=%D0%9D%D0%BE%D0%B2%D1%8B%D0%B9%20%D0%9C%D0%B8%D1%80&count=3&language=ru&format=json");
+        assert_eq!(reqs[1]["url"],"https://api.open-meteo.com/v1/forecast?latitude=10.5&longitude=11.5&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m&timezone=auto&forecast_hours=12");
+        assert_eq!(reqs[0]["timeout_ms"], 2000);
+        assert!((1..2000).contains(&reqs[1]["timeout_ms"].as_u64().unwrap()));
+        for action in ["weather_now", "weather_forecast"] {
+            let named = shim
+                .call(action, json!({"place":"Новый Мир","timezone":"UTC"}))
+                .await
+                .unwrap();
+            assert_eq!(named["place"], out["place"]);
+            let coords = shim
+                .call(action, json!({"lat":10.5,"lon":11.5,"timezone":"UTC"}))
+                .await
+                .unwrap();
+            let mut expected = named;
+            expected.as_object_mut().unwrap().remove("place");
+            assert_eq!(coords, expected);
+            assert_eq!(coords["timezone"], "UTC");
+        }
+        assert_eq!(shim.http_requests().await.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn no_match_names_place() {
+        let shim = start_with("{}").await;
+        let err = shim
+            .call("weather_now", json!({"place":"Nowhere"}))
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("ERR_WEATHER_PLACE_NOT_FOUND") && err.contains("Nowhere"),
+            "{err}"
+        );
+        assert!(shim.http_requests().await[0]["url"]
+            .as_str()
+            .unwrap()
+            .contains("language=en"));
+    }
+
+    #[tokio::test]
+    async fn invalid_place_or_hours_never_calls_network() {
+        let shim = start_with("{}").await;
+        for params in [
+            json!({"place":"X","lat":1}),
+            json!({"place":"X","lon":2}),
+            json!({"place":"  "}),
+            json!({"place":"a\nb"}),
+            json!({"place":"я".repeat(129)}),
+            json!({"place":null}),
+        ] {
+            assert!(shim
+                .call("weather_now", params)
+                .await
+                .unwrap_err()
+                .contains("place"));
+        }
+        for hours in [0, 49] {
+            assert!(shim
+                .call("weather_hourly", json!({"place":"X","hours":hours}))
+                .await
+                .unwrap_err()
+                .contains("hours"));
+        }
+        assert!(shim.http_requests().await.is_empty());
     }
 
     #[tokio::test]

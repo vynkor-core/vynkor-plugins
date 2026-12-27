@@ -13,12 +13,10 @@
 ## Implemented (unreleased)
 
 - Current and first-day summaries, metric and imperial units, and encoded timezone parameters.
+- 0.1.5 — cached place lookup for all weather actions and `weather_hourly`
+  for the next 1..48 hours.
 
 ## Next
 
-- **Place names** — `place: "Tashkent"` resolved through Open-Meteo's
-  geocoding API (also keyless), so neither the user nor the agent needs
-  coordinates.
-- **Hourly forecast** — `weather_hourly {hours}` for "will it rain at 6?".
 - **Alerts** — optional poll publishing `plugin.weather.alert` (rain within
   N hours, frost) for `automations`.

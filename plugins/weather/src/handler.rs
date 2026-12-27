@@ -1,5 +1,6 @@
 //! Handler for weather plugin — open-meteo via network's http_request.
 
+use serde_json::{json, Value};
 use vynkor_sdk::VynkorClient;
 
 use crate::request::{parse_forecast, parse_now, Defaults, Units};
@@ -47,9 +48,15 @@ fn with_units(mut url: String, units: Units) -> String {
 }
 
 // WMO interpretation codes used by https://open-meteo.com/en/docs
-fn summary(raw: &serde_json::Value, daily: bool) -> Option<String> {
+fn summary(raw: &serde_json::Value, block: &str) -> Option<String> {
     let d = &raw["daily"];
-    let (code, temperature, unit) = if daily {
+    let (code, temperature, unit) = if block == "hourly" {
+        (
+            &raw["hourly"]["weather_code"][0],
+            raw["hourly"]["temperature_2m"][0].as_f64()?.to_string(),
+            &raw["hourly_units"]["temperature_2m"],
+        )
+    } else if block == "daily" {
         let lo = d["temperature_2m_min"][0].as_f64()?;
         let hi = d["temperature_2m_max"][0].as_f64()?;
         (
@@ -163,49 +170,129 @@ async fn fetch_via_network(
     Ok(v)
 }
 
-pub async fn handle_weather_now(
-    client: &mut VynkorClient,
-    params_json: &[u8],
-    defaults: &Defaults,
-) -> Result<Vec<u8>, String> {
-    let p = parse_now(params_json, defaults)?;
-    let url = open_meteo_now_url(p.lat, p.lon, &p.timezone);
-    let url = with_units(url, p.units);
-    let raw = fetch_cached(client, &url, p.timeout_ms).await?;
-
-    // Normalize: keep raw but also surface key blocks for agent convenience
-    let out = serde_json::json!({
-        "latitude": raw.get("latitude").cloned().unwrap_or(serde_json::json!(p.lat)),
-        "longitude": raw.get("longitude").cloned().unwrap_or(serde_json::json!(p.lon)),
-        "timezone": raw.get("timezone").cloned().unwrap_or(serde_json::json!(p.timezone)),
-        "summary":summary(&raw,false),
-        "current_units":raw.get("current_units"),
-        "current": raw.get("current").cloned().unwrap_or(serde_json::Value::Null),
-        "hourly_units": raw.get("current_units").cloned().unwrap_or(serde_json::Value::Null),
-        "raw": raw,
+async fn geocode(client: &mut VynkorClient, name: &str, timeout_ms: u64) -> Result<Value, String> {
+    let cyrillic = name.chars().any(|c| {
+        matches!(c as u32,
+            0x0400..=0x052f | 0x1c80..=0x1c8f | 0x2de0..=0x2dff |
+            0xa640..=0xa69f | 0x1e030..=0x1e08f)
     });
-    serde_json::to_vec(&out).map_err(|e| format!("failed to encode response: {e}"))
+    let language = if cyrillic { "ru" } else { "en" };
+    let url = format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=3&language={language}&format=json",
+        urlencoding_simple(name)
+    );
+    let raw = fetch_cached(client, &url, timeout_ms).await?;
+    let first = raw["results"]
+        .get(0)
+        .ok_or_else(|| format!("ERR_WEATHER_PLACE_NOT_FOUND: no match for {name}"))?;
+    let mut place = json!({
+        "name": first["name"].as_str().ok_or("missing geocoding name")?,
+        "lat": first["latitude"],
+        "lon": first["longitude"],
+    });
+    for key in ["admin1", "country"] {
+        if let Some(value) = first[key].as_str() {
+            place[key] = json!(value);
+        }
+    }
+    Ok(place)
 }
 
-pub async fn handle_weather_forecast(
+pub async fn handle_weather(
     client: &mut VynkorClient,
+    action: &str,
     params_json: &[u8],
     defaults: &Defaults,
 ) -> Result<Vec<u8>, String> {
-    let p = parse_forecast(params_json, defaults)?;
-    let url = open_meteo_forecast_url(p.lat, p.lon, p.days, &p.timezone);
-    let url = with_units(url, p.units);
-    let raw = fetch_cached(client, &url, p.timeout_ms).await?;
+    let params: Value =
+        serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let name = crate::request::place_name(&params)?;
+    let hours = if action == "weather_hourly" {
+        match params.get("hours") {
+            None => 12,
+            Some(v) => v
+                .as_u64()
+                .filter(|h| (1..=48).contains(h))
+                .ok_or("hours must be an integer in 1..48")?,
+        }
+    } else {
+        0
+    };
+    let resolved;
+    let mut place = None;
+    let start = std::time::Instant::now();
+    let defaults = if let Some(name) = name {
+        let timeout_ms = match params.get("timeout_ms") {
+            None | Some(Value::Null) => defaults.timeout_ms,
+            Some(v) => v
+                .as_u64()
+                .filter(|t| *t > 0)
+                .ok_or("timeout_ms must be > 0")?
+                .min(crate::request::MAX_TIMEOUT_MS),
+        };
+        let city = geocode(client, name, timeout_ms).await?;
+        resolved = Defaults {
+            lat: Some(city["lat"].as_f64().ok_or("missing geocoding latitude")?),
+            lon: Some(city["lon"].as_f64().ok_or("missing geocoding longitude")?),
+            timezone: "auto".into(),
+            timeout_ms,
+        };
+        place = Some(city);
+        &resolved
+    } else {
+        defaults
+    };
 
-    let out = serde_json::json!({
-        "latitude": raw.get("latitude").cloned().unwrap_or(serde_json::json!(p.lat)),
-        "longitude": raw.get("longitude").cloned().unwrap_or(serde_json::json!(p.lon)),
-        "timezone": raw.get("timezone").cloned().unwrap_or(serde_json::json!(p.timezone)),
-        "summary":summary(&raw,true),
-        "daily": raw.get("daily").cloned().unwrap_or(serde_json::Value::Null),
-        "daily_units": raw.get("daily_units").cloned().unwrap_or(serde_json::Value::Null),
-        "raw": raw,
+    let (block, url, p) = if action == "weather_forecast" {
+        let f = parse_forecast(params_json, defaults)?;
+        (
+            "daily",
+            open_meteo_forecast_url(f.lat, f.lon, f.days, &f.timezone),
+            crate::request::WeatherNowParams {
+                lat: f.lat,
+                lon: f.lon,
+                timeout_ms: f.timeout_ms,
+                timezone: f.timezone,
+                units: f.units,
+            },
+        )
+    } else {
+        let p = parse_now(params_json, defaults)?;
+        if action == "weather_hourly" {
+            let tz = urlencoding_simple(&p.timezone);
+            let url = format!(
+                "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m&timezone={tz}&forecast_hours={hours}",
+                p.lat, p.lon
+            );
+            ("hourly", url, p)
+        } else {
+            ("current", open_meteo_now_url(p.lat, p.lon, &p.timezone), p)
+        }
+    };
+    let mut timeout_ms = p.timeout_ms;
+    if place.is_some() {
+        timeout_ms = timeout_ms.saturating_sub(start.elapsed().as_millis() as u64);
+        if timeout_ms == 0 {
+            return Err("weather request timed out".into());
+        }
+    }
+    let raw = fetch_cached(client, &with_units(url, p.units), timeout_ms).await?;
+    let units = format!("{block}_units");
+    let mut out = json!({
+        "latitude":raw.get("latitude").cloned().unwrap_or(json!(p.lat)),
+        "longitude":raw.get("longitude").cloned().unwrap_or(json!(p.lon)),
+        "timezone":raw.get("timezone").cloned().unwrap_or(json!(p.timezone)),
+        "summary":summary(&raw,block),
+        (block):raw[block],
+        (&units):raw[&units],
+        "raw":raw,
     });
+    if block == "current" {
+        out["hourly_units"] = raw["current_units"].clone();
+    }
+    if let Some(city) = place {
+        out["place"] = city;
+    }
     serde_json::to_vec(&out).map_err(|e| format!("failed to encode response: {e}"))
 }
 
@@ -217,7 +304,7 @@ fn weather_units_and_summary() {
     let url = with_units(open_meteo_now_url(p.lat, p.lon, "Etc/GMT+1&x=y"), p.units);
     assert!(url.contains("Etc%2FGMT%2B1%26x%3Dy&temperature_unit=fahrenheit"));
     assert!(parse_forecast(br#"{"lat":1,"lon":2,"units":"other"}"#, &defaults).is_err());
-    assert_eq!(summary(&json!({"current":{"weather_code":0,"temperature_2m":32},"current_units":{"temperature_2m":"°F"}}),false).as_deref(),Some("clear, 32 °F"));
-    assert_eq!(summary(&json!({"daily":{"weather_code":[61],"temperature_2m_min":[12],"temperature_2m_max":[18]},"daily_units":{"temperature_2m_max":"°C"}}),true).as_deref(),Some("light rain, 12…18 °C"));
-    assert_eq!(summary(&json!({}), true), None);
+    assert_eq!(summary(&json!({"current":{"weather_code":0,"temperature_2m":32},"current_units":{"temperature_2m":"°F"}}),"current").as_deref(),Some("clear, 32 °F"));
+    assert_eq!(summary(&json!({"daily":{"weather_code":[61],"temperature_2m_min":[12],"temperature_2m_max":[18]},"daily_units":{"temperature_2m_max":"°C"}}),"daily").as_deref(),Some("light rain, 12…18 °C"));
+    assert_eq!(summary(&json!({}), "daily"), None);
 }
