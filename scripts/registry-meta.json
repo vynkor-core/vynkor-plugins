@@ -193,6 +193,13 @@
     ],
     "status": "stable"
   },
+  "home-assistant": {
+    "name": "Home Assistant",
+    "description": "Find and control Home Assistant devices, inspect history and run scenes.",
+    "category": "iot",
+    "tags": ["home", "hue", "tuya", "xiaomi", "matter"],
+    "status": "beta"
+  },
   "home": {
     "name": "Home",
     "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases.",
