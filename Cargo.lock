@@ -348,6 +348,8 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "chrono-tz 0.10.4",
+ "iana-time-zone",
  "rrule",
  "serde",
  "serde_json",
@@ -1316,22 +1318,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "home-assistant-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "serde",
- "serde_json",
- "tokio",
- "ureq",
- "url",
- "vynkor-plugin-manifest",
- "vynkor-plugin-runtime",
- "vynkor-sdk",
-]
-
-[[package]]
 name = "home-plugin"
 version = "0.2.0"
 dependencies = [
@@ -2268,6 +2254,7 @@ name = "pdf-plugin"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "libc",
  "serde_json",
  "tempfile",
  "tokio",

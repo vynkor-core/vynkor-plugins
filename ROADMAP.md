@@ -70,6 +70,14 @@ native work and release checks for each plugin.
 | `presence` | `plugins/presence/` | `automations` (consumer of its events) | who is home from phones on the LAN (v0.1.0): `presence_status/check`; TCP probe (handshake or RST) + kernel neighbour table, MAC-matched, last-IP hint per MAC; away only after `PRESENCE_PLUGIN_AWAY_AFTER_S` of silence, startup never fires. Events `plugin.presence.arrived/left/home_occupied/home_empty`. `PERMISSION_NETWORK`+`EVENT_PUBLISH`, `sandbox: false` |
 | `indexer` | `plugins/indexer/` | `vector-db` (→ `ai` embeddings) | semantic search over chosen folders (v0.1.0): `index_search/status/rescan`. Periodic walk (no symlinks, excluded dirs), re-embeds only changed files (mtime/size), drops deleted ones; md/txt/rst/org/html, PDF via `pdftotext`; paragraph-aware 1200-char chunks with overlap into its own `vector-db` collection; state in `$VYN_DATA_DIR/index.json`, embedding outage stops the scan for a retry. `PERMISSION_FILES_READ`+`STORAGE` |
 | `a11y` | `plugins/a11y/` | — | application UIs through the AT-SPI bus (v0.1.0): `a11y_status/enable/apps/tree/find/read/focus/do/set_text`. Elements by name/role (app or window title), text and values read back, actions and text replacement high-risk with confirmation; walks bounded by depth/nodes/8 s deadline, 2 s per D-Bus call. `PERMISSION_SYSTEM`, works under `sandbox: true` (live on GTK 4) |
+| `timers` | `plugins/timers/` | `database` | timers and alarms that survive restarts (v0.1.0) |
+| `maps` | `plugins/maps/` | `network` | places, routes and nearby search on OpenStreetMap, no key (v0.1.0) |
+| `backup` | `plugins/backup/` | — | scheduled and manual snapshots of Vynkor data with verification (v0.1.0) |
+| `mcp` | `plugins/mcp/` | — | tools of external MCP servers (v0.1.0) |
+| `money` | `plugins/money/` | `database`; uses `network` | expenses, budgets, CSV import and export, reference exchange rates and unit conversion (v0.1.0) |
+| `youtube` | `plugins/youtube/` | `yt-dlp`, `mpv` on the computer | search, captions, playing in mpv or the browser (v0.1.0) |
+| `pdf` | `plugins/pdf/` | Poppler, Ghostscript, LibreOffice on the computer | read, merge, split, compress and convert documents inside `PDF_PLUGIN_ALLOWED_ROOTS` (v0.1.0) |
+| `docker` | `plugins/docker/` | Docker or Podman CLI | containers, logs, start, confirmed stop and restart (v0.1.0) |
 
 ## Planned
 
