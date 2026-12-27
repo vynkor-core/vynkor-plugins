@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "notes-plugin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "serde",
@@ -1989,6 +1989,7 @@ dependencies = [
  "tokio",
  "vynkor-plugin-manifest",
  "vynkor-plugin-runtime",
+ "vynkor-plugin-schema",
  "vynkor-sdk",
  "vynkor-wire",
 ]

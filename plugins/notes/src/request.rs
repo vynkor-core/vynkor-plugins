@@ -20,6 +20,23 @@ pub const MAX_QUERY_BYTES: usize = 256;
 
 #[derive(Debug)]
 pub enum NotesRequest {
+    Append {
+        target: Target,
+        text: String,
+        checklist: bool,
+    },
+    Check {
+        target: Target,
+        item: String,
+        done: bool,
+    },
+    Restore {
+        id: String,
+    },
+    Export {
+        limit: usize,
+        offset: usize,
+    },
     Create {
         title: String,
         body: String,
@@ -35,6 +52,7 @@ pub enum NotesRequest {
         query: Option<String>,
         /// `false` (default): active notes only; `true`: archived only.
         archived: bool,
+        trashed: bool,
         limit: usize,
         offset: usize,
     },
@@ -73,6 +91,8 @@ struct IdParams {
 #[derive(Deserialize)]
 struct ListParams {
     #[serde(default)]
+    trashed: bool,
+    #[serde(default)]
     tag: Option<String>,
     #[serde(default)]
     query: Option<String>,
@@ -99,7 +119,7 @@ struct UpdateParams {
     archived: Option<bool>,
 }
 
-fn check_size(field: &str, value: &str, max: usize) -> Result<(), String> {
+pub(crate) fn check_size(field: &str, value: &str, max: usize) -> Result<(), String> {
     if value.len() > max {
         Err(format!(
             "params.{field} exceeds {max} bytes (got {})",
@@ -144,8 +164,78 @@ pub fn sanitize_tags(raw: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Target {
+    Id { id: String },
+    Title { title: String },
+}
+
+#[derive(Deserialize)]
+struct AppendParams {
+    #[serde(flatten)]
+    target: Target,
+    text: String,
+    #[serde(default)]
+    checklist: bool,
+}
+
+#[derive(Deserialize)]
+struct CheckParams {
+    #[serde(flatten)]
+    target: Target,
+    item: String,
+    done: Option<bool>,
+}
+
+impl Target {
+    fn validate(self) -> Result<Self, String> {
+        match &self {
+            Self::Id { id } if !id.trim().is_empty() => (),
+            Self::Title { title } if !title.trim().is_empty() => {
+                check_size("title", title, MAX_TITLE_BYTES)?
+            }
+            _ => return Err("provide a non-empty id or title".into()),
+        }
+        Ok(self)
+    }
+}
+
 pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, String> {
     match action {
+        "note_append" => {
+            let p: AppendParams = serde_json::from_slice(params_json).map_err(|_| {
+                "provide exactly one id or title, text and optional boolean checklist"
+            })?;
+            if p.text.trim().is_empty() {
+                return Err("provide non-empty text".into());
+            }
+            check_size("text", &p.text, MAX_BODY_BYTES)?;
+            Ok(NotesRequest::Append {
+                target: p.target.validate()?,
+                text: p.text,
+                checklist: p.checklist,
+            })
+        }
+        "note_check" => {
+            let p: CheckParams = serde_json::from_slice(params_json)
+                .map_err(|_| "provide exactly one id or title, item and optional boolean done")?;
+            if p.item.trim().is_empty() {
+                return Err("provide a non-empty item".into());
+            }
+            Ok(NotesRequest::Check {
+                target: p.target.validate()?,
+                item: p.item,
+                done: p.done.unwrap_or(true),
+            })
+        }
+        "note_restore" => {
+            let p: IdParams =
+                serde_json::from_slice(params_json).map_err(|_| "provide a note id")?;
+            Ok(NotesRequest::Restore {
+                id: require_nonempty_id(p.id)?,
+            })
+        }
         "note_create" => {
             let p: CreateParams = serde_json::from_slice(params_json).map_err(|e| {
                 format!("invalid params for note_create, expected {{title?, body?, tags?}}: {e}")
@@ -169,10 +259,10 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 id: require_nonempty_id(p.id)?,
             })
         }
-        "note_list" => {
+        "note_list" | "note_export" => {
             let p: ListParams = serde_json::from_slice(params_json).map_err(|e| {
                 format!(
-                    "invalid params for note_list, expected \
+                    "invalid params for {action}, expected \
                      {{tag?, query?, archived?, limit?, offset?}}: {e}"
                 )
             })?;
@@ -181,6 +271,9 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
                 return Err(format!("params.limit must be between 1 and {MAX_LIMIT}"));
             }
             let offset = p.offset.unwrap_or(0);
+            if action == "note_export" {
+                return Ok(NotesRequest::Export { limit, offset });
+            }
             let tag = match p.tag {
                 Some(t) => {
                     let t = t.trim().to_string();
@@ -202,6 +295,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<NotesRequest, S
             Ok(NotesRequest::List {
                 tag,
                 query,
+                trashed: p.trashed,
                 archived: p.archived,
                 limit,
                 offset,
