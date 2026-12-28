@@ -80,6 +80,13 @@
         "signature": "fed82c5de4f8a2ed8aca41e2a04c2c00635568c371a746727177fea92e70cf46aa0da1f9ac79d586c2860e76356bbb047b868592ea014199fa8b33fd2e029407",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.19": {
+        "archive_url": "dist/agent/versions/0.1.19/agent-0.1.19.zip",
+        "sha256": "abf153fef18160d4c832e3b50037cdd89c456e3446b93a432b98127d9c77fb41",
+        "signature": "7388d1ca6c7fde8ae8e8e394c3d26ef4bd6984575e98109f9ce5812c08010d5dbdd613b6baccf180fa5c82d1502aaa84d70162db9eb939b84e2e380a080afe00",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1697,6 +1704,28 @@
         "archive_url": "dist/presence/versions/0.1.3/presence-0.1.3.zip",
         "sha256": "e50aae025d06bf50a8cdfe18bac2e99061221d9bfd2041b5ac960871ed418d40",
         "signature": "6fef3562fd9327ebc99f20631173d8b49634bc86e68da24e7890086051a2fd1447c9bd86bf72cae8521719bfd5c1b1d25e78fbb4968bdbfb0a1d6ec0abcad204",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
+  "reflex": {
+    "name": "Reflex",
+    "description": "Carries out short commands with a small model on this computer, without the internet or credits. Off until you turn it on.",
+    "category": "ai",
+    "tags": [
+      "ai",
+      "local",
+      "commands",
+      "voice"
+    ],
+    "status": "experimental",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/reflex",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/reflex/versions/0.1.0/reflex-0.1.0.zip",
+        "sha256": "13270786b0dc25e2000f382c5635ca47da80b9fee1a3bff74575bb128ae59600",
+        "signature": "94454103f0f93a0a30ccaf2a40848192dcfc1185c8e1e1e6f6f4d1d78b5a93c78760bbc38f2f936086aff7e39324b108f0a38cfbb98b14cf88484757a13f950b",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
