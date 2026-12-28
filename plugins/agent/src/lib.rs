@@ -6,8 +6,8 @@
 //! own — goals persist as JSON documents under `goal:<id>` in this plugin's
 //! own `database` namespace, LLM traffic routes through `ai`, tool calls
 //! route through the kernel to whichever plugin owns the action. The agent
-//! declares `PERMISSION_STORAGE` + `PERMISSION_EVENT_PUBLISH`; permissions
-//! for every *dispatched* action come from the operator's JWT grant (T-19:
+//! declares `PERMISSION_STORAGE`, `PERMISSION_EVENT_PUBLISH` and
+//! `PERMISSION_NETWORK`; other permissions for *dispatched* actions come from the operator's JWT grant (T-19:
 //! the caller of a gated action must hold its permission itself).
 //!
 //! Outbound calls go through [`Rpc`], a channel-fronted proxy: handler
@@ -32,6 +32,7 @@ mod named;
 pub mod param_usage;
 pub mod quick;
 pub mod recall;
+pub mod reflex;
 pub mod request;
 pub mod routines;
 pub mod running;

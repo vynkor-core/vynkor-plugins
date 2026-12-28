@@ -727,7 +727,7 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
 
 /// End a goal with an answer produced without the LLM (canned small talk,
 /// an answer template). `via` lands in the final step for `goal_get`.
-async fn finish_canned(
+pub(crate) async fn finish_canned(
     db: &Db,
     doc: &mut GoalDoc,
     answer: String,
@@ -774,6 +774,10 @@ pub async fn run(
             if run_small_talk(db, rpc, doc).await? {
                 return Ok(());
             }
+        }
+        if !pilot && crate::reflex::try_answer(db, rpc, catalog, doc, crate::reflex::mode()).await?
+        {
+            return Ok(());
         }
     }
     let query = match &entry {
@@ -1004,7 +1008,13 @@ pub async fn run(
     }
 
     loop {
-        if doc.steps.iter().filter(|s| s.kind != "final").count() >= doc.max_steps as usize {
+        if doc
+            .steps
+            .iter()
+            .filter(|s| !matches!(s.kind.as_str(), "final" | "reflex"))
+            .count()
+            >= doc.max_steps as usize
+        {
             doc.status = STATUS_MAX_STEPS.to_string();
             next_step(doc, "max_steps", json!({"max_steps": doc.max_steps}));
             persist(db, doc).await?;

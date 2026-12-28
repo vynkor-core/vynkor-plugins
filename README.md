@@ -38,6 +38,7 @@ every plugin's README lists them.
 | [`ai`](plugins/ai/) | Provider-agnostic LLM chat completion, embeddings and vision (Anthropic, OpenAI-compatible, Ollama) routed through network. |
 | [`daemon`](plugins/daemon/) | Headless always-on voice client: mic → stt → agent → tts → speakers, with VAD and push-to-talk modes. |
 | [`mic`](plugins/mic/) | Microphone capture primitive streaming PCM frames to a target plugin. |
+| [`reflex`](plugins/reflex/) *(experimental)* | Carries out short commands with a small model on this computer, without the internet or credits. Off until you turn it on. |
 | [`sound`](plugins/sound/) | Audio output primitive — plays files or inline audio as the single owner of the speakers. |
 | [`speech`](plugins/speech/) | Text-to-speech and speech-to-text in one process: local ONNX (Kokoro/Piper/Zipformer/Whisper) plus cloud providers. |
 

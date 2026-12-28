@@ -1,0 +1,128 @@
+{
+  "plugin_id": "reflex",
+  "version": "0.1.0",
+  "permissions": [],
+  "kernel_compatibility_range": {
+    "min": "0.1.0",
+    "max": "*"
+  },
+  "binary": "reflex",
+  "sandbox": false,
+  "events": [],
+  "uses": [
+    "home"
+  ],
+  "files": [
+    "reflex",
+    "plugin.json"
+  ],
+  "actions": [
+    {
+      "name": "reflex_route",
+      "description": "Recognise one short command with the small local model. Returns the calls to make, or pass when the big model should answer. Changes nothing itself.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What the person said, Russian or English."
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "decision": { "type": "string", "enum": ["act", "pass"] },
+          "reason": { "type": "string", "description": "Why the phrase is passed on." },
+          "card": { "type": "string", "description": "The command the model thought of." },
+          "sure": { "type": "number", "minimum": 0, "maximum": 1 },
+          "steps": {
+            "type": "array",
+            "description": "Calls in order: {action, params}. A param {\"$last\": \"percent\", \"add\": 10, \"min\": 0, \"max\": 100} is that field of the previous result plus add, kept in bounds.",
+            "items": { "type": "object" }
+          },
+          "reply": { "type": "string", "description": "Answer template; {a.b} is a field of the last result, {list[].title} the titles of a list, {state|on=lit|off=dark} a word for a value. No steps: say it as it is." },
+          "empty": { "type": "string", "description": "Answer instead of reply when its list is empty." },
+          "ms": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["decision", "ms"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reflex_status",
+      "description": "Plugin health: whether the model is loaded, the last error, and how many phrases were taken or passed on. No parameters.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "version": { "type": "string" },
+          "uptime_ms": { "type": "integer" },
+          "model": { "type": "string", "enum": ["loaded", "unloaded", "busy"] },
+          "files": { "type": "object", "description": "The downloaded model: state (ready, missing, fetching, unsupported), done and total in bytes, error." },
+          "last_error": { "type": ["string", "null"] },
+          "counters": { "type": "object" }
+        },
+        "required": ["ok", "version"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reflex_fetch",
+      "description": "Download the model and llama.cpp, about 560 MB, into the plugin's folder. Returns at once; reflex_status tells how far it is. Does nothing when they are there.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "state": { "type": "string", "enum": ["ready", "missing", "fetching", "unsupported"] },
+          "done": { "type": "integer" },
+          "total": { "type": "integer" },
+          "error": { "type": ["string", "null"] }
+        },
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "config_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "REFLEX_PLUGIN_MODEL": {
+        "type": "string",
+        "description": "A model file (GGUF) of your own. Unset: the one that reflex_fetch downloads."
+      },
+      "REFLEX_PLUGIN_SERVER": {
+        "type": "string",
+        "description": "A llama-server binary of your own (llama.cpp). Unset: the downloaded one, else llama-server from PATH."
+      },
+      "REFLEX_PLUGIN_THREADS": {
+        "type": "string",
+        "description": "Processor threads for the model, 1..8. Default: half of the logical cores."
+      },
+      "REFLEX_PLUGIN_SURE": {
+        "type": "string",
+        "description": "How sure the model must be to act, 0.5..1. Default 0.95; lower does more and errs more."
+      },
+      "REFLEX_PLUGIN_IDLE_MIN": {
+        "type": "string",
+        "description": "Minutes without a phrase before the model leaves memory (about 1 GB). Default 10; 0 keeps it loaded."
+      }
+    },
+    "additionalProperties": true
+  }
+}

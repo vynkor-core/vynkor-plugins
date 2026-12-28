@@ -1,0 +1,34 @@
+[package]
+name = "reflex-plugin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "reflex_plugin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "reflex"
+path = "src/main.rs"
+
+[dependencies]
+vynkor-sdk = "0.0.9"
+vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
+vynkor-plugin-runtime = { path = "../_shared/plugin-runtime" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "io-util", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-trait = "0.1"
+sha2 = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# the stop rules need lookaround
+fancy-regex = "0.14"
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
