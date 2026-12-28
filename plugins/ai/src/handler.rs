@@ -209,6 +209,65 @@ pub async fn handle_chat_completion(
     serde_json::to_vec(&result).map_err(|e| format!("failed to encode response: {e}"))
 }
 
+const WARM_TIMEOUT_MS: u64 = 5_000;
+
+/// Open the connection the next `chat_completion` of this profile will use:
+/// name lookup and TLS cost about a second, and `network` keeps the
+/// connection for reuse. An empty request to the provider's root, through the
+/// same no-redirect client a chat takes. Carries no key and no text.
+pub async fn handle_connection_warm(
+    caller: &mut impl ActionCaller,
+    params_json: &[u8],
+    db: &AiDb,
+) -> Result<Vec<u8>, String> {
+    let body: serde_json::Value =
+        serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON params: {e}"))?;
+    // the same resolution as a chat, so both reach the same host
+    let mut probe = serde_json::json!({"messages": [{"role": "user", "content": "-"}]});
+    for field in ["agent_id", "provider", "base_url", "model", "api_key_env"] {
+        if let Some(v) = body.get(field).filter(|v| !v.is_null()) {
+            probe[field] = v.clone();
+        }
+    }
+    let mut params = request::parse_request(probe.to_string().as_bytes())?;
+    resolve_params(&mut params, db)?;
+    let provider: &'static dyn Provider = match params.provider {
+        RequestProvider::Anthropic => &AnthropicProvider,
+        RequestProvider::OpenAi => &OpenAiCompatProvider,
+    };
+    let url = root_of(&provider.build_http_request(&params, "").url)
+        .ok_or("the profile has no usable base_url")?;
+    let started = Instant::now();
+    let req = serde_json::json!({
+        "method": "HEAD", "url": url, "timeout_ms": WARM_TIMEOUT_MS, "max_retries": 0,
+    });
+    let resp = caller
+        .call_action(
+            "http_request",
+            req.to_string().as_bytes(),
+            WARM_TIMEOUT_MS as u32,
+        )
+        .await
+        .map_err(|e| format!("network plugin call failed: {e}"))?;
+    if resp.status != vynkor_sdk::proto::ActionStatus::ActionOk as i32 {
+        return Err(format!("network plugin error: {}", resp.error));
+    }
+    // any HTTP status will do: the connection is what was wanted
+    serde_json::to_vec(
+        &serde_json::json!({"ok": true, "took_ms": started.elapsed().as_millis() as u64}),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// `https://host[:port]/` of a URL.
+fn root_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    // credentials in the address stay out of it
+    let host = host.rsplit('@').next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}/"))
+}
+
 /// How a streamed `chat_completion` ended without an error.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StreamEnd {
@@ -949,6 +1008,53 @@ mod tests {
             };
             async move { Ok(resp) }
         }
+    }
+
+    /// Keeps the outbound request; answers 401 as a provider's root does.
+    struct Root(Vec<serde_json::Value>);
+
+    impl ActionCaller for Root {
+        fn call_action(
+            &mut self,
+            action: &str,
+            params_json: &[u8],
+            _timeout_ms: u32,
+        ) -> impl std::future::Future<
+            Output = Result<vynkor_sdk::proto::ActionResponse, vynkor_sdk::VynkorError>,
+        > + Send {
+            assert_eq!(action, "http_request", "no key is looked up");
+            self.0.push(serde_json::from_slice(params_json).unwrap());
+            async move {
+                Ok(vynkor_sdk::proto::ActionResponse {
+                    status: vynkor_sdk::proto::ActionStatus::ActionOk as i32,
+                    data_json: br#"{"status":401,"body":""}"#.to_vec(),
+                    ..Default::default()
+                })
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_warm_connection_goes_to_the_root_with_no_key_and_no_text() {
+        let db = db_with_fixtures();
+        let mut net = Root(Vec::new());
+        let params = serde_json::json!({
+            "provider": "openai", "base_url": "https://api.example.com:8443/v1", "model": "m",
+            "api_key_env": "EMBED_TEST_KEY",
+        });
+        let out = handle_connection_warm(&mut net, params.to_string().as_bytes(), &db)
+            .await
+            .unwrap();
+        let out: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["ok"], true);
+        assert_eq!(net.0.len(), 1);
+        assert_eq!(net.0[0]["url"], "https://api.example.com:8443/");
+        assert_eq!(net.0[0]["method"], "HEAD");
+        assert!(net.0[0].get("headers").is_none() && net.0[0].get("body").is_none());
+        assert_eq!(
+            root_of("https://u:p@h.io/v1").as_deref(),
+            Some("https://h.io/")
+        );
     }
 
     async fn run_embedding(input: serde_json::Value) -> (serde_json::Value, FakeNet) {

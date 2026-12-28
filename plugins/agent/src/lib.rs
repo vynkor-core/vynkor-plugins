@@ -38,6 +38,8 @@ pub mod sessions;
 pub mod smalltalk;
 pub mod store;
 pub mod templates;
+pub mod tool_index;
+pub mod tool_shelf;
 pub mod tools;
 pub mod watchdog;
 
@@ -324,23 +326,25 @@ fn changed(status: &str, id: &str) -> ChangeEvent {
 /// Explicit per-request fields win; an `agent_id` anywhere switches `ai`
 /// into profile mode (provider/model/key resolved by `ai` itself).
 fn build_plan(cfg: &GoalStartParams) -> LlmPlan {
+    plan_of(&cfg.llm)
+}
+
+fn plan_of(cfg: &request::LlmOverrides) -> LlmPlan {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let pick = |over: &Option<String>, env_key: &str| {
         over.clone().or_else(|| env(env_key)).unwrap_or_default()
     };
     LlmPlan {
         agent_id: cfg
-            .llm
             .agent_id
             .clone()
             .or_else(|| env("AGENT_PLUGIN_AI_AGENT_ID"))
             .unwrap_or_default(),
-        provider: pick(&cfg.llm.provider, "AGENT_PLUGIN_AI_PROVIDER"),
-        base_url: pick(&cfg.llm.base_url, "AGENT_PLUGIN_AI_BASE_URL"),
-        model: pick(&cfg.llm.model, "AGENT_PLUGIN_AI_MODEL"),
-        api_key_env: pick(&cfg.llm.api_key_env, "AGENT_PLUGIN_AI_API_KEY_ENV"),
+        provider: pick(&cfg.provider, "AGENT_PLUGIN_AI_PROVIDER"),
+        base_url: pick(&cfg.base_url, "AGENT_PLUGIN_AI_BASE_URL"),
+        model: pick(&cfg.model, "AGENT_PLUGIN_AI_MODEL"),
+        api_key_env: pick(&cfg.api_key_env, "AGENT_PLUGIN_AI_API_KEY_ENV"),
         max_tokens: cfg
-            .llm
             .max_tokens
             .or_else(|| env("AGENT_PLUGIN_AI_MAX_TOKENS").and_then(|s| s.parse().ok()))
             .unwrap_or(llm::DEFAULT_MAX_TOKENS),
@@ -702,6 +706,13 @@ pub async fn handle_action(
             }
             None => ok(json!({"found": false, "goal": null}), None),
         },
+        AgentRequest::GoalPrepare { agent_id } => {
+            let plan = plan_of(&request::LlmOverrides {
+                agent_id,
+                ..Default::default()
+            });
+            ok(llm::warm_connection(&rpc, &plan).await?, None)
+        }
         AgentRequest::GoalList { limit } => {
             let goals = db.list_summaries(limit).await?;
             ok(json!({"total": goals.len(), "goals": goals}), None)

@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "permissions": [
     "network",
     "secrets"
@@ -518,6 +518,56 @@
             "type": "array"
           }
         }
+      }
+    },
+    {
+      "name": "connection_warm",
+      "description": "Open the connection the next chat_completion of a profile will use, so that it does not wait for name lookup and TLS. Sends an empty request to the provider's root: no key, no text, no tokens.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Named agent profile, as in chat_completion."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "anthropic",
+              "openai"
+            ],
+            "description": "Without agent_id: the provider's protocol."
+          },
+          "base_url": {
+            "type": "string",
+            "description": "Without agent_id: the provider's address."
+          },
+          "model": {
+            "type": "string",
+            "description": "Without agent_id: the model."
+          },
+          "api_key_env": {
+            "type": "string",
+            "description": "Accepted as in chat_completion; the key is not read."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "took_ms": {
+            "type": "integer",
+            "description": "How long the connection took."
+          }
+        },
+        "required": [
+          "ok"
+        ]
       }
     },
     {

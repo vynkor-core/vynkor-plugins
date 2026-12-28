@@ -10,7 +10,7 @@ pub const PERSONA_CHARACTER_MAX: usize = 4000;
 /// Hard cap on goal-loop iterations; keeps a runaway model bounded.
 pub const MAX_STEPS_CAP: u32 = 16;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LlmOverrides {
     pub provider: Option<String>,
     pub base_url: Option<String>,
@@ -99,6 +99,10 @@ pub enum AgentRequest {
     GoalCancel {
         id: Option<String>,
         cancel_key: Option<String>,
+    },
+    /// `goal_prepare {"agent_id"?}` — a goal is about to come.
+    GoalPrepare {
+        agent_id: Option<String>,
     },
 }
 
@@ -389,6 +393,12 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<AgentRequest, S
             }
             Ok(AgentRequest::GoalCancel { id, cancel_key })
         }
+        "goal_prepare" => Ok(AgentRequest::GoalPrepare {
+            agent_id: body
+                .get("agent_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+        }),
         other => Err(format!("ERR_AGENT_BAD_PARAMS: unknown action: {other}")),
     }
 }

@@ -136,6 +136,12 @@ params) and continues the loop; `approve: false` declines the goal
 (`status: declined`, final answer names the declined tool). Resuming a goal
 that isn't awaiting confirmation is an error.
 
+### `goal_prepare`
+
+`{"agent_id"?}`: a goal is about to come, for example the person has just
+said the agent's name. Opens the connection to the model through `ai`'s
+`connection_warm`, which saves the next goal about a second. Starts nothing.
+
 ### `tools_list`
 
 Returns the effective catalog the model sees:
@@ -166,6 +172,19 @@ lives in the `database` key `routines`. Design:
 {"id": "r…"}  // routine_delete → {"deleted": true}
 {}            // routine_mine → {"candidates": 1, "created": 1, "updated": 0, "dropped": 0, "skipped": 0}
 ```
+
+### Tools by name, opened when needed
+
+A declared tool sends its whole schema with every request. With
+`AGENT_PLUGIN_TOOL_OPEN=on` a goal gets the nearest tools in full (see
+`AGENT_PLUGIN_EMBEDDING_FILTER`); the others, and big ones that are not among
+the five nearest, are only named. The model calls `tool_open {"names": [...]}`
+and their parameters come with the next step. Only tools the operator allows
+can be opened, and opening asks for no permission of its own: confirmation
+and quotas apply to the call.
+
+The filter's index is built in the background, soon after the start and only
+for tools whose text changed. Until it is ready tools are picked by keywords.
 
 ### Start-up self-check
 

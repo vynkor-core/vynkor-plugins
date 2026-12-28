@@ -1,0 +1,230 @@
+//! Tools the model sees by name only until it asks for them.
+//!
+//! Every declared tool costs its whole schema on every request. A goal gets
+//! the tools nearest to it in full; the rest, and big ones that are not among
+//! the very nearest, go as a list of names. `tool_open` declares the ones the
+//! model asks for from the next step on, so a tool the filter missed is one
+//! step away instead of out of reach.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use crate::engine::{suggest_tools, MAX_NATIVE_TOOLS};
+use crate::llm;
+use crate::store::GoalDoc;
+use crate::tools::{Catalog, ToolSpec};
+
+pub const TOOL_OPEN: &str = "tool_open";
+const ENV: &str = "AGENT_PLUGIN_TOOL_OPEN";
+
+/// Declared at the start; the rest up to [`MAX_NATIVE_TOOLS`] is for opening.
+const START_MAX: usize = 48;
+/// A tool of this many characters is big (a typical one takes about 400).
+const BIG_CHARS: usize = 900;
+/// A big tool still goes in full when it is among this many nearest: opening
+/// it would cost a whole extra round to the model.
+const BIG_NEAREST: usize = 5;
+/// Most tools one call opens.
+const OPEN_MAX: usize = 8;
+
+pub fn enabled() -> bool {
+    std::env::var(ENV).is_ok_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "on" | "true" | "1" | "yes"
+        )
+    })
+}
+
+fn size(t: &ToolSpec) -> usize {
+    t.name.len() + t.description.chars().count() + llm::native_schema(t).to_string().chars().count()
+}
+
+/// Split the chosen tools (nearest first) into the ones declared in full and
+/// the names of everything else the operator allows.
+pub fn split(chosen: Catalog, all: &Catalog) -> (Catalog, Vec<String>) {
+    let mut open = chosen;
+    let mut place = 0;
+    open.tools.retain(|t| {
+        place += 1;
+        place <= BIG_NEAREST || size(t) < BIG_CHARS
+    });
+    open.tools.truncate(START_MAX);
+    let closed = all
+        .tools
+        .iter()
+        .filter(|t| open.get(&t.name).is_none())
+        .map(|t| t.name.clone())
+        .collect();
+    (open, closed)
+}
+
+/// `tool_open` itself, in `ai`'s `tools` shape.
+pub fn spec() -> Value {
+    json!({
+        "name": TOOL_OPEN,
+        "description": "Get closed tools ready for use: their descriptions and parameters arrive with the next step. Changes nothing else.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"names": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": format!("exact names from the list of closed tools, at most {OPEN_MAX}"),
+            }},
+            "required": ["names"],
+        },
+    })
+}
+
+/// What the model is told about the closed ones.
+pub fn note(all: &Catalog, closed: &[String]) -> String {
+    let listed = Catalog {
+        tools: all
+            .tools
+            .iter()
+            .filter(|t| closed.contains(&t.name))
+            .cloned()
+            .collect(),
+        allowed_actions: Vec::new(),
+        tools_file_set: false,
+    };
+    format!(
+        "Closed tools, by name only ([group] labels are not names):\n{}\n\
+         When no declared tool does what is asked, call {TOOL_OPEN} with the names you need \
+         from this list, then call them. Do it at once, without telling the user, and never say \
+         something is impossible while a tool for it is in this list.",
+        llm::catalog_groups_overview(&listed)
+    )
+}
+
+fn declared(doc: &GoalDoc, name: &str) -> bool {
+    doc.native_tools
+        .as_ref()
+        .is_some_and(|tools| tools.iter().any(|t| t["name"].as_str() == Some(name)))
+}
+
+pub fn offered(doc: &GoalDoc) -> bool {
+    declared(doc, TOOL_OPEN)
+}
+
+/// Allowed, but the model has not been given its parameters.
+pub fn is_closed(doc: &GoalDoc, all: &Catalog, name: &str) -> bool {
+    offered(doc) && all.get(name).is_some() && !declared(doc, name)
+}
+
+pub fn names_of(params: &Value) -> Vec<String> {
+    match &params["names"] {
+        Value::Array(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Value::String(s) => s
+            .split(',')
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Declare `names` from the next step on. Only tools of `all`, the operator's
+/// own list, can be opened. Returns what to tell the model.
+pub fn open(doc: &mut GoalDoc, all: &Catalog, names: &[String]) -> String {
+    let mut said: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (i, name) in names.iter().enumerate() {
+        let (what, text) = if declared(doc, name) {
+            ("Ready, call them now", name.clone())
+        } else if let Some(tool) = all.get(name) {
+            let tools = doc.native_tools.get_or_insert_with(Vec::new);
+            if i >= OPEN_MAX || tools.len() >= MAX_NATIVE_TOOLS {
+                ("Not opened, too many at once", name.clone())
+            } else {
+                tools.push(json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": llm::native_schema(tool),
+                }));
+                // without native tools the parameters have to be spelled out
+                let text = if doc.native_tools_disabled {
+                    format!("{name} {}", llm::native_schema(tool))
+                } else {
+                    name.clone()
+                };
+                ("Ready, call them now", text)
+            }
+        } else {
+            let near = suggest_tools(all, name);
+            let hint = if near.is_empty() {
+                String::new()
+            } else {
+                format!(" (similar: {})", near.join(", "))
+            };
+            ("No such tool", format!("{name}{hint}"))
+        };
+        said.entry(what).or_default().push(text);
+    }
+    if said.is_empty() {
+        return "No names given: pass exact names from the list of closed tools.".into();
+    }
+    said.iter()
+        .map(|(what, names)| format!("{what}: {}.", names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(name: &str, chars: usize) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: "d".repeat(chars),
+            parameters: Value::Null,
+            requires_confirmation: false,
+            risk: String::new(),
+            timeout_ms: 1000,
+            cooldown_ms: 0,
+            max_per_goal: 0,
+            source: crate::tools::Source::Kernel,
+        }
+    }
+
+    fn catalog(tools: Vec<ToolSpec>) -> Catalog {
+        Catalog {
+            tools,
+            allowed_actions: Vec::new(),
+            tools_file_set: false,
+        }
+    }
+
+    #[test]
+    fn a_big_tool_is_declared_only_when_it_is_among_the_nearest() {
+        let mut tools = vec![tool("near_big", 2000)];
+        tools.extend((0..6).map(|i| tool(&format!("small_{i}"), 100)));
+        tools.push(tool("far_big", 2000));
+        let chosen = catalog(tools.clone());
+        tools.push(tool("not_chosen", 100));
+        let (open, closed) = split(chosen, &catalog(tools));
+        assert!(open.get("near_big").is_some());
+        assert_eq!(closed, ["far_big", "not_chosen"]);
+    }
+
+    #[test]
+    fn the_start_leaves_room_for_opening() {
+        let tools: Vec<_> = (0..100).map(|i| tool(&format!("t_{i}"), 10)).collect();
+        let (open, closed) = split(catalog(tools.clone()), &catalog(tools));
+        assert_eq!(open.tools.len(), START_MAX);
+        assert_eq!(open.tools.len() + closed.len(), 100);
+        assert_eq!(open.tools[0].name, "t_0", "the nearest stay");
+    }
+
+    #[test]
+    fn names_come_as_a_list_or_as_text() {
+        assert_eq!(names_of(&json!({"names": ["a", "b"]})), ["a", "b"]);
+        assert_eq!(names_of(&json!({"names": "a, b"})), ["a", "b"]);
+        assert!(names_of(&json!({})).is_empty());
+    }
+}

@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -635,6 +635,36 @@
       }
     },
     {
+      "name": "goal_prepare",
+      "description": "A goal is about to come (the person has started to speak): opens the connection to the model ahead of it. Best-effort, starts nothing.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "AI profile to get ready for. Default: the configured one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "took_ms": {
+            "type": "integer",
+            "description": "How long the connection took."
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      }
+    },
+    {
       "name": "goal_cancel",
       "description": "Stop a running goal by id or by the cancel_key given to goal_start. The goal ends as cancelled and its chat turn is recorded as cancelled; an in-flight tool call finishes on its plugin but its result is discarded. Cancelling nothing is not an error (cancelled:false).",
       "risk": "low",
@@ -827,6 +857,10 @@
         ],
         "default": "on",
         "description": "Narrow the tool catalog to tools relevant to the goal before each LLM call. off/false/0/no disables."
+      },
+      "AGENT_PLUGIN_TOOL_OPEN": {
+        "type": "string",
+        "description": "on = tools not picked for a goal, and big ones, are sent by name only and the model opens those it needs with tool_open (default off)."
       },
       "AGENT_PLUGIN_EMBEDDING_FILTER": {
         "type": "string",

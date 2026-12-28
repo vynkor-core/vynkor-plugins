@@ -569,7 +569,7 @@ fn default_plugin_prompt(group: &str) -> Option<String> {
 /// stays reachable. A count-only overview (tried 2026-10-27, ~1.2k tokens a
 /// step saved) made the model invent names from group labels instead
 /// ("system_info", "system.df" for sys_info).
-fn catalog_groups_overview(catalog: &Catalog) -> String {
+pub(crate) fn catalog_groups_overview(catalog: &Catalog) -> String {
     use std::collections::BTreeMap;
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for tool in &catalog.tools {
@@ -1081,21 +1081,8 @@ pub fn degraded_tool_catalog_block(filtered: &Catalog) -> String {
     )
 }
 
-/// One `chat_completion` round-trip over the current transcript. When
-/// `tools` is non-empty it rides along as ai's native `tools` param; the
-/// reply carries both the assistant text and any native tool invocations.
-pub async fn chat(
-    rpc: &Rpc,
-    plan: &LlmPlan,
-    transcript: &[Turn],
-    tools: &[Value],
-    tag: &CallTag<'_>,
-) -> Result<ChatOutcome, String> {
-    let messages = if tools.is_empty() {
-        text_replay(transcript)
-    } else {
-        json!(transcript)
-    };
+/// The params that say which model answers: a profile, or an explicit one.
+fn plan_target(plan: &LlmPlan) -> Result<serde_json::Map<String, Value>, String> {
     let mut params = serde_json::Map::new();
 
     if plan.agent_id.is_empty() {
@@ -1116,6 +1103,31 @@ pub async fn chat(
     } else {
         params.insert("agent_id".into(), json!(plan.agent_id));
     }
+    Ok(params)
+}
+
+/// Have `ai` open the connection this plan's next call will use.
+pub async fn warm_connection(rpc: &Rpc, plan: &LlmPlan) -> Result<Value, String> {
+    rpc.call("connection_warm", Value::Object(plan_target(plan)?), 6_000)
+        .await
+}
+
+/// One `chat_completion` round-trip over the current transcript. When
+/// `tools` is non-empty it rides along as ai's native `tools` param; the
+/// reply carries both the assistant text and any native tool invocations.
+pub async fn chat(
+    rpc: &Rpc,
+    plan: &LlmPlan,
+    transcript: &[Turn],
+    tools: &[Value],
+    tag: &CallTag<'_>,
+) -> Result<ChatOutcome, String> {
+    let messages = if tools.is_empty() {
+        text_replay(transcript)
+    } else {
+        json!(transcript)
+    };
+    let mut params = plan_target(plan)?;
     params.insert("messages".into(), messages);
     if !tools.is_empty() {
         params.insert("tools".into(), Value::Array(tools.to_vec()));

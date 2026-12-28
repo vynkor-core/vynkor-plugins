@@ -3234,3 +3234,129 @@ async fn recall_off_makes_no_recall_call() {
     assert!(shim.chats_calls("chat_recall").await.is_empty());
     assert_eq!(goal_message(&shim.ai_requests().await[0]), "weather?");
 }
+
+/// Scoped `AGENT_PLUGIN_TOOL_OPEN=on`.
+struct ToolOpenGuard;
+
+impl ToolOpenGuard {
+    fn enable() -> Self {
+        std::env::set_var("AGENT_PLUGIN_TOOL_OPEN", "on");
+        Self
+    }
+}
+
+impl Drop for ToolOpenGuard {
+    fn drop(&mut self) {
+        std::env::remove_var("AGENT_PLUGIN_TOOL_OPEN");
+    }
+}
+
+fn native_call(id: &str, name: &str, args: Value) -> Value {
+    serde_json::json!({"content": "", "tool_calls": [
+        {"id": id, "name": name, "arguments_json": args.to_string()}
+    ]})
+}
+
+fn sent_tools(req: &Value) -> Vec<String> {
+    req["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_closed_tool_is_named_opened_and_then_called() {
+    let shim = start_plugin(Config::default()).await;
+    let _emb = EmbedFilterGuard::enable();
+    let _open = ToolOpenGuard::enable();
+    shim.embed_model("m1").await;
+    seed_tool_hits(&shim).await;
+    shim.push_ai_reply_value(native_call(
+        "c1",
+        "tool_open",
+        serde_json::json!({"names": ["ping_a", "nonsense"]}),
+    ))
+    .await;
+    shim.push_ai_reply_value(native_call("c2", "ping_a", serde_json::json!({})))
+        .await;
+    shim.push_ai_reply("done").await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "which OS"}))
+        .await
+        .unwrap();
+    assert_eq!(res["status"], "completed", "{res}");
+    let asked = shim.ai_requests().await;
+    let first = sent_tools(&asked[0]);
+    assert!(first.contains(&"tool_open".to_string()), "{first:?}");
+    assert!(!first.contains(&"ping_a".to_string()), "{first:?}");
+    let told = goal_message(&asked[0]);
+    assert!(told.contains("ping_a") && told.contains("ping_b"), "{told}");
+    assert!(
+        !told.contains("notify_send"),
+        "declared ones are not repeated: {told}"
+    );
+    let second = sent_tools(&asked[1]);
+    assert_eq!(second.len(), first.len() + 1);
+    assert_eq!(
+        second.last().unwrap(),
+        "ping_a",
+        "what was sent keeps its place"
+    );
+    let answer = goal_message(&asked[1]);
+    assert!(answer.contains("Ready, call them now: ping_a"), "{answer}");
+    assert!(answer.contains("No such tool: nonsense"), "{answer}");
+    let done = shim.dispatched().await;
+    assert_eq!(done.iter().filter(|(a, _)| a == "ping_a").count(), 1);
+    assert!(done.iter().all(|(a, _)| a != "tool_open"));
+}
+
+#[tokio::test]
+async fn calling_a_closed_tool_opens_it_instead_of_running_it_blind() {
+    let shim = start_plugin(Config::default()).await;
+    let _emb = EmbedFilterGuard::enable();
+    let _open = ToolOpenGuard::enable();
+    shim.embed_model("m1").await;
+    seed_tool_hits(&shim).await;
+    shim.push_ai_reply_value(native_call("c1", "ping_b", serde_json::json!({"x": 1})))
+        .await;
+    shim.push_ai_reply("done").await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "which OS"}))
+        .await
+        .unwrap();
+    assert_eq!(res["status"], "completed", "{res}");
+    let asked = shim.ai_requests().await;
+    assert!(sent_tools(&asked[1]).contains(&"ping_b".to_string()));
+    assert!(goal_message(&asked[1]).contains("nothing has been done"));
+    assert!(shim.dispatched().await.iter().all(|(a, _)| a != "ping_b"));
+}
+
+#[tokio::test]
+async fn nothing_is_closed_unless_asked_for() {
+    let shim = start_plugin(Config::default()).await;
+    let _emb = EmbedFilterGuard::enable();
+    shim.embed_model("m1").await;
+    seed_tool_hits(&shim).await;
+    shim.push_ai_reply("ok").await;
+    shim.call("goal_start", serde_json::json!({"goal": "which OS"}))
+        .await
+        .unwrap();
+    let asked = shim.ai_requests().await;
+    assert!(!sent_tools(&asked[0]).contains(&"tool_open".to_string()));
+    assert!(!goal_message(&asked[0]).contains("Closed tools"));
+}
+
+#[tokio::test]
+async fn getting_ready_opens_the_connection_and_starts_no_goal() {
+    let shim = start_plugin(Config::default()).await;
+    shim.call("goal_prepare", serde_json::json!({"agent_id": "fast"}))
+        .await
+        .unwrap();
+    let done = shim.dispatched().await;
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].0, "connection_warm");
+    assert_eq!(done[0].1, serde_json::json!({"agent_id": "fast"}));
+    assert!(shim.ai_requests().await.is_empty());
+}
