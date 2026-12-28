@@ -34,14 +34,14 @@ The first successful article fetch establishes a baseline. Its `new` result coun
 
 On successful checks the reader keeps unread articles first, newest first within each read state. Lowering the cap permanently removes older articles on the next successful check. Deduplication uses links within each feed, including the previous response to avoid reimporting evicted items.
 
-The database stores `feed:<id>`, `article:<id>` and a per-feed `index:<id>`. Older documents load with defaults. The index is built on refresh.
+The database stores `feed:<id>`, `article:<id>`, `seen:<feed>:<link>` for every link already stored, and a per-feed `index:<id>`. Older documents load with defaults. The index and the `seen` rows are built on refresh.
 
 ## Config
 
 | Env | Default | Meaning |
 |---|---|---|
 | `RSS_PLUGIN_REFRESH_MINUTES` | `60` | Periodic checks, 0 disables them, positive values below 10 become 10 |
-| `RSS_PLUGIN_KEEP_PER_FEED` | `500` | Maximum articles per subscription, minimum 1 |
+| `RSS_PLUGIN_KEEP_PER_FEED` | unset, every article is kept | Maximum articles per subscription; the read and the oldest go first |
 | `RSS_PLUGIN_DB_TIMEOUT_MS` | `5000` | `database` IPC timeout |
 | `RSS_PLUGIN_FETCH_TIMEOUT_MS` | `10000` | `network` HTTP timeout for discovery and background checks |
 

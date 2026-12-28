@@ -234,7 +234,7 @@
         "anyOf": [{"const": 0}, {"minimum": 10}],
         "description": "Refresh interval in minutes. Zero disables periodic refresh."
       },
-      "RSS_PLUGIN_KEEP_PER_FEED": {"type": "integer", "minimum": 1, "default": 500, "description": "Maximum articles per feed, keeping unread articles first."}
+      "RSS_PLUGIN_KEEP_PER_FEED": {"type": "integer", "minimum": 1, "description": "Maximum articles per feed, keeping unread articles first. Empty keeps every article."}
     },
     "additionalProperties": true
   }

@@ -14,7 +14,8 @@ use tokio::sync::{mpsc, oneshot};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub refresh_minutes: u32,
-    pub keep: usize,
+    /// articles kept per feed; `None` keeps every one
+    pub keep: Option<usize>,
     pub db_timeout_ms: u32,
     pub fetch_timeout_ms: u32,
 }
@@ -22,7 +23,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             refresh_minutes: 60,
-            keep: 500,
+            keep: None,
             db_timeout_ms: 5000,
             fetch_timeout_ms: 10000,
         }
@@ -50,8 +51,7 @@ impl Config {
             keep: std::env::var("RSS_PLUGIN_KEEP_PER_FEED")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(500),
+                .filter(|n| *n > 0),
             db_timeout_ms,
             fetch_timeout_ms,
         }
@@ -240,6 +240,7 @@ async fn dispatch(
                     db.call("db_delete", json!({"key": format!("article:{}", a.id)}))
                         .await?;
                 }
+                refresh::forget_seen(&db, &id).await?;
             }
             ok(
                 json!({"removed": removed}),

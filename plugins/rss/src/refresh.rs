@@ -74,7 +74,7 @@ pub async fn fetch_feed(
     db: &Db,
     feed: &Feed,
     timeout: u32,
-    keep: usize,
+    keep: Option<usize>,
 ) -> Result<(usize, usize), String> {
     let page = web::get(rpc, feed, timeout).await;
     let _guard = rpc.writes.lock().await;
@@ -140,8 +140,11 @@ pub async fn merge(
     f: &Feed,
     items: Vec<Article>,
     unchanged: bool,
-    keep: usize,
+    keep: Option<usize>,
 ) -> Result<usize, String> {
+    let Some(keep) = keep else {
+        return merge_all(db, f, items).await;
+    };
     let key = format!("index:{}", f.id);
     let v = db.call("db_get", json!({"key":key})).await?;
     let index = serde_json::from_value::<Index>(v["value"].clone()).ok();
@@ -201,6 +204,79 @@ pub async fn merge(
     db.call("db_set", json!({"key":key,"value":Index{keys,links}}))
         .await?;
     Ok(count)
+}
+
+/// Without a limit every link ever stored has a row of its own,
+/// `seen:<feed>:<link>`. One list of them would outgrow the largest value
+/// `database` accepts, and a check would read the whole archive each time.
+/// The feed's index is then only the mark that these rows are complete.
+async fn merge_all(db: &Db, f: &Feed, items: Vec<Article>) -> Result<usize, String> {
+    let items: Vec<_> = items.into_iter().filter(|a| !a.link.is_empty()).collect();
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let index = format!("index:{}", f.id);
+    let v = db.call("db_get", json!({"key":index})).await?;
+    if v["value"]["all"] != true {
+        // Archives of older versions, or of a time with a limit.
+        let mut links = serde_json::from_value::<Index>(v["value"].clone())
+            .map(|i| i.links)
+            .unwrap_or_default();
+        if !f.pending {
+            let stored = db.list_articles().await?;
+            links.extend(
+                stored
+                    .into_iter()
+                    .filter(|a| a.feed_id == f.id)
+                    .map(|a| a.link),
+            );
+        }
+        for link in &links {
+            mark_seen(db, &f.id, link).await?;
+        }
+        db.call("db_set", json!({"key":index,"value":{"all":true}}))
+            .await?;
+    }
+    let mut count = 0;
+    for items in items.chunks(250) {
+        let keys: Vec<_> = items.iter().map(|a| seen_key(&f.id, &a.link)).collect();
+        let v = db.call("db_batch_get", json!({"keys":keys})).await?;
+        let known = v["values"]
+            .as_object()
+            .ok_or("ERR_RSS_DATABASE check database availability and retry")?;
+        let mut added = HashSet::new();
+        for (a, key) in items.iter().zip(&keys) {
+            if known.get(key).is_some_and(|v| !v.is_null()) || !added.insert(key) {
+                continue;
+            }
+            let mut a = a.clone();
+            a.id = db.next_id(store::NEXT_ARTICLE_ID).await?.to_string();
+            db.put_article(&a).await?;
+            mark_seen(db, &f.id, &a.link).await?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn seen_key(feed: &str, link: &str) -> String {
+    format!("seen:{feed}:{link}")
+}
+
+async fn mark_seen(db: &Db, feed: &str, link: &str) -> Result<(), String> {
+    db.call("db_set", json!({"key":seen_key(feed, link),"value":1}))
+        .await
+        .map(drop)
+}
+
+pub async fn forget_seen(db: &Db, feed: &str) -> Result<(), String> {
+    let v = db
+        .call("db_keys", json!({"prefix":seen_key(feed, "")}))
+        .await?;
+    for key in v["keys"].as_array().into_iter().flatten() {
+        db.call("db_delete", json!({"key":key})).await?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -281,7 +281,7 @@ mod tests {
             calls
         });
         let cfg = Config {
-            keep: 2,
+            keep: Some(2),
             ..Default::default()
         };
         let start = std::time::Instant::now();
@@ -346,6 +346,91 @@ mod tests {
         );
         drop(rpc);
         assert_eq!(worker.await.unwrap(), 5);
+    }
+    #[tokio::test]
+    async fn every_article_is_kept_unless_a_limit_is_set() {
+        use serde_json::json;
+        let (tx, mut rx) = mpsc::channel::<RpcCall>(16);
+        let rpc = Rpc::new(tx);
+        // the articles the site shows now, and what the plugin asked the database
+        let shown = Arc::new(std::sync::Mutex::new(0..0));
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (site, log) = (shown.clone(), asked.clone());
+        tokio::spawn(async move {
+            let mut db = FakeDb::default();
+            while let Some(call) = rx.recv().await {
+                let p: Value = serde_json::from_slice(&call.params_json).unwrap();
+                log.lock()
+                    .unwrap()
+                    .push(format!("{} {}", call.action, p["prefix"]));
+                let result = if call.action == "http_request" {
+                    let items: String = site
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .map(|n| format!("<item><link>https://x/{n}</link></item>"))
+                        .collect();
+                    Ok(
+                        json!({"status":200,"body":format!("<rss version='2.0'><channel><title>N</title>{items}</channel></rss>")}),
+                    )
+                } else if call.action == "test_dump" {
+                    Ok(json!(db.kv.keys().collect::<Vec<_>>()))
+                } else {
+                    db.handle(&call.action, p)
+                };
+                call.reply.send(result).unwrap();
+            }
+        });
+        let all = Config::default();
+        assert_eq!(all.keep, None);
+        let two = Config {
+            keep: Some(2),
+            ..Default::default()
+        };
+        let run = |cfg: &Config, action: &'static str, params: Value| {
+            let (rpc, cfg) = (rpc.clone(), cfg.clone());
+            async move {
+                let p = params.to_string();
+                let start = std::time::Instant::now();
+                let r = handle_action(rpc, &cfg, action, p.as_bytes(), start).await;
+                serde_json::from_slice::<Value>(&r.unwrap().data).unwrap()
+            }
+        };
+        let id = json!({"id":"1"});
+        *shown.lock().unwrap() = 0..600;
+        run(&all, "rss_add", json!({"url":"https://x/feed"})).await;
+        *shown.lock().unwrap() = 590..1200;
+        assert_eq!(run(&all, "rss_fetch", id.clone()).await["new"], 600);
+        assert_eq!(
+            run(&all, "rss_articles", json!({"limit":1})).await["total"],
+            1200
+        );
+
+        // a check does not read the archive, and an old article that comes
+        // back to the feed is not new
+        asked.lock().unwrap().clear();
+        *shown.lock().unwrap() = 3..6;
+        assert_eq!(run(&all, "rss_fetch", id.clone()).await["new"], 0);
+        let calls = asked.lock().unwrap().join("\n");
+        assert!(!calls.contains("article:"), "{calls}");
+
+        // a limit prunes, and taking it away again loses and repeats nothing
+        *shown.lock().unwrap() = 1200..1203;
+        run(&two, "rss_fetch", id.clone()).await;
+        let total = |v: Value| v["total"].as_u64().unwrap();
+        assert_eq!(total(run(&two, "rss_articles", json!({})).await), 2);
+        assert_eq!(run(&all, "rss_fetch", id.clone()).await["new"], 0);
+        *shown.lock().unwrap() = 1200..1210;
+        assert_eq!(run(&all, "rss_fetch", id.clone()).await["new"], 7);
+        assert_eq!(total(run(&all, "rss_articles", json!({})).await), 9);
+
+        run(&all, "rss_remove", id).await;
+        let left = rpc.call("test_dump", json!({}), 1000).await.unwrap();
+        let left = left.to_string();
+        assert!(
+            !left.contains("seen:") && !left.contains("article:"),
+            "{left}"
+        );
     }
     #[tokio::test]
     async fn import_is_checked_even_when_periodic_refresh_is_off() {
