@@ -211,6 +211,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                     "stream_id": h.stream_id,
                     "name": h.name,
                     "at_ms": h.at_ms,
+                    "end_ms": h.end_ms,
                 });
                 publish(&mut client, listen::spot::NAME_EVENT_TYPE, &payload).await;
                 continue;

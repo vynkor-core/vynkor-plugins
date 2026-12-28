@@ -10,9 +10,10 @@
 //! - audio is dropped as soon as it is searched, and the event carries only
 //!   which name was heard, never what else was said.
 //!
-//! Event (namespaced `plugin.<id>.`): `stt_name_heard {stream_id, name, at_ms}`:
+//! Event (namespaced `plugin.<id>.`): `stt_name_heard {stream_id, name, at_ms, end_ms}`:
 //! `name` is the caller's own id for it, `at_ms` how much audio of the stream
-//! was searched by then. The name itself ended 0.2 to 0.4 s before that.
+//! was searched by then, `end_ms` where in it the name ended: up to a second
+//! earlier, so what was said since is the start of the request.
 //!
 //! The model is a streaming transducer in `STT_PLUGIN_NAMES_MODEL_DIR`
 //! (`encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx`, `tokens.txt`). Any word
@@ -37,6 +38,9 @@ const SCORE: f32 = 2.0;
 /// about twice as often. The English model was made for this search and needs neither.
 const RUSSIAN_PATHS: i32 = 16;
 const RUSSIAN_SCORE: f32 = 1.5;
+/// The engine tells when it wrote the last sound of a name; the request may start this much
+/// later. With more its first letters are lost, with less the name's last ones are kept.
+const LAST_SOUND_MS: u64 = 40;
 /// One saying of a name is one event.
 const REFRACTORY_MS: u64 = 1_500;
 pub const MAX_NAMES: usize = 16;
@@ -317,6 +321,8 @@ pub struct Heard {
     pub stream_id: u32,
     pub name: String,
     pub at_ms: u64,
+    /// Where in the stream the name ended; what comes after it is the request.
+    pub end_ms: u64,
 }
 
 struct Running {
@@ -349,9 +355,11 @@ pub fn start(
     std::thread::Builder::new()
         .name("names".into())
         .spawn(move || {
-            let stream = engine.spotter.create_stream_with_keywords(&list);
+            let mut stream = engine.spotter.create_stream_with_keywords(&list);
             let mut at_ms = 0u64;
             let mut quiet_until = 0u64;
+            // where the engine's own clock started: it counts from the start of a stream
+            let mut since = 0u64;
             while let Ok(samples) = rx.recv() {
                 at_ms += samples.len() as u64 * 1000 / u64::from(rate_hz);
                 stream.accept_waveform(rate_hz as i32, &samples);
@@ -364,7 +372,11 @@ pub fn start(
                     else {
                         continue;
                     };
-                    engine.spotter.reset(&stream);
+                    let last = r.timestamps.last().copied().unwrap_or(0.0).max(0.0);
+                    let end_ms = (since + (last * 1000.0) as u64 + LAST_SOUND_MS).min(at_ms);
+                    // a new stream and not a reset, which leaves the clock unclear
+                    stream = engine.spotter.create_stream_with_keywords(&list);
+                    since = at_ms;
                     let name = r.keyword.trim_start_matches('@').parse::<usize>();
                     let Some(name) = name.ok().and_then(|i| ids.get(i)) else {
                         continue;
@@ -377,6 +389,7 @@ pub fn start(
                         stream_id,
                         name: name.clone(),
                         at_ms,
+                        end_ms,
                     };
                     if heard.send(event).is_err() {
                         return;
@@ -540,6 +553,10 @@ mod tests {
         assert!(stop(77));
         let mut heard = Vec::new();
         while let Some(h) = rx.blocking_recv() {
+            println!(
+                "{} ended at {} ms, found at {} ms",
+                h.name, h.end_ms, h.at_ms
+            );
             heard.push(h.name);
         }
         assert_eq!(heard.join(","), std::env::var("NAMES_WANT").unwrap());
