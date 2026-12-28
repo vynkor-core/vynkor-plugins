@@ -3291,12 +3291,8 @@ async fn a_closed_tool_is_named_opened_and_then_called() {
     let first = sent_tools(&asked[0]);
     assert!(first.contains(&"tool_open".to_string()), "{first:?}");
     assert!(!first.contains(&"ping_a".to_string()), "{first:?}");
-    let told = goal_message(&asked[0]);
+    let told = asked[0]["messages"][0]["content"].as_str().unwrap();
     assert!(told.contains("ping_a") && told.contains("ping_b"), "{told}");
-    assert!(
-        !told.contains("notify_send"),
-        "declared ones are not repeated: {told}"
-    );
     let second = sent_tools(&asked[1]);
     assert_eq!(second.len(), first.len() + 1);
     assert_eq!(
@@ -3345,7 +3341,9 @@ async fn nothing_is_closed_unless_asked_for() {
         .unwrap();
     let asked = shim.ai_requests().await;
     assert!(!sent_tools(&asked[0]).contains(&"tool_open".to_string()));
-    assert!(!goal_message(&asked[0]).contains("Closed tools"));
+    assert!(!asked[0]["messages"]
+        .to_string()
+        .contains("All tools by name"));
 }
 
 #[tokio::test]

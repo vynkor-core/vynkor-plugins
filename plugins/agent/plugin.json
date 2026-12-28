@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -857,6 +857,10 @@
         ],
         "default": "on",
         "description": "Narrow the tool catalog to tools relevant to the goal before each LLM call. off/false/0/no disables."
+      },
+      "AGENT_PLUGIN_CORE_TOOLS": {
+        "type": "string",
+        "description": "With AGENT_PLUGIN_TOOL_OPEN: comma-separated tools every goal gets in full, sent first so that the provider caches them."
       },
       "AGENT_PLUGIN_TOOL_OPEN": {
         "type": "string",

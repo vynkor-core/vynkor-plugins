@@ -5,6 +5,11 @@
 //! the very nearest, go as a list of names. `tool_open` declares the ones the
 //! model asks for from the next step on, so a tool the filter missed is one
 //! step away instead of out of reach.
+//!
+//! Providers cache a request by its unchanged beginning, so what does not
+//! depend on the goal goes first: every tool's name in the system message, then
+//! the tools of `AGENT_PLUGIN_CORE_TOOLS` in the operator's order and `tool_open`.
+//! Only the tools picked for the goal come after.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +22,8 @@ use crate::tools::{Catalog, ToolSpec};
 
 pub const TOOL_OPEN: &str = "tool_open";
 const ENV: &str = "AGENT_PLUGIN_TOOL_OPEN";
+/// Tools every goal gets in full, comma-separated: the ones used most.
+const CORE_ENV: &str = "AGENT_PLUGIN_CORE_TOOLS";
 
 /// Declared at the start; the rest up to [`MAX_NATIVE_TOOLS`] is for opening.
 const START_MAX: usize = 48;
@@ -37,19 +44,27 @@ pub fn enabled() -> bool {
     })
 }
 
+pub fn core() -> Vec<String> {
+    names_of(&json!({"names": std::env::var(CORE_ENV).unwrap_or_default()}))
+}
+
 fn size(t: &ToolSpec) -> usize {
     t.name.len() + t.description.chars().count() + llm::native_schema(t).to_string().chars().count()
 }
 
-/// Split the chosen tools (nearest first) into the ones declared in full and
-/// the names of everything else the operator allows.
-pub fn split(chosen: Catalog, all: &Catalog) -> (Catalog, Vec<String>) {
+/// Split the chosen tools (nearest first) into the ones declared in full, the
+/// `core` ones ahead, and the names of everything else the operator allows.
+pub fn split(chosen: Catalog, all: &Catalog, core: &[String]) -> (Catalog, Vec<String>) {
     let mut open = chosen;
     let mut place = 0;
     open.tools.retain(|t| {
         place += 1;
         place <= BIG_NEAREST || size(t) < BIG_CHARS
     });
+    open.tools.retain(|t| !core.contains(&t.name));
+    let mut tools: Vec<ToolSpec> = core.iter().filter_map(|n| all.get(n)).cloned().collect();
+    tools.append(&mut open.tools);
+    open.tools = tools;
     open.tools.truncate(START_MAX);
     let closed = all
         .tools
@@ -77,24 +92,29 @@ pub fn spec() -> Value {
     })
 }
 
-/// What the model is told about the closed ones.
-pub fn note(all: &Catalog, closed: &[String]) -> String {
-    let listed = Catalog {
-        tools: all
-            .tools
-            .iter()
-            .filter(|t| closed.contains(&t.name))
-            .cloned()
-            .collect(),
-        allowed_actions: Vec::new(),
-        tools_file_set: false,
+/// `tools` in the order they are sent: the core ones, `tool_open`, the rest.
+pub fn arrange(mut tools: Vec<Value>, core: &[String]) -> Vec<Value> {
+    let place = |t: &Value| {
+        let name = t["name"].as_str().unwrap_or_default();
+        core.iter().position(|c| c == name).unwrap_or(core.len())
     };
+    // stable: the rest keep the order they came in
+    tools.sort_by_key(place);
+    let after = tools.iter().filter(|t| place(t) < core.len()).count();
+    tools.insert(after, spec());
+    tools
+}
+
+/// What the model is told about the tools it has no parameters of. The same
+/// for every goal: it names all of them, declared or not.
+pub fn note(all: &Catalog) -> String {
     format!(
-        "Closed tools, by name only ([group] labels are not names):\n{}\n\
-         When no declared tool does what is asked, call {TOOL_OPEN} with the names you need \
-         from this list, then call them. Do it at once, without telling the user, and never say \
-         something is impossible while a tool for it is in this list.",
-        llm::catalog_groups_overview(&listed)
+        "All tools by name ([group] labels are not names):\n{}\n\
+         Only some of them are declared with their parameters. When none of the declared tools \
+         does what is asked, call {TOOL_OPEN} with the names you need from this list, then call \
+         them. Do it at once, without telling the user, and never say something is impossible \
+         while a tool for it is in this list.",
+        llm::catalog_groups_overview(all)
     )
 }
 
@@ -207,7 +227,7 @@ mod tests {
         tools.push(tool("far_big", 2000));
         let chosen = catalog(tools.clone());
         tools.push(tool("not_chosen", 100));
-        let (open, closed) = split(chosen, &catalog(tools));
+        let (open, closed) = split(chosen, &catalog(tools), &[]);
         assert!(open.get("near_big").is_some());
         assert_eq!(closed, ["far_big", "not_chosen"]);
     }
@@ -215,10 +235,27 @@ mod tests {
     #[test]
     fn the_start_leaves_room_for_opening() {
         let tools: Vec<_> = (0..100).map(|i| tool(&format!("t_{i}"), 10)).collect();
-        let (open, closed) = split(catalog(tools.clone()), &catalog(tools));
+        let (open, closed) = split(catalog(tools.clone()), &catalog(tools), &[]);
         assert_eq!(open.tools.len(), START_MAX);
         assert_eq!(open.tools.len() + closed.len(), 100);
         assert_eq!(open.tools[0].name, "t_0", "the nearest stay");
+    }
+
+    #[test]
+    fn what_does_not_depend_on_the_goal_goes_first() {
+        let all = catalog(["a", "b", "c", "d", "e"].map(|n| tool(n, 2000)).to_vec());
+        let core = ["d".to_string(), "gone".to_string(), "b".to_string()];
+        let names = |picked: &[&str]| {
+            let chosen = catalog(picked.iter().map(|n| all.get(n).unwrap().clone()).collect());
+            let (open, closed) = split(chosen, &all, &core);
+            assert_eq!(open.tools.len() + closed.len(), 5);
+            arrange(llm::catalog_tools_param(&open), &core)
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["a", "b"]), ["d", "b", TOOL_OPEN, "a"]);
+        assert_eq!(names(&["e", "c"]), ["d", "b", TOOL_OPEN, "c", "e"]);
     }
 
     #[test]

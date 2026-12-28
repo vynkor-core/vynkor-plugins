@@ -761,7 +761,7 @@ pub async fn run(
             effective_catalog(rpc, operator_catalog, &doc.goal, &hint, query.as_ref()).await,
         );
         if !pilot && tool_shelf::enabled() && llm::want_native_tools(&filtered, false) {
-            (filtered, closed) = tool_shelf::split(filtered, operator_catalog);
+            (filtered, closed) = tool_shelf::split(filtered, operator_catalog, &tool_shelf::core());
         }
         if doc.device_tools.is_empty() {
             filtered
@@ -794,7 +794,7 @@ pub async fn run(
             doc.native_tools = Some(if native_seed {
                 let mut tools = llm::catalog_tools_param(llm_catalog);
                 if !closed.is_empty() {
-                    tools.push(tool_shelf::spec());
+                    tools = tool_shelf::arrange(tools, &tool_shelf::core());
                 }
                 tools
             } else {
@@ -827,12 +827,10 @@ pub async fn run(
             );
             llm::wear(&mut doc.transcript, doc.persona.as_ref());
             if native_seed && !closed.is_empty() {
-                if let Some(goal_turn) = doc.transcript.last_mut() {
-                    goal_turn.content = format!(
-                        "{}\n\n{}",
-                        tool_shelf::note(operator_catalog, &closed),
-                        goal_turn.content
-                    );
+                // the same for every goal, so with the part that is cached
+                if let Some(head) = doc.transcript.first_mut() {
+                    head.content.push_str("\n\n");
+                    head.content.push_str(&tool_shelf::note(operator_catalog));
                 }
             }
             if pilot || llm::cache_first() {
