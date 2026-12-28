@@ -1,4 +1,5 @@
 //! All HTTP goes through network. Never echo provider bodies or RPC errors.
+use crate::known::Known;
 use crate::provider::{
     brave::BraveProvider, searxng::SearxngProvider, tavily::TavilyProvider, HttpRequestJson,
     Provider, SearchResponse,
@@ -10,14 +11,19 @@ use vynkor_sdk::VynkorClient;
 
 pub async fn handle(
     client: &mut VynkorClient,
+    known: &mut Known,
+    caller: &str,
     action: &str,
     input: &[u8],
 ) -> Result<Vec<u8>, String> {
     let result = match action {
         "web_search" => handle_web_search(client, input).await,
-        "web_read" => crate::page::read(client, input).await,
+        "web_read" => crate::page::read(client, known, caller, input).await,
         _ => crate::wiki::handle(client, action, input).await,
     };
+    if let Ok(answer) = &result {
+        known.learn(answer);
+    }
     result.map_err(|e| {
         if e.starts_with("ERR_SEARCH_") {
             e

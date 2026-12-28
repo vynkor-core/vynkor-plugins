@@ -29,6 +29,9 @@ plugins:
       # (or any other loopback-only LLM gateway) — loopback is blocked by
       # the built-in ranges otherwise.
       # - NETWORK_PLUGIN_ALLOWED_HOSTS=10.0.5.10,internal-api.corp,localhost,127.0.0.1
+      # Optional: plugins that may read public pages although the list above is
+      # set (GET and HEAD without a body; private addresses stay closed).
+      # - NETWORK_PLUGIN_PUBLIC_CALLERS=search
       # Optional: trust an extra CA (PEM, one or more certs concatenated)
       # for internal APIs signed by a private CA.
       # - NETWORK_PLUGIN_CA_BUNDLE_PATH=/etc/network-plugin/ca-bundle.pem

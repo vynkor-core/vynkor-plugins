@@ -115,6 +115,14 @@ pub struct HttpRequestParams {
     pub max_redirects: usize,
 }
 
+impl HttpRequestParams {
+    pub fn has_body(&self) -> bool {
+        self.body.as_ref().is_some_and(|b| !b.is_empty())
+            || self.body_base64.is_some()
+            || self.multipart.is_some()
+    }
+}
+
 const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 
 /// Parse and validate `params_json` for the `http_request` action.

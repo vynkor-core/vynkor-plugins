@@ -89,9 +89,38 @@ pub const ALLOWLIST_ENV: &str = "NETWORK_PLUGIN_ALLOWED_HOSTS";
 pub struct Allowlist {
     ips: HashSet<IpAddr>,
     hosts: HashSet<String>,
+    /// public addresses are reachable too, see [`PUBLIC_CALLERS_ENV`]
+    public: bool,
+}
+
+/// Plugins that may read the public internet although an allowlist is set, by
+/// id: `search` opens the pages it found. Only `GET` and `HEAD` without a body;
+/// private addresses stay closed unless they are listed.
+pub const PUBLIC_CALLERS_ENV: &str = "NETWORK_PLUGIN_PUBLIC_CALLERS";
+
+pub fn public_callers(raw: &str) -> HashSet<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 impl Allowlist {
+    /// The same list, with every public address on top.
+    pub fn and_public(&self) -> Self {
+        Self {
+            public: true,
+            ..self.clone()
+        }
+    }
+
+    /// May an address `host` resolved to be reached.
+    pub fn permits(&self, host: &str, ip: &IpAddr) -> bool {
+        (!self.is_empty() && (self.allows_host(host) || self.allows_ip(ip)))
+            || ((self.is_empty() || self.public) && !is_blocked_ip(*ip))
+    }
+
     pub fn parse(raw: &str) -> Self {
         let mut ips = HashSet::new();
         let mut hosts = HashSet::new();
@@ -109,7 +138,11 @@ impl Allowlist {
                 }
             }
         }
-        Self { ips, hosts }
+        Self {
+            ips,
+            hosts,
+            public: false,
+        }
     }
 
     pub fn from_env() -> Self {
@@ -137,7 +170,7 @@ impl Allowlist {
 /// almost always a host missing from [`ALLOWLIST_ENV`], not a private
 /// address, so the message names the setting to change.
 pub fn denied_message(host: &str, allowlist: &Allowlist) -> String {
-    if allowlist.is_empty() {
+    if allowlist.is_empty() || allowlist.public {
         format!("all resolved IPs for {host} are blocked by SSRF policy")
     } else {
         format!("host {host} is not in {ALLOWLIST_ENV}; add it there to reach it")
@@ -176,13 +209,8 @@ pub fn check_literal_ip_host(
     if extra_blocklist.blocks_ip(&ip) {
         return Err(format!("host {host} is blocked by operator blocklist"));
     }
-    let allowed = if !allowlist.is_empty() {
-        allowlist.allows_ip(&ip)
-    } else {
-        !is_blocked_ip(ip)
-    };
-    if !allowed {
-        if allowlist.is_empty() {
+    if !allowlist.permits(host, &ip) {
+        if allowlist.is_empty() || allowlist.public {
             return Err(format!("IP {ip} is blocked by SSRF policy"));
         }
         return Err(denied_message(host, allowlist));
@@ -240,6 +268,24 @@ fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_public_caller_reaches_public_addresses_and_the_listed_ones() {
+        let listed = Allowlist::parse("10.0.0.5,nas.lan");
+        let wide = listed.and_public();
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert!(!listed.permits("example.org", &ip("8.8.8.8")));
+        assert!(wide.permits("example.org", &ip("8.8.8.8")));
+        assert!(wide.permits("nas.lan", &ip("192.168.1.9")));
+        for private in ["127.0.0.1", "192.168.1.1", "169.254.169.254", "::1"] {
+            assert!(!wide.permits("example.org", &ip(private)), "{private}");
+        }
+        let gate = |h: &str, al: &Allowlist| check_literal_ip_host(h, &Blocklist::default(), al);
+        assert!(gate("8.8.8.8", &wide).is_ok() && gate("8.8.8.8", &listed).is_err());
+        assert!(gate("10.0.0.5", &wide).is_ok() && gate("127.0.0.1", &wide).is_err());
+        assert!(gate("[::1]", &wide).is_err());
+        assert_eq!(public_callers(" search, ,rss").len(), 2);
+    }
 
     #[test]
     fn blocks_loopback() {

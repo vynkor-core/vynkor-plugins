@@ -11,6 +11,7 @@
 //! time — same model `network`, `ai`, `tts`, and `ping-pong-rs` already use.
 
 use search_plugin::handler;
+use search_plugin::known::Known;
 use vynkor_sdk::proto::{envelope, ActionResponse, ActionStatus, Envelope, PluginManifest, Pong};
 use vynkor_sdk::{VynkorClient, VynkorError};
 
@@ -48,6 +49,7 @@ fn unix_millis() -> u64 {
 
 async fn handle_action_request(
     client: &mut VynkorClient,
+    known: &mut Known,
     req: vynkor_sdk::proto::ActionRequest,
 ) -> Envelope {
     let reply = match req.action.as_str() {
@@ -61,7 +63,15 @@ async fn handle_action_request(
             error: String::new(),
         },
         "web_search" | "web_read" | "wiki_search" | "wiki_read" => {
-            match handler::handle(client, &req.action, &req.params_json).await {
+            match handler::handle(
+                client,
+                known,
+                &req.caller_plugin_id,
+                &req.action,
+                &req.params_json,
+            )
+            .await
+            {
                 Ok(data_json) => ActionResponse {
                     action_id: req.action_id,
                     status: ActionStatus::ActionOk as i32,
@@ -104,6 +114,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
     }
     println!("[{PLUGIN_ID}] registered with kernel");
 
+    let mut known = Known::default();
     loop {
         let env = match client.recv().await {
             Ok(env) => env,
@@ -127,7 +138,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                 let _ = client.ack_event(&event.event_id).await;
             }
             Some(envelope::Payload::ActionRequest(req)) => {
-                let resp = handle_action_request(&mut client, req).await;
+                let resp = handle_action_request(&mut client, &mut known, req).await;
                 let _ = client.send("kernel", resp).await;
             }
             _ => {
@@ -386,6 +397,7 @@ mod tests {
                 cmd = rx.recv() => {
                     match cmd {
                         Some(Cmd::Call { action, params, reply }) => {
+                    let caller = params["_caller"].as_str().unwrap_or("agent").to_string();
                             seq += 1;
                             let action_id = format!("t-{seq}");
                             pending.insert(action_id.clone(), reply);
@@ -397,7 +409,7 @@ mod tests {
                                         params_json: serde_json::to_vec(&params).unwrap(),
                                         timeout_ms: 0,
                                         streaming: false,
-                                        caller_plugin_id: "tester".into(),
+                                        caller_plugin_id: caller,
                                         target_plugin: String::new(),
                                     },
                                 )),
@@ -462,11 +474,31 @@ mod tests {
             {"status":200,"headers":{"Content-Type":"text/plain; charset=windows-1251"},"body_encoding":"base64","body":"z/Do4uXy"}
         ])).await;
         let out = shim
-            .call("web_read", json!({"url":"https://example.org/page"}))
+            .call(
+                "web_read",
+                json!({"url":"https://example.org/page","named_by_user":["example.org/page"]}),
+            )
             .await
             .unwrap();
         assert_eq!(out["text"], "Привет");
         assert_eq!(out["url"], "https://example.org/final");
+        let refused = shim
+            .call(
+                "web_read",
+                json!({"url":"https://example.org/page?q=secret"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("ERR_SEARCH_LINK"), "{refused}");
+        // only the agent speaks for the person
+        assert!(shim
+            .call(
+                "web_read",
+                json!({"url":"https://a.test/","named_by_user":["a.test"],"_caller":"other"}),
+            )
+            .await
+            .is_err());
+        assert_eq!(shim.http_requests().await.len(), 2);
         assert!(shim.secret_gets().await.is_empty());
         let wiki = start_plugin(
             json!({}),

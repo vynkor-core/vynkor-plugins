@@ -105,16 +105,7 @@ fn filter_allowed_addrs(
     allowlist: &Allowlist,
 ) -> Vec<std::net::SocketAddr> {
     addrs
-        .filter(|a| {
-            if extra_blocklist.blocks_ip(&a.ip()) {
-                return false;
-            }
-            if !allowlist.is_empty() {
-                allowlist.allows_host(host) || allowlist.allows_ip(&a.ip())
-            } else {
-                !ssrf::is_blocked_ip(a.ip())
-            }
-        })
+        .filter(|a| !extra_blocklist.blocks_ip(&a.ip()) && allowlist.permits(host, &a.ip()))
         .collect()
 }
 

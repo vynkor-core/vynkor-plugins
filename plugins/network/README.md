@@ -219,6 +219,12 @@ allowlist is an explicit statement that reaching that address, even a
 private one, is intended). `NETWORK_PLUGIN_EXTRA_BLOCKED_HOSTS` still
 applies on top as an override.
 
+`NETWORK_PLUGIN_PUBLIC_CALLERS` (comma-separated plugin ids, for example `search`) lets those
+plugins read public addresses outside the allowlist: `GET` and `HEAD` without a body, and
+`follow_redirects` stays inside the list. Private, loopback and metadata addresses stay
+closed, and `NETWORK_PLUGIN_EXTRA_BLOCKED_HOSTS` applies. The id is the one the kernel puts
+on the request, a plugin cannot use another's. Without an allowlist the setting changes nothing.
+
 ## TLS: custom CA bundle and client identity (mTLS)
 
 - `NETWORK_PLUGIN_CA_BUNDLE_PATH` — path to one or more PEM-encoded CA

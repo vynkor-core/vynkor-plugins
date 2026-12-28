@@ -1,4 +1,5 @@
 use crate::handler::{get, http_url};
+use crate::known::{Known, REFUSED};
 use encoding_rs::{Encoding, UTF_8};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -17,16 +18,35 @@ pub(crate) fn output(url: &str, title: &str, text: &str, mime: &str, max: usize)
     serde_json::json!({"url":url,"title":title,"text":&text[..end.unwrap_or(text.len())],"truncated":end.is_some(),"content_type":mime}).to_string().into_bytes()
 }
 
-pub async fn read(client: &mut VynkorClient, input: &[u8]) -> Result<Vec<u8>, String> {
+/// The plugin that passes on what the person said. It fills `named_by_user` in
+/// itself; from anybody else the field means nothing.
+const SPEAKS_FOR_THE_PERSON: &str = "agent";
+
+pub async fn read(
+    client: &mut VynkorClient,
+    known: &Known,
+    caller: &str,
+    input: &[u8],
+) -> Result<Vec<u8>, String> {
     #[derive(serde::Deserialize)]
     struct Params {
         url: String,
         max_chars: Option<usize>,
+        #[serde(default)]
+        named_by_user: Vec<String>,
     }
     let p: Params =
         serde_json::from_slice(input).map_err(|_| "provide url and optional integer max_chars")?;
     let max = limit(p.max_chars)?;
     let mut url = http_url(&p.url)?;
+    let named: &[String] = if caller == SPEAKS_FOR_THE_PERSON {
+        &p.named_by_user
+    } else {
+        &[]
+    };
+    if !known.may_open(url.as_str(), named) {
+        return Err(REFUSED.into());
+    }
     // Network does not report the effective URL when it follows redirects.
     for _ in 0..=10 {
         let resp = get(client, &url).await?;
