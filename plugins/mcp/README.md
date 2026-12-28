@@ -28,7 +28,7 @@ Enable the network and secrets plugins. Point MCP_PLUGIN_SERVERS_FILE at a priva
 }
 ```
 
-Use an absolute executable path or a program on PATH. Local servers run with the plugin's OS privileges in a separate process group. Only PATH, HOME, LANG and the configured variables are inherited. Choose programs and arguments as carefully as any executable you install. Keep credentials out of arguments, URLs, plain env and action inputs. Vault entries supply complete values including any Bearer prefix. Reconnect to pick up rotated credentials. HTTPS uses network's http_request with redirects and retries disabled.
+Use an absolute executable path or a program on PATH. Local servers run with the plugin's OS privileges in a separate process group. The store installs the plugin outside the sandbox, because in it a local server has no network; an existing entry in plugins.d needs `sandbox: false`. Only PATH, HOME, LANG and the configured variables are inherited. Choose programs and arguments as carefully as any executable you install. Keep credentials out of arguments, URLs, plain env and action inputs. Vault entries supply complete values including any Bearer prefix. Reconnect to pick up rotated credentials. HTTPS uses network's http_request with redirects and retries disabled.
 
 ## Actions
 

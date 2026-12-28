@@ -14,6 +14,7 @@
     "max": "*"
   },
   "binary": "mcp",
+  "sandbox": false,
   "events": [],
   "files": [
     "mcp",

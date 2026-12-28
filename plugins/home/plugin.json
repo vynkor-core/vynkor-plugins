@@ -12,6 +12,7 @@
     "max": "*"
   },
   "binary": "home",
+  "sandbox": false,
   "events": [
     "plugin.mqtt.message",
     "plugin.mqtt.device_status",
