@@ -5,6 +5,7 @@
   "kernel_compatibility_range": { "min": "0.1.0", "max": "*" },
   "binary": "youtube",
   "sandbox": false,
+  "max_vmem_mb": 0,
   "events": [],
   "files": ["youtube", "plugin.json"],
   "actions": [

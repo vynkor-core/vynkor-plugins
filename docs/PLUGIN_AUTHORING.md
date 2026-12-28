@@ -91,6 +91,12 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
   plugin is in neither list. `agent` is exempt: its calls are chosen at
   runtime.
 
+- `"max_vmem_mb"`: the address space (MiB) your plugin and the programs it
+  starts need, `0` for no limit. The kernel's default is 2048 and it is
+  inherited by children: LibreOffice, a browser or a video player fail under
+  it. The operator's own `max_vmem_mb` wins. Needs kernel 0.1.18; older ones
+  ignore it.
+
 - Sharing action names with another plugin (FND-01): only through an
   **interface**. `speech` declares the same `stt_*` / `tts_*` actions as
   `stt` and `tts`, so all three say `"implements": ["stt@1"]` (and/or

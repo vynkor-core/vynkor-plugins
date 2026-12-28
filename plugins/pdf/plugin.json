@@ -7,6 +7,7 @@
   "plugin_id": "pdf",
   "version": "0.1.0",
   "binary": "pdf",
+  "max_vmem_mb": 0,
   "files": [
     "pdf",
     "plugin.json"
