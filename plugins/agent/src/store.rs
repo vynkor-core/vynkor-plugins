@@ -122,6 +122,8 @@ pub struct GoalDoc {
     pub goal: String,
     #[serde(default)]
     pub context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<crate::request::Persona>,
     /// One of the `STATUS_*` constants.
     pub status: String,
     #[serde(default)]
@@ -168,6 +170,9 @@ pub struct GoalDoc {
     /// kept so tool filtering stays the same when the goal is resumed.
     #[serde(default)]
     pub history_hint: String,
+    /// Addresses the person named in this conversation, see `named.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<String>,
     #[serde(default)]
     pub tool_trace: Vec<crate::sessions::TraceRec>,
     /// Ids of past sessions blended into the opening message (debugging).
@@ -628,6 +633,7 @@ pub(crate) mod tests {
             title: "t".into(),
             goal: "g".into(),
             context: String::new(),
+            persona: None,
             status: status.into(),
             final_answer: String::new(),
             error: String::new(),
@@ -657,6 +663,7 @@ pub(crate) mod tests {
             session_id: None,
             origin: None,
             history_hint: String::new(),
+            named: Vec::new(),
             tool_trace: Vec::new(),
             recalled_sessions: Vec::new(),
             device_tools: Vec::new(),

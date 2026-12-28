@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.10",
+  "version": "0.1.18",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -118,6 +118,25 @@
             "type": "string",
             "maxLength": 1000,
             "description": "The device's own line for the model, e.g. which of its abilities are not allowed yet."
+          },
+          "persona": {
+            "type": "object",
+            "description": "Who the agent is in this conversation: the name the user calls it by and the character they gave it. Changes how it talks, not what it may do. Send it with every turn.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "character": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -425,7 +444,7 @@
     },
     {
       "name": "memory_list",
-      "description": "List the long-term memory index newest-first (fact ids and timestamps). Read-only.",
+      "description": "List the long-term memory newest-first (ids, texts, timestamps, where each came from) and what the user told about themselves. Read-only.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -434,6 +453,10 @@
       "output": {
         "type": "object",
         "properties": {
+          "owner": {
+            "type": "object",
+            "description": "{name, about, remember}"
+          },
           "total": {
             "type": "integer"
           },
@@ -447,6 +470,148 @@
         "required": [
           "total",
           "facts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_add",
+      "description": "Keep a fact the user wrote. The same text is kept once.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "One short sentence, at most 512 characters."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "fact": {
+            "type": "object",
+            "description": "{id, ts, text, by}"
+          }
+        },
+        "required": [
+          "fact"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_edit",
+      "description": "Put a new text in the place of one stored fact.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The fact's id from memory_list."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The new text."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "fact": {
+            "type": "object",
+            "description": "{id, ts, text, by}"
+          }
+        },
+        "required": [
+          "fact"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_remove",
+      "description": "Forget exactly one stored fact by its id. Irreversible.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The fact's id from memory_list."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "owner_set",
+      "description": "Change what the user told about themselves: how to address them, anything worth knowing, and whether to learn from conversations. What is not given stays.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "How to address the user; empty: without a name."
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "Learn facts from conversations."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "object",
+            "description": "{name, about, remember}"
+          }
+        },
+        "required": [
+          "owner"
         ],
         "additionalProperties": false
       }
@@ -613,6 +778,36 @@
           "deleted"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "goal_prepare",
+      "description": "A goal is about to come (the person has started to speak): opens the connection to the model ahead of it. Best-effort, starts nothing.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "AI profile to get ready for. Default: the configured one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "took_ms": {
+            "type": "integer",
+            "description": "How long the connection took."
+          }
+        },
+        "required": [
+          "ok"
+        ]
       }
     },
     {
@@ -809,6 +1004,14 @@
         "default": "on",
         "description": "Narrow the tool catalog to tools relevant to the goal before each LLM call. off/false/0/no disables."
       },
+      "AGENT_PLUGIN_CORE_TOOLS": {
+        "type": "string",
+        "description": "With AGENT_PLUGIN_TOOL_OPEN: comma-separated tools every goal gets in full, sent first so that the provider caches them."
+      },
+      "AGENT_PLUGIN_TOOL_OPEN": {
+        "type": "string",
+        "description": "on = tools not picked for a goal, and big ones, are sent by name only and the model opens those it needs with tool_open (default off)."
+      },
       "AGENT_PLUGIN_EMBEDDING_FILTER": {
         "type": "string",
         "enum": [
@@ -945,6 +1148,10 @@
       "AGENT_PLUGIN_SMALL_TALK_REPLIES": {
         "type": "string",
         "description": "Optional JSON file {\"greeting\":[..],\"thanks\":[..],\"bye\":[..],\"how\":[..]} replacing the built-in canned replies per kind."
+      },
+      "AGENT_PLUGIN_QUICK_ANSWERS": {
+        "type": "string",
+        "description": "Answer the plainest requests (battery, volume, brightness, flashlight, timer, an empty or short task list) in Russian or English from the tool's result, without a second call to the model. On by default; off, 0 or false turns it off."
       },
       "AGENT_PLUGIN_ANSWER_TEMPLATES": {
         "type": "string",

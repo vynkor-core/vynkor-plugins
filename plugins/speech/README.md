@@ -24,6 +24,18 @@ Union of both singles (see their READMEs for full references):
 `tts_synthesize`, `tts_voices`, `tts_speak`, `tts_speak_stream`,
 `stt_transcribe`, `stt_models`, `stt_listen_start`, `stt_listen_stop`.
 
+## Listening for a name
+
+`stt_listen_start {"sample_rate_hz": 16000, "names": [{"id": "jarvis",
+"spellings": ["джарвис"]}]}` searches the stream for those names only and
+publishes `stt_name_heard {stream_id, name, at_ms}` the moment one is said,
+without waiting for a pause. Nothing is transcribed or kept. The names come
+with the call, so changing them needs no restart. It needs a streaming
+transducer in `STT_PLUGIN_NAMES_MODEL_DIR`: for English,
+`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (17 MB); for Russian,
+`sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16` (24 MB).
+A model hears names said in its own language only; write them in its letters.
+
 ## Permissions
 
 `PERMISSION_NETWORK`, `PERMISSION_SECRETS` (cloud providers + vault-first

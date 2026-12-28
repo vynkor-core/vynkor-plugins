@@ -288,13 +288,17 @@ pub const CHATS_INTERNAL_ACTIONS: [&str; 7] = [
 /// goals, resume or delete goals, or wipe memory, whatever the allowlist or
 /// tools file says. (`memory_forget` / `memory_list` stay as they were:
 /// operator-allowlistable.)
-pub const AGENT_MANAGEMENT_ACTIONS: [&str; 6] = [
+pub const AGENT_MANAGEMENT_ACTIONS: [&str; 10] = [
     "goal_start",
     "goal_resume",
     "goal_delete",
     "goal_cancel",
     "memory_forget_session",
     "memory_clear",
+    "memory_add",
+    "memory_edit",
+    "memory_remove",
+    "owner_set",
 ];
 
 fn is_hard_denied(name: &str) -> bool {

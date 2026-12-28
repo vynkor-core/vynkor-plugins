@@ -28,7 +28,9 @@ pub mod discovery;
 pub mod engine;
 pub mod llm;
 pub mod memory;
+mod named;
 pub mod param_usage;
+pub mod quick;
 pub mod recall;
 pub mod request;
 pub mod routines;
@@ -38,6 +40,8 @@ pub mod sessions;
 pub mod smalltalk;
 pub mod store;
 pub mod templates;
+pub mod tool_index;
+pub mod tool_shelf;
 pub mod tools;
 pub mod watchdog;
 
@@ -82,6 +86,10 @@ pub struct Config {
     pub dedupe_window_ms: i64,
     /// Answer templates by tool name (`AGENT_PLUGIN_ANSWER_TEMPLATES`).
     pub templates: std::sync::Arc<std::collections::BTreeMap<String, String>>,
+    /// Plain requests answered without a second call to the model.
+    pub quick_answers: bool,
+    /// The tools each conversation was given.
+    pub shelves: std::sync::Arc<tool_shelf::Shelves>,
 }
 
 impl Default for Config {
@@ -100,6 +108,8 @@ impl Default for Config {
             recent: dedupe::Recent::default(),
             dedupe_window_ms: 0,
             templates: Default::default(),
+            quick_answers: false,
+            shelves: Default::default(),
         }
     }
 }
@@ -163,6 +173,8 @@ impl Config {
             recent: d.recent,
             dedupe_window_ms: dedupe::window_ms(),
             templates: std::sync::Arc::new(templates::load()),
+            quick_answers: quick::on(),
+            shelves: Default::default(),
         }
     }
 }
@@ -293,6 +305,18 @@ pub fn command_ack_result(status: i32, data_json: Vec<u8>, error: String) -> Res
     }
 }
 
+/// A fact typed in the settings belongs to no conversation, so deleting one
+/// does not take it away.
+const BY_USER: memory::Source<'static> = memory::Source {
+    by: "user",
+    goal_id: "",
+    session_id: None,
+};
+
+fn told(o: &memory::Owner) -> Value {
+    json!({"name": o.name, "about": o.about, "remember": o.remembers()})
+}
+
 /// Best-effort change event to publish AFTER the action response is sent
 /// (the kernel namespaces the type to `plugin.agent.changed`).
 #[derive(Debug)]
@@ -324,23 +348,25 @@ fn changed(status: &str, id: &str) -> ChangeEvent {
 /// Explicit per-request fields win; an `agent_id` anywhere switches `ai`
 /// into profile mode (provider/model/key resolved by `ai` itself).
 fn build_plan(cfg: &GoalStartParams) -> LlmPlan {
+    plan_of(&cfg.llm)
+}
+
+fn plan_of(cfg: &request::LlmOverrides) -> LlmPlan {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let pick = |over: &Option<String>, env_key: &str| {
         over.clone().or_else(|| env(env_key)).unwrap_or_default()
     };
     LlmPlan {
         agent_id: cfg
-            .llm
             .agent_id
             .clone()
             .or_else(|| env("AGENT_PLUGIN_AI_AGENT_ID"))
             .unwrap_or_default(),
-        provider: pick(&cfg.llm.provider, "AGENT_PLUGIN_AI_PROVIDER"),
-        base_url: pick(&cfg.llm.base_url, "AGENT_PLUGIN_AI_BASE_URL"),
-        model: pick(&cfg.llm.model, "AGENT_PLUGIN_AI_MODEL"),
-        api_key_env: pick(&cfg.llm.api_key_env, "AGENT_PLUGIN_AI_API_KEY_ENV"),
+        provider: pick(&cfg.provider, "AGENT_PLUGIN_AI_PROVIDER"),
+        base_url: pick(&cfg.base_url, "AGENT_PLUGIN_AI_BASE_URL"),
+        model: pick(&cfg.model, "AGENT_PLUGIN_AI_MODEL"),
+        api_key_env: pick(&cfg.api_key_env, "AGENT_PLUGIN_AI_API_KEY_ENV"),
         max_tokens: cfg
-            .llm
             .max_tokens
             .or_else(|| env("AGENT_PLUGIN_AI_MAX_TOKENS").and_then(|s| s.parse().ok()))
             .unwrap_or(llm::DEFAULT_MAX_TOKENS),
@@ -362,6 +388,7 @@ async fn start_goal(
     caller: &str,
     params: GoalStartParams,
 ) -> Result<ActionResult, String> {
+    tool_index::give_way();
     let id = db.next_id().await?.to_string();
     let dedupe_key = dedupe::key(
         caller,
@@ -423,6 +450,7 @@ async fn start_goal(
             .unwrap_or_else(|| default_title(&params.goal)),
         goal: params.goal,
         context: params.context,
+        persona: params.persona,
         status: store::STATUS_RUNNING.to_string(),
         final_answer: String::new(),
         error: String::new(),
@@ -453,6 +481,7 @@ async fn start_goal(
         session_id: resolved.map(|r| r.id),
         origin: Some(origin),
         history_hint: String::new(),
+        named: Vec::new(),
         tool_trace: Vec::new(),
         recalled_sessions: Vec::new(),
         device_tools: device_tools::bind(caller, params.device_tools),
@@ -701,6 +730,14 @@ pub async fn handle_action(
             }
             None => ok(json!({"found": false, "goal": null}), None),
         },
+        AgentRequest::GoalPrepare { agent_id } => {
+            tool_index::give_way();
+            let plan = plan_of(&request::LlmOverrides {
+                agent_id,
+                ..Default::default()
+            });
+            ok(llm::warm_connection(&rpc, &plan).await?, None)
+        }
         AgentRequest::GoalList { limit } => {
             let goals = db.list_summaries(limit).await?;
             ok(json!({"total": goals.len(), "goals": goals}), None)
@@ -753,8 +790,32 @@ pub async fn handle_action(
             ok(json!({"cancelled": !ids.is_empty(), "ids": ids}), None)
         }
         AgentRequest::MemoryList => {
-            let facts = memory::list(&rpc).await?;
-            ok(json!({"total": facts.len(), "facts": facts}), None)
+            let (facts, owner) = tokio::join!(memory::list(&rpc), memory::owner(&rpc));
+            let (facts, owner) = (facts?, owner?);
+            ok(
+                json!({"total": facts.len(), "facts": facts, "owner": told(&owner)}),
+                None,
+            )
+        }
+        AgentRequest::MemoryAdd { text } => {
+            let fact = memory::save(&rpc, &text, None, BY_USER).await?;
+            ok(json!({"fact": fact}), None)
+        }
+        AgentRequest::MemoryEdit { id, text } => {
+            let fact = memory::save(&rpc, &text, Some(&id), BY_USER).await?;
+            ok(json!({"fact": fact}), None)
+        }
+        AgentRequest::MemoryRemove { id } => {
+            let removed = memory::remove(&rpc, &id).await?.is_some();
+            ok(json!({"removed": removed}), None)
+        }
+        AgentRequest::OwnerSet {
+            name,
+            about,
+            remember,
+        } => {
+            let owner = memory::owner_set(&rpc, name, about, remember).await?;
+            ok(json!({"owner": told(&owner)}), None)
         }
         AgentRequest::RoutineList => {
             let book = routines::store::load(&rpc, config.db_timeout_ms).await;

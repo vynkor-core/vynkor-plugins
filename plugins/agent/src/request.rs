@@ -5,10 +5,12 @@
 pub const GOAL_MAX: usize = 4000;
 pub const CONTEXT_MAX: usize = 8000;
 pub const TITLE_MAX: usize = 200;
+pub const PERSONA_NAME_MAX: usize = 100;
+pub const PERSONA_CHARACTER_MAX: usize = 4000;
 /// Hard cap on goal-loop iterations; keeps a runaway model bounded.
 pub const MAX_STEPS_CAP: u32 = 16;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LlmOverrides {
     pub provider: Option<String>,
     pub base_url: Option<String>,
@@ -40,6 +42,18 @@ pub struct GoalStartParams {
     pub device_tools: Vec<crate::device_tools::Offer>,
     /// The device's own line for the model, e.g. what is not allowed there.
     pub device_note: String,
+    /// Who the agent is in this conversation; `None`: its usual self.
+    pub persona: Option<Persona>,
+}
+
+/// A name and a character the person gave the agent. They change how it talks,
+/// never what it may do.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Persona {
+    pub name: String,
+    #[serde(default)]
+    pub character: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +74,25 @@ pub enum AgentRequest {
     /// `memory_forget {"query": "…"}` — delete the top similar fact.
     MemoryForget {
         query: String,
+    },
+    /// `memory_add {"text": "…"}` — keep a fact the user wrote.
+    MemoryAdd {
+        text: String,
+    },
+    /// `memory_edit {"id": "…", "text": "…"}`.
+    MemoryEdit {
+        id: String,
+        text: String,
+    },
+    /// `memory_remove {"id": "…"}` — forget exactly this fact.
+    MemoryRemove {
+        id: String,
+    },
+    /// `owner_set {"name"?, "about"?, "remember"?}` — what is given changes.
+    OwnerSet {
+        name: Option<String>,
+        about: Option<String>,
+        remember: Option<bool>,
     },
     /// `memory_clear {}` — wipe every stored fact.
     MemoryClear,
@@ -85,6 +118,10 @@ pub enum AgentRequest {
     GoalCancel {
         id: Option<String>,
         cancel_key: Option<String>,
+    },
+    /// `goal_prepare {"agent_id"?}` — a goal is about to come.
+    GoalPrepare {
+        agent_id: Option<String>,
     },
 }
 
@@ -254,7 +291,22 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
     let device_note = opt_str("device_note")?.unwrap_or_default();
     check_size("device_note", &device_note, crate::device_tools::NOTE_MAX)?;
 
+    let persona = match body.get("persona") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let p: Persona = serde_json::from_value(v.clone())
+                .map_err(|e| format!("params.persona must be {{name, character}}: {e}"))?;
+            check_size("persona.name", &p.name, PERSONA_NAME_MAX)?;
+            check_size("persona.character", &p.character, PERSONA_CHARACTER_MAX)?;
+            if p.name.trim().is_empty() {
+                return Err("params.persona.name must be a non-empty string".to_string());
+            }
+            Some(p)
+        }
+    };
+
     Ok(GoalStartParams {
+        persona,
         goal,
         context,
         title,
@@ -322,6 +374,46 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<AgentRequest, S
             check_size("query", &query, 2000)?;
             Ok(AgentRequest::MemoryForget { query })
         }
+        "memory_add" => {
+            let text = want_string(&body, "text")?;
+            check_size("text", &text, 2000)?;
+            Ok(AgentRequest::MemoryAdd { text })
+        }
+        "memory_edit" => {
+            let id = want_string(&body, "id")?;
+            check_size("id", &id, 200)?;
+            let text = want_string(&body, "text")?;
+            check_size("text", &text, 2000)?;
+            Ok(AgentRequest::MemoryEdit { id, text })
+        }
+        "memory_remove" => {
+            let id = want_string(&body, "id")?;
+            check_size("id", &id, 200)?;
+            Ok(AgentRequest::MemoryRemove { id })
+        }
+        "owner_set" => {
+            // an empty string is a value here: it takes the name back
+            let text = |key: &str, max: usize| -> Result<Option<String>, String> {
+                match body.get(key) {
+                    None | Some(serde_json::Value::Null) => Ok(None),
+                    Some(serde_json::Value::String(s)) => {
+                        check_size(key, s, max)?;
+                        Ok(Some(s.clone()))
+                    }
+                    Some(_) => Err(format!("{key} must be a string")),
+                }
+            };
+            let remember = match body.get("remember") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::Bool(b)) => Some(*b),
+                Some(_) => return Err("remember must be a boolean".into()),
+            };
+            Ok(AgentRequest::OwnerSet {
+                name: text("name", 200)?,
+                about: text("about", 4000)?,
+                remember,
+            })
+        }
         "memory_clear" => Ok(AgentRequest::MemoryClear),
         "memory_list" => Ok(AgentRequest::MemoryList),
         "routine_list" => Ok(AgentRequest::RoutineList),
@@ -360,6 +452,12 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<AgentRequest, S
             }
             Ok(AgentRequest::GoalCancel { id, cancel_key })
         }
+        "goal_prepare" => Ok(AgentRequest::GoalPrepare {
+            agent_id: body
+                .get("agent_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+        }),
         other => Err(format!("ERR_AGENT_BAD_PARAMS: unknown action: {other}")),
     }
 }
@@ -575,5 +673,25 @@ mod tests {
             AgentRequest::RoutineDelete { id: "r1".into() }
         );
         assert!(parse("routine_delete", json!({})).is_err());
+    }
+
+    #[test]
+    fn the_profile_changes_only_what_is_given() {
+        match parse("owner_set", json!({"name": "", "remember": true})).unwrap() {
+            AgentRequest::OwnerSet {
+                name,
+                about,
+                remember,
+            } => {
+                assert_eq!(name.as_deref(), Some(""));
+                assert_eq!(about, None);
+                assert_eq!(remember, Some(true));
+            }
+            _ => panic!("not an owner_set"),
+        }
+        assert!(parse("owner_set", json!({"remember": "yes"})).is_err());
+        assert!(parse("owner_set", json!({"name": 5})).is_err());
+        assert!(parse("memory_edit", json!({"id": "f1"})).is_err());
+        assert!(parse("memory_remove", json!({})).is_err());
     }
 }
