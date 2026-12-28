@@ -237,7 +237,36 @@ fn keyword_list(names: &[Name], vocab: &Vocab) -> Result<String, String> {
     Ok(lines.join("/"))
 }
 
+/// How much sound the model takes at once, ms: found out by feeding it silence.
+fn piece_ms(spotter: &KeywordSpotter) -> u64 {
+    const SILENCE_MS: u64 = 4_000;
+    let stream = spotter.create_stream();
+    stream.accept_waveform(16_000, &vec![0.0; 16 * SILENCE_MS as usize]);
+    let mut pieces = 0;
+    while spotter.is_ready(&stream) {
+        spotter.decode(&stream);
+        pieces += 1;
+    }
+    let about = SILENCE_MS / pieces.max(1);
+    let near = |ms: &u64| ms.abs_diff(about);
+    [160, 320, 640, 1_280]
+        .into_iter()
+        .min_by_key(near)
+        .unwrap_or(640)
+}
+
+/// Where in the stream a find ended, given the engine's time of its last sound. That clock
+/// starts anew after a silence, at the border of a piece, so only the place within a piece
+/// can be trusted. The name is told in the piece it ends in, unless it ends with the piece.
+fn end_in_stream(last_ms: u64, pieces: u64, piece: u64) -> u64 {
+    let at = last_ms % piece;
+    let whole = pieces.saturating_sub(if at + 80 >= piece { 2 } else { 1 });
+    whole * piece + at
+}
+
 struct Engine {
+    /// see [`piece_ms`]
+    piece: u64,
     spotter: KeywordSpotter,
     vocab: Vocab,
 }
@@ -300,7 +329,12 @@ fn load() -> Result<Engine, String> {
     cfg.keywords_buf = Some(format!("{any} @none"));
     let spotter = KeywordSpotter::create(&cfg)
         .ok_or_else(|| format!("the name model in {} did not load", dir.display()))?;
-    Ok(Engine { spotter, vocab })
+    let piece = piece_ms(&spotter);
+    Ok(Engine {
+        piece,
+        spotter,
+        vocab,
+    })
 }
 
 /// Loaded while a `names` stream runs; the last one to stop frees it.
@@ -358,13 +392,14 @@ pub fn start(
             let mut stream = engine.spotter.create_stream_with_keywords(&list);
             let mut at_ms = 0u64;
             let mut quiet_until = 0u64;
-            // where the engine's own clock started: it counts from the start of a stream
-            let mut since = 0u64;
+            // where this stream began, and the pieces of it that were searched
+            let (mut since, mut pieces) = (0u64, 0u64);
             while let Ok(samples) = rx.recv() {
                 at_ms += samples.len() as u64 * 1000 / u64::from(rate_hz);
                 stream.accept_waveform(rate_hz as i32, &samples);
                 while engine.spotter.is_ready(&stream) {
                     engine.spotter.decode(&stream);
+                    pieces += 1;
                     let Some(r) = engine
                         .spotter
                         .get_result(&stream)
@@ -373,10 +408,12 @@ pub fn start(
                         continue;
                     };
                     let last = r.timestamps.last().copied().unwrap_or(0.0).max(0.0);
-                    let end_ms = (since + (last * 1000.0) as u64 + LAST_SOUND_MS).min(at_ms);
+                    let last = (last * 1000.0).round() as u64;
+                    let end_ms = since + end_in_stream(last, pieces, engine.piece) + LAST_SOUND_MS;
+                    let end_ms = end_ms.min(at_ms);
                     // a new stream and not a reset, which leaves the clock unclear
                     stream = engine.spotter.create_stream_with_keywords(&list);
-                    since = at_ms;
+                    (since, pieces) = (at_ms, 0);
                     let name = r.keyword.trim_start_matches('@').parse::<usize>();
                     let Some(name) = name.ok().and_then(|i| ids.get(i)) else {
                         continue;
@@ -516,6 +553,15 @@ mod tests {
             l.contains("▁ ж ар вис @1") && !l.contains("▁ ж ар вис @0"),
             "{l}"
         );
+    }
+
+    #[test]
+    fn the_end_is_right_after_the_engine_restarts_its_clock() {
+        // searched up to 5760 ms: the last sound at 5240, or at 1400 by a clock restarted at 3840
+        assert_eq!(end_in_stream(5_240, 9, 640), 5_240);
+        assert_eq!(end_in_stream(1_400, 9, 640), 5_240);
+        // the last frame of a piece is told with the next one
+        assert_eq!(end_in_stream(600, 2, 640), 600);
     }
 
     #[test]
