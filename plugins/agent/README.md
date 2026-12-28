@@ -186,6 +186,10 @@ and quotas apply to the call.
 `AGENT_PLUGIN_CORE_TOOLS` names the tools every goal gets in full, best the
 ones used most. Providers cache a request by its unchanged beginning, so these
 and the list of names are sent first and only the picked tools change.
+The whole request is ordered that way, by how seldom a part changes: the rules
+and the names of all tools, what the person told about themselves, the tools,
+the agent's name and character, the conversation, and last what was found for
+this question.
 
 The filter's index is built in the background, soon after the start and only
 for tools whose text changed. Until it is ready tools are picked by keywords.

@@ -673,11 +673,9 @@ fn own_words(doc: &GoalDoc) -> bool {
         .is_none_or(|o| !OTHERS.iter().any(|s| o.source.starts_with(s)))
 }
 
-/// What the user told about themselves, the agent's name, and whether anything
-/// said here is kept.
-fn settings(persona: Option<&crate::request::Persona>, owner: &memory::Owner) -> Vec<String> {
-    let mut parts: Vec<String> = llm::persona_text(persona).into_iter().collect();
-    parts.extend(owner.block());
+/// What the user told about themselves, and whether anything said here is kept.
+fn about_person(owner: &memory::Owner) -> Vec<String> {
+    let mut parts: Vec<String> = owner.block().into_iter().collect();
     if !owner.remembers() {
         parts.push(
             "Learning from conversations is off: what the user mentions is not kept for \
@@ -696,7 +694,11 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
     }
     let mut transcript = llm::small_talk_messages(&doc.goal, &doc.context);
     let owner = owner_or_default(rpc).await;
-    llm::settle(&mut transcript, &settings(doc.persona.as_ref(), &owner));
+    llm::settle(
+        &mut transcript,
+        &about_person(&owner),
+        llm::persona_text(doc.persona.as_ref()),
+    );
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
@@ -895,13 +897,16 @@ pub async fn run(
                     );
                 }
             }
-            let parts = settings(doc.persona.as_ref(), &owner);
+            let (person, agent) = (
+                about_person(&owner),
+                llm::persona_text(doc.persona.as_ref()),
+            );
             if doc.transcript.first().is_some_and(|t| t.role == "system") {
                 weave_history(&mut doc.transcript, history);
-                llm::settle(&mut doc.transcript, &parts);
+                llm::settle(&mut doc.transcript, &person, agent);
             } else {
                 // the first question joins the instructions, so they come first
-                llm::settle(&mut doc.transcript, &parts);
+                llm::settle(&mut doc.transcript, &person, agent);
                 weave_history(&mut doc.transcript, history);
             }
             let (facts, past) = tokio::join!(
