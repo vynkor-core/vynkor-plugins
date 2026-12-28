@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-25"
+    "lastUpdated": "2026-12-28"
   },
   "revoked": [],
   "a11y": {
@@ -71,6 +71,13 @@
         "archive_url": "dist/agent/versions/0.1.10/agent-0.1.10.zip",
         "sha256": "d876356ca7ed69bf9fc02693efa686da11f754887179c15bd1cc54f8bacb86ba",
         "signature": "b329d81cb3f951e75bb5162a4aa2312ad68102c4bdf7387800c5544d07207170109e1de41b76d04d3ba4c671e95f2a3c2152548577d899852447c12932042e01",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.18": {
+        "archive_url": "dist/agent/versions/0.1.18/agent-0.1.18.zip",
+        "sha256": "1623a607cfb2a6a239af2f21ace221ac6ab8fd404e709066d8586d626df4e51d",
+        "signature": "fed82c5de4f8a2ed8aca41e2a04c2c00635568c371a746727177fea92e70cf46aa0da1f9ac79d586c2860e76356bbb047b868592ea014199fa8b33fd2e029407",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -169,6 +176,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.12": {
+        "archive_url": "dist/ai/versions/0.1.12/ai-0.1.12.zip",
+        "sha256": "d914c625c68abdd79c47ad3873897be1e1735c18f40af8252ad6dce6a19da831",
+        "signature": "d3f3810048708e001cff2de3aa63a38e9395f02aea5ded41af7c4dcb0096c2443537950c1dd4fcbee4e5a35e121efdfda87ae5bf8f5334a0b1464aed68f47907",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -230,6 +247,37 @@
         "dependencies": {
           "database": ">=0.0.0"
         }
+      },
+      "0.2.5": {
+        "archive_url": "dist/automations/versions/0.2.5/automations-0.2.5.zip",
+        "sha256": "43e9a861da7ff906e8e1ee46fffc2c76db636ba2fd063d79cd9dd8ea563a5fa3",
+        "signature": "8c46684a4bf9803b9c3a8bc5cf133ecb5dc1eb417e2eb0e9d895accb195ae2e1d095fd6f83be3d04de4e6afabcb6d48c4469effcecc0c237f6f6f6b3a455710c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "backup": {
+    "name": "Backup",
+    "description": "Create, verify and extract snapshots of assistant data for offline recovery.",
+    "category": "data",
+    "tags": [
+      "backup",
+      "sqlite",
+      "recovery"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/backup",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/backup/versions/0.1.0/backup-0.1.0.zip",
+        "sha256": "f20eec745494cbbd3ad1e417ac81693320836edefea074f1f164757608312e47",
+        "signature": "c95d7755c53161a6bbb6ee97ff8c17330646536839671e8923870fbbea733f2aecd3becb4cc6fb7fce25c3a151079626fcf450aadec1d9bef6c3547e45f3e50d",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -332,6 +380,16 @@
         "archive_url": "dist/calendar/versions/0.3.1/calendar-0.3.1.zip",
         "sha256": "dc8655bf531d6b8cd212fcbbff9c39f8586d756838ead7c1709dd86f59b68a8e",
         "signature": "2e27be430a9919a02e8dd23ed7e52dea9951a3b2153e617c7df6c969d0e9f3c4cd9d409570941c253f34cd81d7884e0754c0663d33212964d1828b03401bd901",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      },
+      "0.3.2": {
+        "archive_url": "dist/calendar/versions/0.3.2/calendar-0.3.2.zip",
+        "sha256": "4f2df4889955e60176b40b8e6451b72985b3422576c4145e9914ef237d86446a",
+        "signature": "4524ca92e8f916ba535b633b3281b95dabe8909b64dc6f7a70668092f4f8b29d3d9f75224d04e42561574bc808e652a070b31f1805c9368682dd2687223f5404",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -610,6 +668,16 @@
         "dependencies": {
           "database": ">=0.0.0"
         }
+      },
+      "0.1.4": {
+        "archive_url": "dist/contacts/versions/0.1.4/contacts-0.1.4.zip",
+        "sha256": "a7a08cb148a11ef72b99d97f6a381f66b88f72fa2a390a930741337c6aa59ecc",
+        "signature": "3cf97bd590bdf16bdb013ef26eda7114625e5d4e54099cc387a9fe71c2ae4d537840196fc44ee766322349c5b977595ad5491b061ee0c9bf39ee25517292370f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
       }
     }
   },
@@ -690,6 +758,27 @@
       }
     }
   },
+  "docker": {
+    "name": "Docker",
+    "description": "Check Docker or Podman containers, read logs and control selected services.",
+    "category": "system",
+    "tags": [
+      "docker",
+      "podman",
+      "containers"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/docker",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/docker/versions/0.1.0/docker-0.1.0.zip",
+        "sha256": "dfc09a40a2f23f15e75bf1657cbb47ad1d75881fe34de4178c9f71999d2d959f",
+        "signature": "c430d30f2269997180f152bec0c8a09abfa5d5a95ef2f57fb684b25ae04377e84e38e31011149a541436ae771f75032bb3c4f0856cfb23092d150dbf7df96f0e",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
   "email": {
     "name": "Email",
     "description": "Send mail over SMTP and list IMAP mailboxes, with vault-first credentials.",
@@ -743,6 +832,13 @@
         "signature": "9cc0d7997460fe1733fc0878f4b00a870b7dfa7ec0fa594da2b76436a02a908c2c60dfffa21e4bc0d0b3ce7d86eda507ae1c2516a56b7bf09f893c0f1581760f",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.2.6": {
+        "archive_url": "dist/email/versions/0.2.6/email-0.2.6.zip",
+        "sha256": "1a304718abbd7b220e8c1ae768819c1ddd9d69ec944dbd28ef4f9c298ab8514f",
+        "signature": "f56ad49901291920705f739d47e945882e0c872eb7b7b1fe6ae66d5b9b04ac98b98aeb6ee39ee8b6faa9b262be38b2a396a1313bd69846063908ea9c8e2ff109",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -775,6 +871,13 @@
         "archive_url": "dist/filesystem/versions/0.1.2/filesystem-0.1.2.zip",
         "sha256": "1df09a1b52183567b9c89f701a81136eea2ed7f4a867d3320b463feed73c5b1b",
         "signature": "01d6036f8762776346ce12de343794a957d56a2444c877e3014bb4ecbf952595e74b6c062f04a4ed36418db3739b85b0317c160f9fd0adebf7d1a4885612b40b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.3": {
+        "archive_url": "dist/filesystem/versions/0.1.3/filesystem-0.1.3.zip",
+        "sha256": "76e1b1b5d5a2480e294eb79d6c4e99219556d89ef81c5b50ac25aac58297e919",
+        "signature": "85efae3c710421c920fab8beea116627c3db43e8a9ddd27a90cae86ccfafeef333476139b77f0c49bec0073eb3ab15e14305b5071cb31320844e6aee67741605",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -828,12 +931,22 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.4": {
+        "archive_url": "dist/github/versions/0.1.4/github-0.1.4.zip",
+        "sha256": "dc8e93051c4211269c453fb6a7938df1c0afdcb97ac533b2e32043c8d9e97981",
+        "signature": "97c05920fe0c5e8bea108d8677fbcf997bb84024e0e208691bf167f3ae0054cbc4bbb431b7af47c7fdf9f4b6a084e4d6ba4a8a4fcb1a1193c7013cff8476ff03",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
   "home": {
     "name": "Home",
-    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases.",
+    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, and everything a Home Assistant server knows: devices, scenes and history.",
     "category": "iot",
     "tags": [
       "home",
@@ -870,6 +983,13 @@
         "archive_url": "dist/home/versions/0.1.6/home-0.1.6.zip",
         "sha256": "ab6c4b4f1bd9bca68f2fd6803393c777e9a126979e8b3c893cc250fd2db88b51",
         "signature": "c0913abc72242d96042c07a86cabce73df6bb0b047ee76b62dae383eaafe19ae9549f8a4a4f508863fb1fb908ddf2410b1098154394798b640c8be7092e1c203",
+        "min_kernel_version": "0.1.3",
+        "max_kernel_version": "*"
+      },
+      "0.2.0": {
+        "archive_url": "dist/home/versions/0.2.0/home-0.2.0.zip",
+        "sha256": "666f7f5ce60d065ba79f3f6150861a85bde9e5fc8613e734be47da07a6f39784",
+        "signature": "fae0d3a1990134da6a335923d184de20a6a38fcea26d2a3f1bd59003344fdd5e45c2f4d82fcf63736fc94fb3bfd2447ef49563cb864b5c414df54e1b1673b005",
         "min_kernel_version": "0.1.3",
         "max_kernel_version": "*"
       }
@@ -1095,6 +1215,55 @@
       }
     }
   },
+  "maps": {
+    "name": "Maps",
+    "description": "Find places, nearby services and driving routes with OpenStreetMap.",
+    "category": "integration",
+    "tags": [
+      "maps",
+      "directions",
+      "openstreetmap"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/maps",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/maps/versions/0.1.0/maps-0.1.0.zip",
+        "sha256": "c725b90a0bcdd25c7cfb1086d0a9f2419e8c3f01bd92824da08118159132f934",
+        "signature": "4c4a71dc827bec4991244b8166a77acf15bffb400533ec8d6dceb246757cdce3bf9abb6fb8503481c5632f0258b0ab84451feb5a2ac90c673ce94007795aa70a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "mcp": {
+    "name": "MCP",
+    "description": "Discover and call tools on operator-configured Model Context Protocol servers.",
+    "category": "integration",
+    "tags": [
+      "mcp",
+      "tools",
+      "integration"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/mcp",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/mcp/versions/0.1.0/mcp-0.1.0.zip",
+        "sha256": "c3aa1f07a732d05a1e21edbcc8feaf398617aef248e4b16f88137a376d55278a",
+        "signature": "ca93b139dcd0d71520681a752f861bee2f99ba60fb33fede8028cd2016b0c73b795daa42f5fe51f7ea8551ac41347fe037f3a73923d768564c57c40ec96b870b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0",
+          "secrets": ">=0.0.0"
+        }
+      }
+    }
+  },
   "media": {
     "name": "Media",
     "description": "Control MPRIS players and per-app audio streams: play/pause/seek/volume/shuffle/loop.",
@@ -1229,6 +1398,30 @@
       }
     }
   },
+  "money": {
+    "name": "Money",
+    "description": "Track expenses and budgets, look up reference exchange rates and convert currencies and everyday units.",
+    "category": "productivity",
+    "tags": [
+      "currency",
+      "rates",
+      "units"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/money",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/money/versions/0.1.0/money-0.1.0.zip",
+        "sha256": "df67f7c08a366b6297bc45d43199b4afad57f1c64bc732d6eb6a025a807afe56",
+        "signature": "0f68385953ca78eaee8af526952c3df5fc26aa1415e85af0f5fb35fda81dbd6b033e8e7c3987566ddc00994d107d45f9f48523296c90eff5bccc1724a95bf80c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      }
+    }
+  },
   "mqtt": {
     "name": "MQTT",
     "description": "MQTT client with device registry, telemetry and OTA for Tasmota/ESPHome/Zigbee2MQTT-style devices.",
@@ -1309,6 +1502,13 @@
         "signature": "ef1c166ad6d8ecf42a6cefb7f828ceb68c15bca506e7c0270c2adc52f2eee09bfff0988da77442ab6b300d0f9d15dd5036b141775e95c4f5382cb3103d3a6804",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.3": {
+        "archive_url": "dist/network/versions/0.1.3/network-0.1.3.zip",
+        "sha256": "79d29361bdea56ce0b31a76aafd8dd332ff8100e3bf388b77799a428a9506856",
+        "signature": "686f3f220a2cb4166e7a6c5f6fa5f38ae46471588fc3ebb925f9365555dd62962e3f8d7cc4153c5c80225f7432bcd64e48d68d0357e6ff8af3ecad8d358fc202",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1353,6 +1553,16 @@
         "archive_url": "dist/notes/versions/0.2.3/notes-0.2.3.zip",
         "sha256": "087fcf6a4180f9ece12ff71eabb9bba3a2b9f9f535cb3824e8b92b12e20789f1",
         "signature": "5fbf36d4fe60e78c91664ff48809bbc727362de1ea74e0320249734a580b6c02b155c2311515cdf494177a169331636816d8d935964b900a9794afcdba584e0d",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      },
+      "0.2.4": {
+        "archive_url": "dist/notes/versions/0.2.4/notes-0.2.4.zip",
+        "sha256": "fa83ad14404fc4b738ee69459c4a86aa0936e7296de92685eb9e65fbbced0d77",
+        "signature": "5116585d94eb62e4912ff6637113ed6a68ad12dfb59a2a72e97a3bee4d01bbe8b214bb3811fec685ef04058e254f8b07dba05d50d45dde66c0cca18cb490da06",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1432,6 +1642,27 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      }
+    }
+  },
+  "pdf": {
+    "name": "PDF",
+    "description": "Read, combine, split, compress and convert local documents.",
+    "category": "productivity",
+    "tags": [
+      "pdf",
+      "documents",
+      "office"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/pdf",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/pdf/versions/0.1.0/pdf-0.1.0.zip",
+        "sha256": "4ff0f1eeb79a03cec0169f2bcb925935042581c39eb6b97caadc528c740273fc",
+        "signature": "245cef667fde02419d08427e050a8da9c49a2a61a8865c38710a577c3e0b9ef4c42ede8d370413dfbcf750ce2f22caca73c983120ea39f6cc632d1f038d76a0f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -1516,6 +1747,17 @@
         "archive_url": "dist/rss/versions/0.1.3/rss-0.1.3.zip",
         "sha256": "8ef36cda11eb2cd4447a5a09c280fbc5e984bf9b15484c6ed31cf385d175db17",
         "signature": "4c2c7347f67998a4b72e95de657f3c9eb031e8b79602b412962508fe21c35f90834b8fede0c0aa422a03237d2f8863ea203a3dfc7d3f5010d262bf0109fd1c08",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0",
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.4": {
+        "archive_url": "dist/rss/versions/0.1.4/rss-0.1.4.zip",
+        "sha256": "4772251bba3cd078145571cd1ce522e8353a50246c746ab0773161cbeead3bb4",
+        "signature": "2684455ea54484e8f06f46bab5467f727db526d4c28680be13cda7c5cd1bca1d6c7680546dfba935cea6e27c735591d2670cd3c04ebe892eec81b9123b3c660d",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1618,6 +1860,16 @@
         "archive_url": "dist/search/versions/0.1.3/search-0.1.3.zip",
         "sha256": "42b513ef61fbab03df100d546f9186d64c22878cf01db164b184b772fb1cfc7e",
         "signature": "ccdb819eeaa975707c77bd0c5646082ae0f021d3fab6e9076618162505176339e4573eb21cf49992c2825dadb418f9bed4fa8f5c98959a91eace7fb1efa9df0c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
+      },
+      "0.1.6": {
+        "archive_url": "dist/search/versions/0.1.6/search-0.1.6.zip",
+        "sha256": "c70206e3b180a3d54f649856a87260909f3122332d47c3a50213d9108cdb52eb",
+        "signature": "29d633d15415d6992a65018ad3fd1492d4014a38c2459129571c6f210ff4fb06dc20ebdb434be92eb8e84ebf66674c2e061eeefa639f26c9240039abdca17d00",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -1768,6 +2020,13 @@
         "archive_url": "dist/speech/versions/0.2.6/speech-0.2.6.zip",
         "sha256": "5c721ef7703f0c4ee309d97ff4a9f7a2e8030d1e80c0804efcad810219e6fc2c",
         "signature": "7945dae6932aada4a06494142117bfb0feb03dd5b0127f3c61ba2d72c24f95272946c87b01cfabfdd19d8c14c5437295adc9de10d337940653149f1e75824109",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.2.10": {
+        "archive_url": "dist/speech/versions/0.2.10/speech-0.2.10.zip",
+        "sha256": "5b873649e7114c6198f34ea5000292b34af7584531e25227342864d1f70d9abf",
+        "signature": "0485844569bc155d78c54b207beea760098a80ba391fdd7cfd16ffe31cf4a1a180b08211249a6775117b38a1e37f0e43fba452f76228dfd232c04aa84e1d8606",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -1975,6 +2234,13 @@
         "signature": "8c8629fde056d7a29d3a6b61ac02f6ba8789ff9916cf5a2e96096343097f93ef23f391e2cfb4f8e0058890a02a7b800b343d946c76c26b48ef3a5fd3b481eb0c",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
+      },
+      "0.1.5": {
+        "archive_url": "dist/system/versions/0.1.5/system-0.1.5.zip",
+        "sha256": "723ccf68203abab74a779bf6a36e4e6a009a3907c9978870ac379d68498558bc",
+        "signature": "8e95d8577619b16aa13742c1a4aea7e6bdc8163eea72f51d833c2a0978e384888cd0219c4c4f62b5ba2d3e2967a9b956931264ac64399d867143e6c29ea61404",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
       }
     }
   },
@@ -2020,6 +2286,16 @@
         "archive_url": "dist/tasks/versions/0.1.3/tasks-0.1.3.zip",
         "sha256": "0b9951c513d7caf7014dfb8301eb717e02d45f69fb3bb86d729a0555b8202ee2",
         "signature": "3c5bb3e445a08a3a3eb9aa81112381c373fabc5363747ba963ecc734cc787b8cc906273f6f62841a0947153ff18f8d1cef5871fd6937f12097dcc4f33757450a",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      },
+      "0.1.4": {
+        "archive_url": "dist/tasks/versions/0.1.4/tasks-0.1.4.zip",
+        "sha256": "6bc6241ccf6a452985baa685d6df652fb7075b732157d440914b945d8f20a166",
+        "signature": "577efc049e3bc13938e2e51d6657f42e2f520aa70a46d606d11988be00101ed86d0da3374d2bf79a7b168ee28a0d9cd55ad39d99722f7db9aea036cb8e49d305",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
@@ -2143,6 +2419,30 @@
         "dependencies": {
           "network": ">=0.0.0",
           "agent": ">=0.0.0"
+        }
+      }
+    }
+  },
+  "timers": {
+    "name": "Timers and alarms",
+    "description": "Set countdowns and local alarms, repeat on weekdays, snooze or stop ringing.",
+    "category": "productivity",
+    "tags": [
+      "timer",
+      "alarm",
+      "snooze"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/timers",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/timers/versions/0.1.0/timers-0.1.0.zip",
+        "sha256": "01c05bd49d5b431ab18a8f329b6f3609df5d39bcec1ff4c291450e5d2acd8053",
+        "signature": "746899dd35aa23ff9a1860fd2a28d05b48d553626ff0b54d541b1cb128bbc11e5b6e338d3f1154d9b1e75d14c8325bb41ba7d120eec5c32dd35adfcd3d238400",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
         }
       }
     }
@@ -2381,6 +2681,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.5": {
+        "archive_url": "dist/weather/versions/0.1.5/weather-0.1.5.zip",
+        "sha256": "b85247610a7e764bbf8958abdd6efa2f0acfc0e1ea8e393170c8096b5cec794d",
+        "signature": "07dcd4f7d590dcc77851c797b613f47b6c71abd6e389ea3d62a00f688789bfa1aff29826026f70c73cea1729dcdcba78c8a542a2df441b56d9cb0b3774385e0f",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -2414,6 +2724,27 @@
         "archive_url": "dist/window/versions/0.1.2/window-0.1.2.zip",
         "sha256": "d262182bc6e62da9c6ec5be49300b94e040b2bad4e2e05e9c56aa327cdfd2e01",
         "signature": "b4025ac25947e0dfbc49c8e8669cdfd9da747d39c962eb46a6a0c07c0513b89ea78dfd83316b62dd8b3c0ed1aa6e7b62bd0fdbb2fafbeb52b47d5d0a8ba11e03",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      }
+    }
+  },
+  "youtube": {
+    "name": "YouTube",
+    "description": "Search YouTube, read captions and play videos in mpv or a browser.",
+    "category": "media",
+    "tags": [
+      "youtube",
+      "video",
+      "music"
+    ],
+    "status": "beta",
+    "source_url": "https://github.com/vynkor-core/vynkor-plugins/tree/develop/plugins/youtube",
+    "versions": {
+      "0.1.0": {
+        "archive_url": "dist/youtube/versions/0.1.0/youtube-0.1.0.zip",
+        "sha256": "87b9de1232b48b06338f4293b55aa85c9d37340b30464643f4d18753be49843f",
+        "signature": "0794deb08089361ea3f9d1f6ade0bfbdaf06a3fe6d80b8edbb9e22fe2b7adf9c096cd888cc42373a7ceb9fa33829f8e672d148026c53d1b1bbf0d775cd986f06",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
