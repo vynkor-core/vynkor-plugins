@@ -14,6 +14,7 @@
 //! audio devices without deciding who owns the mic.
 
 use listen::live::{sherpa_decode, spawn_decoder, Job, JobKind, Live, LiveConfig};
+use listen::spot::Heard;
 use listen_engine as listen;
 use synth_engine as synth;
 
@@ -104,7 +105,11 @@ fn err(action_id: String, error: String) -> ActionResponse {
     }
 }
 
-async fn dispatch(client: &mut VynkorClient, req: vynkor_sdk::proto::ActionRequest) -> Envelope {
+async fn dispatch(
+    client: &mut VynkorClient,
+    req: vynkor_sdk::proto::ActionRequest,
+    heard: &tokio::sync::mpsc::UnboundedSender<Heard>,
+) -> Envelope {
     eprintln!(
         "[speech] dispatch {} ({} bytes params)",
         req.action,
@@ -122,7 +127,7 @@ async fn dispatch(client: &mut VynkorClient, req: vynkor_sdk::proto::ActionReque
         "stt_transcribe" => listen::handler::handle_stt_transcribe(client, &req.params_json).await,
         "stt_models" => listen::handler::handle_stt_models(client, &req.params_json).await,
         "stt_listen_start" => {
-            listen::handler::handle_stt_listen_start(client, &req.params_json).await
+            listen::handler::handle_stt_listen_start(client, &req.params_json, heard).await
         }
         "stt_listen_stop" => {
             listen::handler::handle_stt_listen_stop(client, &req.params_json).await
@@ -181,6 +186,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
         );
     }
     let (jobs, mut decoded) = spawn_decoder(sherpa_decode);
+    let (heard_tx, mut heard) = tokio::sync::mpsc::unbounded_channel::<Heard>();
 
     loop {
         // `recv` is cancel-safe (vynkor-sdk 0.0.7): racing it against
@@ -198,6 +204,15 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                 for (event_type, payload) in live.on_decoded(d, still, unix_millis()) {
                     publish(&mut client, event_type, &payload).await;
                 }
+                continue;
+            }
+            Some(h) = heard.recv() => {
+                let payload = serde_json::json!({
+                    "stream_id": h.stream_id,
+                    "name": h.name,
+                    "at_ms": h.at_ms,
+                });
+                publish(&mut client, listen::spot::NAME_EVENT_TYPE, &payload).await;
                 continue;
             }
         };
@@ -225,6 +240,19 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                     );
                     continue;
                 }
+                match listen::spot::push(
+                    chunk.stream_id,
+                    chunk.sample_rate,
+                    chunk.channels.max(1) as u16,
+                    &chunk.data,
+                ) {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(e) => {
+                        println!("[{PLUGIN_ID}] {e}");
+                        continue;
+                    }
+                }
                 match listen::listen::push(
                     chunk.stream_id,
                     chunk.sample_rate,
@@ -249,7 +277,7 @@ async fn serve(mut client: VynkorClient) -> Result<(), VynkorError> {
                         .unwrap_or(listen::request::LISTEN_DEFAULT_STREAM_ID);
                     live.reset(sid);
                 }
-                let resp = dispatch(&mut client, req).await;
+                let resp = dispatch(&mut client, req, &heard_tx).await;
                 let _ = client.send("kernel", resp).await;
             }
             other => {

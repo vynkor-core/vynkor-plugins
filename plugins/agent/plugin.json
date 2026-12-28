@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -118,6 +118,25 @@
             "type": "string",
             "maxLength": 1000,
             "description": "The device's own line for the model, e.g. which of its abilities are not allowed yet."
+          },
+          "persona": {
+            "type": "object",
+            "description": "Who the agent is in this conversation: the name the user calls it by and the character they gave it. Changes how it talks, not what it may do. Send it with every turn.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "character": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

@@ -5,6 +5,8 @@
 pub const GOAL_MAX: usize = 4000;
 pub const CONTEXT_MAX: usize = 8000;
 pub const TITLE_MAX: usize = 200;
+pub const PERSONA_NAME_MAX: usize = 100;
+pub const PERSONA_CHARACTER_MAX: usize = 4000;
 /// Hard cap on goal-loop iterations; keeps a runaway model bounded.
 pub const MAX_STEPS_CAP: u32 = 16;
 
@@ -40,6 +42,18 @@ pub struct GoalStartParams {
     pub device_tools: Vec<crate::device_tools::Offer>,
     /// The device's own line for the model, e.g. what is not allowed there.
     pub device_note: String,
+    /// Who the agent is in this conversation; `None`: its usual self.
+    pub persona: Option<Persona>,
+}
+
+/// A name and a character the person gave the agent. They change how it talks,
+/// never what it may do.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Persona {
+    pub name: String,
+    #[serde(default)]
+    pub character: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +268,22 @@ fn parse_goal_start(body: &serde_json::Value) -> Result<GoalStartParams, String>
     let device_note = opt_str("device_note")?.unwrap_or_default();
     check_size("device_note", &device_note, crate::device_tools::NOTE_MAX)?;
 
+    let persona = match body.get("persona") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let p: Persona = serde_json::from_value(v.clone())
+                .map_err(|e| format!("params.persona must be {{name, character}}: {e}"))?;
+            check_size("persona.name", &p.name, PERSONA_NAME_MAX)?;
+            check_size("persona.character", &p.character, PERSONA_CHARACTER_MAX)?;
+            if p.name.trim().is_empty() {
+                return Err("params.persona.name must be a non-empty string".to_string());
+            }
+            Some(p)
+        }
+    };
+
     Ok(GoalStartParams {
+        persona,
         goal,
         context,
         title,

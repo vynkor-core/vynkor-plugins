@@ -122,6 +122,8 @@ pub struct GoalDoc {
     pub goal: String,
     #[serde(default)]
     pub context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<crate::request::Persona>,
     /// One of the `STATUS_*` constants.
     pub status: String,
     #[serde(default)]
@@ -628,6 +630,7 @@ pub(crate) mod tests {
             title: "t".into(),
             goal: "g".into(),
             context: String::new(),
+            persona: None,
             status: status.into(),
             final_answer: String::new(),
             error: String::new(),

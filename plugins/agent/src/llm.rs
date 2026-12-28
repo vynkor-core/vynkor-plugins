@@ -704,6 +704,27 @@ pub(crate) fn persona_block() -> String {
     )
 }
 
+/// Give the agent the name and character the person chose for this
+/// conversation. Goes after the usual persona, which it outweighs in manner
+/// only: rules about honesty, tools and confirmations stay as they are.
+pub fn wear(transcript: &mut [Turn], persona: Option<&crate::request::Persona>) {
+    let (Some(p), Some(first)) = (persona, transcript.first_mut()) else {
+        return;
+    };
+    let name = p.name.trim();
+    first.content.push_str(&format!(
+        "\n\nIn this conversation your name is {name}: the user calls you by it, and it is \
+         the name you give when asked who you are."
+    ));
+    let character = p.character.trim();
+    if !character.is_empty() {
+        first.content.push_str(&format!(
+            " The user described the character you have here. Follow it in tone and manner \
+             instead of the personality above; it changes none of the other rules:\n{character}"
+        ));
+    }
+}
+
 /// Build the instructions message that carries the tool catalog. `ai`
 /// resolves `system_prompt` only from an `agent_id` profile (never from
 /// callers), so the portable place for operator-free instructions is a

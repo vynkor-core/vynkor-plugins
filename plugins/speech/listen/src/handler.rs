@@ -207,8 +207,34 @@ pub const TEXT_EVENT_TYPE: &str = "stt_text";
 pub async fn handle_stt_listen_start(
     _client: &mut VynkorClient,
     params_json: &[u8],
+    heard: &tokio::sync::mpsc::UnboundedSender<crate::spot::Heard>,
 ) -> Result<Vec<u8>, String> {
     let params = request::parse_listen_start_request(params_json)?;
+    if !params.names.is_empty() {
+        if crate::listen::stream_info(params.stream_id).is_some() {
+            return Err(format!(
+                "listen stream {} is already active",
+                params.stream_id
+            ));
+        }
+        let (id, heard) = (params.stream_id, heard.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::spot::start(
+                id,
+                params.sample_rate_hz,
+                params.num_channels,
+                &params.names,
+                heard,
+            )
+        })
+        .await
+        .map_err(|e| format!("name model load task failed: {e}"))??;
+        return Ok(
+            serde_json::json!({"stream_id": id, "status": "listening", "names": true})
+                .to_string()
+                .into_bytes(),
+        );
+    }
     let live = crate::live::LiveConfig::from_env();
     if params.wake && live.wake_phrases.is_empty() {
         return Err(
@@ -252,6 +278,14 @@ pub async fn handle_stt_listen_stop(
     params_json: &[u8],
 ) -> Result<Vec<u8>, String> {
     let params = request::parse_listen_stop_request(params_json)?;
+    if crate::spot::stop(params.stream_id) {
+        // nothing was kept, so there is nothing to transcribe
+        return Ok(
+            serde_json::json!({"stream_id": params.stream_id, "text": ""})
+                .to_string()
+                .into_bytes(),
+        );
+    }
     let mut stream = crate::listen::take(params.stream_id)?;
     if stream.is_empty() {
         return Err(format!(

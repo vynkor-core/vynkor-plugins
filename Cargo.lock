@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "agent-plugin"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "chrono",
  "regex",
@@ -3123,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "speech-plugin"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "serde_json",
  "speech-listen",

@@ -423,6 +423,7 @@ async fn start_goal(
             .unwrap_or_else(|| default_title(&params.goal)),
         goal: params.goal,
         context: params.context,
+        persona: params.persona,
         status: store::STATUS_RUNNING.to_string(),
         final_answer: String::new(),
         error: String::new(),

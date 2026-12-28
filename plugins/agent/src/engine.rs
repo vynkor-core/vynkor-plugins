@@ -722,7 +722,8 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
     if let Some(id) = smalltalk::agent_id() {
         plan = llm::fallback_plan(&plan, &id);
     }
-    let transcript = llm::small_talk_messages(&doc.goal, &doc.context);
+    let mut transcript = llm::small_talk_messages(&doc.goal, &doc.context);
+    llm::wear(&mut transcript, doc.persona.as_ref());
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
@@ -886,6 +887,7 @@ pub async fn run(
                 dispatch_catalog,
                 native_seed,
             );
+            llm::wear(&mut doc.transcript, doc.persona.as_ref());
             if pilot || llm::cache_first() {
                 if let (Some(origin), Some(goal_turn)) = (&doc.origin, doc.transcript.last_mut()) {
                     goal_turn.content = format!(

@@ -1180,6 +1180,32 @@ async fn history_wins_over_caller_context() {
     );
 }
 
+/// unlike `context`, the persona is there on every turn of a conversation
+#[tokio::test]
+async fn persona_outlives_the_first_turn() {
+    let shim = start_plugin(Config::default()).await;
+    shim.chats_normal("S1", false, vec![turn(1, "q1", "a1", "ok")])
+        .await;
+    let persona = serde_json::json!({"name": "Джарвис", "character": "a dry butler"});
+    // a full goal and the small-talk shortcut
+    for goal in ["what is on my list", "привет"] {
+        shim.push_ai_reply("ok").await;
+        shim.call(
+            "goal_start",
+            serde_json::json!({"goal": goal, "persona": persona}),
+        )
+        .await
+        .unwrap();
+    }
+    for req in shim.ai_requests().await {
+        let req = req.to_string();
+        assert!(req.contains("your name is Джарвис"), "{req}");
+        assert!(req.contains("a dry butler"), "{req}");
+    }
+    let nameless = serde_json::json!({"goal": "g", "persona": {"name": " "}});
+    assert!(shim.call("goal_start", nameless).await.is_err());
+}
+
 #[tokio::test]
 async fn caller_context_still_used_when_history_is_empty() {
     let shim = start_plugin(Config::default()).await;

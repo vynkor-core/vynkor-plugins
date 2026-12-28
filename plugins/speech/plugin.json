@@ -1,6 +1,6 @@
 {
   "plugin_id": "speech",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "permissions": [
     "PERMISSION_AUDIO_STREAM",
     "PERMISSION_EVENT_PUBLISH",
@@ -446,6 +446,37 @@
             "type": "boolean",
             "default": false,
             "description": "Wake listening: keep only the current utterance, transcribe each one, and react to STT_PLUGIN_WAKE_PHRASES: stt_wake_detected {stream_id, phrase, text}, then stt_command {stream_id, text} with what followed the phrase or the next utterance within STT_PLUGIN_WAKE_ARMED_MS. Speech without a wake phrase publishes nothing. Needs the local sherpa model and STT_PLUGIN_WAKE_PHRASES."
+          },
+          "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "Listen only for these names and publish stt_name_heard {stream_id, name, at_ms} the moment one is said. Nothing is transcribed or kept. Needs STT_PLUGIN_NAMES_MODEL_DIR. Exclusive with partial and wake.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "description": "Returned in the event: a-z, 0-9, - and _."
+                },
+                "spellings": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "description": "How the name is said, in the letters of the model's language; 4 letters or more each."
+                }
+              },
+              "required": [
+                "id",
+                "spellings"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -469,6 +500,9 @@
             "type": "boolean"
           },
           "wake": {
+            "type": "boolean"
+          },
+          "names": {
             "type": "boolean"
           }
         },
@@ -813,6 +847,17 @@
         "maximum": 60000,
         "default": 8000,
         "description": "After a bare wake phrase, how long the next utterance counts as the command."
+      },
+      "STT_PLUGIN_NAMES_MODEL_DIR": {
+        "type": "string",
+        "description": "Directory of a streaming transducer (encoder, decoder, joiner, tokens.txt) that listens for names said in its language, e.g. sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (English) or sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16 (Russian). Unset: names streams are refused."
+      },
+      "STT_PLUGIN_NAMES_THRESHOLD": {
+        "type": "number",
+        "minimum": 0.01,
+        "maximum": 0.9,
+        "default": 0.1,
+        "description": "How sure the name model must be. Lower hears more and errs more."
       },
       "STT_PLUGIN_PARTIAL_MS": {
         "type": "integer",
