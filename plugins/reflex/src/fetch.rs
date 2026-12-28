@@ -120,7 +120,7 @@ impl Files {
         if self.server().is_none() {
             let source = runtime().ok_or("there is no Reflex for this kind of computer")?;
             let archive = dir.join("llama.tar.gz");
-            download(&source, &archive, &self.done)?;
+            download(&source, &archive, &self.done, PAUSE)?;
             let unpacked = unpack(&archive, dir);
             let _ = std::fs::remove_file(&archive);
             unpacked?;
@@ -128,7 +128,7 @@ impl Files {
         if self.model().is_none() {
             self.done
                 .store(runtime().map_or(0, |r| r.size), Ordering::Relaxed);
-            download(&MODEL, &dir.join(MODEL_FILE), &self.done)?;
+            download(&MODEL, &dir.join(MODEL_FILE), &self.done, PAUSE)?;
         }
         Ok(())
     }
@@ -156,12 +156,57 @@ impl Files {
     }
 }
 
-/// Into `<to>.part` first; `to` appears only when the sum is right.
-fn download(source: &Source, to: &Path, done: &AtomicU64) -> Result<(), String> {
+/// Between tries, and how many of them may bring nothing: five minutes without a network.
+const PAUSE: Duration = Duration::from_secs(10);
+const EMPTY_TRIES: u32 = 30;
+
+struct Broken {
+    text: String,
+    /// the network went away; the same request may work later
+    again: bool,
+}
+
+impl From<String> for Broken {
+    fn from(text: String) -> Self {
+        Self { text, again: false }
+    }
+}
+
+fn lost(text: String) -> Broken {
+    Broken { text, again: true }
+}
+
+/// Into `<to>.part` first; `to` appears only when the sum is right. A network that
+/// comes and goes only makes it longer.
+fn download(source: &Source, to: &Path, done: &AtomicU64, pause: Duration) -> Result<(), String> {
     let mut part = to.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let have = std::fs::metadata(&part).map_or(0, |m| m.len());
+    let before = done.load(Ordering::Relaxed);
+    let mut empty = 0;
+    loop {
+        let had = std::fs::metadata(&part).map_or(0, |m| m.len());
+        done.store(before, Ordering::Relaxed);
+        let Err(e) = get(source, &part, done) else {
+            break;
+        };
+        let grew = std::fs::metadata(&part).map_or(0, |m| m.len()) > had;
+        empty = if grew { 0 } else { empty + 1 };
+        if !e.again || empty >= EMPTY_TRIES {
+            return Err(e.text);
+        }
+        std::thread::sleep(pause);
+    }
+    if sum(&part)? != source.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err("the downloaded file is damaged, try again".into());
+    }
+    std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// What is missing of the file, in one request.
+fn get(source: &Source, part: &Path, done: &AtomicU64) -> Result<(), Broken> {
+    let have = std::fs::metadata(part).map_or(0, |m| m.len());
     if have < source.size {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(20))
@@ -172,8 +217,11 @@ fn download(source: &Source, to: &Path, done: &AtomicU64) -> Result<(), String> 
             request = request.set("Range", &format!("bytes={have}-"));
         }
         let response = request.call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("the server answered {code}"),
-            ureq::Error::Transport(t) => format!("no connection: {t}"),
+            ureq::Error::Status(code, _) => Broken {
+                text: format!("the server answered {code}"),
+                again: code >= 500,
+            },
+            ureq::Error::Transport(t) => lost(format!("no connection: {t}")),
         })?;
         // a server that ignores the range sends the file from its start
         let resumed = response.status() == 206;
@@ -183,7 +231,7 @@ fn download(source: &Source, to: &Path, done: &AtomicU64) -> Result<(), String> 
             .write(true)
             .append(resumed)
             .truncate(!resumed)
-            .open(&part)
+            .open(part)
             .map_err(|e| format!("{}: {e}", part.display()))?;
         done.fetch_add(start, Ordering::Relaxed);
         // one byte more than expected is enough to know it is another file
@@ -192,7 +240,7 @@ fn download(source: &Source, to: &Path, done: &AtomicU64) -> Result<(), String> 
         loop {
             let n = body
                 .read(&mut buf)
-                .map_err(|e| format!("the download stopped: {e}"))?;
+                .map_err(|e| lost(format!("the download stopped: {e}")))?;
             if n == 0 {
                 break;
             }
@@ -203,14 +251,10 @@ fn download(source: &Source, to: &Path, done: &AtomicU64) -> Result<(), String> 
         file.sync_all()
             .map_err(|e| format!("cannot write the file: {e}"))?;
     }
-    if std::fs::metadata(&part).map_or(0, |m| m.len()) < source.size {
-        return Err("the download stopped early".into());
+    if std::fs::metadata(part).map_or(0, |m| m.len()) < source.size {
+        return Err(lost("the download stopped early".into()));
     }
-    if sum(&part)? != source.sha256 {
-        let _ = std::fs::remove_file(&part);
-        return Err("the downloaded file is damaged, try again".into());
-    }
-    std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
+    Ok(())
 }
 
 fn sum(path: &Path) -> Result<String, String> {
@@ -248,39 +292,46 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
-    /// Answers one request with `body`, from the asked place if there is one.
-    fn serve_once(body: &'static [u8]) -> String {
+    /// Answers requests with `body`, from the asked place if there is one; each answer
+    /// breaks off after `piece` bytes.
+    fn serve(body: &'static [u8], piece: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/f", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut from = None;
-            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
-                let line = line.unwrap().to_ascii_lowercase();
-                if line.is_empty() {
-                    break;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut from = None;
+                for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                    let line = line.unwrap().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(r) = line.strip_prefix("range: bytes=") {
+                        from = r.trim_end_matches('-').parse::<usize>().ok();
+                    }
                 }
-                if let Some(r) = line.strip_prefix("range: bytes=") {
-                    from = r.trim_end_matches('-').parse::<usize>().ok();
-                }
+                let (code, rest) = match from {
+                    Some(n) => ("206 Partial Content", &body[n..]),
+                    None => ("200 OK", body),
+                };
+                let head = format!(
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(&rest[..piece.min(rest.len())]).unwrap();
             }
-            let (code, rest) = match from {
-                Some(n) => ("206 Partial Content", &body[n..]),
-                None => ("200 OK", body),
-            };
-            let head = format!(
-                "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                rest.len()
-            );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(rest).unwrap();
         });
         url
     }
 
     fn source(body: &'static [u8]) -> Source {
+        broken_source(body, usize::MAX)
+    }
+
+    fn broken_source(body: &'static [u8], piece: usize) -> Source {
         Source {
-            url: Box::leak(serve_once(body).into_boxed_str()),
+            url: Box::leak(serve(body, piece).into_boxed_str()),
             sha256: Box::leak(format!("{:x}", Sha256::digest(body)).into_boxed_str()),
             size: body.len() as u64,
         }
@@ -292,10 +343,23 @@ mod tests {
         let to = dir.path().join("f");
         std::fs::write(dir.path().join("f.part"), b"hello ").unwrap();
         let done = AtomicU64::new(0);
-        download(&source(b"hello world"), &to, &done).unwrap();
+        download(&source(b"hello world"), &to, &done, Duration::ZERO).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"hello world");
         assert_eq!(done.load(Ordering::Relaxed), 11);
         assert!(!dir.path().join("f.part").exists());
+    }
+
+    #[test]
+    fn a_network_that_comes_and_goes_only_takes_longer() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("f");
+        let done = AtomicU64::new(100);
+        let s = broken_source(b"hello world", 3);
+        download(&s, &to, &done, Duration::ZERO).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"hello world");
+        assert_eq!(done.load(Ordering::Relaxed), 111, "nothing counted twice");
+        let e = download(&broken_source(b"x", 0), &to, &done, Duration::ZERO);
+        assert!(e.is_err(), "it does not try for ever");
     }
 
     #[test]
@@ -304,7 +368,7 @@ mod tests {
         let to = dir.path().join("f");
         let mut s = source(b"hello world");
         s.sha256 = "00";
-        let e = download(&s, &to, &AtomicU64::new(0)).unwrap_err();
+        let e = download(&s, &to, &AtomicU64::new(0), Duration::ZERO).unwrap_err();
         assert!(e.contains("damaged"), "{e}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
