@@ -75,6 +75,62 @@ pub fn split(chosen: Catalog, all: &Catalog, core: &[String]) -> (Catalog, Vec<S
     (open, closed)
 }
 
+/// The tools each conversation was given, by session, exactly as they were sent.
+#[derive(Debug, Default)]
+pub struct Shelves(std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<Value>)>>);
+
+const SHELVES_MAX: usize = 32;
+
+impl Shelves {
+    /// What `doc` has now.
+    pub fn note(&self, doc: &GoalDoc) {
+        let (Some(session), Some(tools)) = (&doc.session_id, &doc.native_tools) else {
+            return;
+        };
+        if tools.is_empty() {
+            return;
+        }
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.insert(session.clone(), (crate::store::now_ms(), tools.clone()));
+        if map.len() > SHELVES_MAX {
+            let oldest = map.iter().min_by_key(|(_, (at, _))| *at);
+            if let Some(k) = oldest.map(|(k, _)| k.clone()) {
+                map.remove(&k);
+            }
+        }
+    }
+
+    /// A conversation keeps the tools it had, word for word and in their places,
+    /// and what `next` has besides goes after them: a changed list is a new
+    /// beginning, paid for in full together with the history behind it. A few
+    /// tools too many cost next to nothing. `next` as it is when they do not fit
+    /// any more.
+    pub fn keep(&self, session: Option<&str>, next: Vec<Value>, all: &Catalog) -> Vec<Value> {
+        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((_, before)) = session.and_then(|s| map.get(s)) else {
+            return next;
+        };
+        let name = |t: &Value| t["name"].as_str().unwrap_or_default().to_string();
+        let given: BTreeMap<String, &Value> = next.iter().map(|t| (name(t), t)).collect();
+        let mut tools = Vec::new();
+        for t in before {
+            let n = name(t);
+            if all.get(&n).is_some() {
+                tools.push(t.clone());
+            } else if let Some(now) = given.get(&n) {
+                // the agent's own, not in the catalog: what they say now counts
+                tools.push((*now).clone());
+            }
+        }
+        let had: std::collections::BTreeSet<String> = tools.iter().map(name).collect();
+        tools.extend(next.iter().filter(|t| !had.contains(&name(t))).cloned());
+        if tools.len() > START_MAX {
+            return next;
+        }
+        tools
+    }
+}
+
 /// `tool_open` itself, in `ai`'s `tools` shape.
 pub fn spec() -> Value {
     json!({
@@ -263,5 +319,43 @@ mod tests {
         assert_eq!(names_of(&json!({"names": ["a", "b"]})), ["a", "b"]);
         assert_eq!(names_of(&json!({"names": "a, b"})), ["a", "b"]);
         assert!(names_of(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_tools_in_place() {
+        let all = catalog((0..60).map(|i| tool(&format!("t{i}"), 50)).collect());
+        let core = ["t0".to_string()];
+        let sent = |names: &[&str]| {
+            let picked = names.iter().map(|n| all.get(n).unwrap().clone()).collect();
+            arrange(llm::catalog_tools_param(&catalog(picked)), &core)
+        };
+        let names = |tools: &[Value]| {
+            let all: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+            all.join(" ")
+        };
+        let shelves = Shelves::default();
+        let mut doc = crate::store::tests::sample("running");
+        doc.session_id = Some("S".into());
+        let mut first = shelves.keep(Some("S"), sent(&["t0", "t5"]), &all);
+        assert_eq!(names(&first), "t0 tool_open t5");
+        // the parameters shown differ from goal to goal: the ones sent stay
+        first[2]["description"] = "as it was sent".into();
+        doc.native_tools = Some(first.clone());
+        shelves.note(&doc);
+        let next = shelves.keep(Some("S"), sent(&["t0", "t3", "t5"]), &all);
+        assert_eq!(names(&next), "t0 tool_open t5 t3");
+        assert_eq!(next[..3], first[..]);
+        // another conversation starts with its own
+        let other = shelves.keep(Some("X"), sent(&["t0", "t3"]), &all);
+        assert_eq!(names(&other), "t0 tool_open t3");
+        // a tool that was taken away is not offered again
+        let less = catalog(all.tools[..5].to_vec());
+        let kept = shelves.keep(Some("S"), sent(&["t0", "t3"]), &less);
+        assert_eq!(names(&kept), "t0 tool_open t3");
+        // too many: afresh
+        doc.native_tools = Some(llm::catalog_tools_param(&catalog(all.tools[..48].to_vec())));
+        shelves.note(&doc);
+        let afresh = shelves.keep(Some("S"), sent(&["t0", "t55"]), &all);
+        assert_eq!(names(&afresh), "t0 tool_open t55");
     }
 }

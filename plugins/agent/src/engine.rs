@@ -673,18 +673,20 @@ fn own_words(doc: &GoalDoc) -> bool {
         .is_none_or(|o| !OTHERS.iter().any(|s| o.source.starts_with(s)))
 }
 
-/// What the user told about themselves goes with the role message.
-fn know_owner(transcript: &mut [Turn], owner: &memory::Owner) {
-    if let (Some(block), Some(first)) = (owner.block(), transcript.first_mut()) {
-        first.content.push_str(&block);
-    }
-    if let (false, Some(first)) = (owner.remembers(), transcript.first_mut()) {
-        first.content.push_str(
-            "\n\nLearning from conversations is off: what the user mentions is not kept for \
+/// What the user told about themselves, the agent's name, and whether anything
+/// said here is kept.
+fn settings(persona: Option<&crate::request::Persona>, owner: &memory::Owner) -> Vec<String> {
+    let mut parts: Vec<String> = llm::persona_text(persona).into_iter().collect();
+    parts.extend(owner.block());
+    if !owner.remembers() {
+        parts.push(
+            "Learning from conversations is off: what the user mentions is not kept for \
              other conversations. Never say you saved or noted it, unless memory_save has just \
-             succeeded. Do not bring the memory up yourself.",
+             succeeded. Do not bring the memory up yourself."
+                .into(),
         );
     }
+    parts
 }
 
 async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, String> {
@@ -693,8 +695,8 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
         plan = llm::fallback_plan(&plan, &id);
     }
     let mut transcript = llm::small_talk_messages(&doc.goal, &doc.context);
-    llm::wear(&mut transcript, doc.persona.as_ref());
-    know_owner(&mut transcript, &owner_or_default(rpc).await);
+    let owner = owner_or_default(rpc).await;
+    llm::settle(&mut transcript, &settings(doc.persona.as_ref(), &owner));
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
@@ -843,6 +845,11 @@ pub async fn run(
                     // the same for every goal, so in front, where it is cached
                     tools.splice(0..0, memory::tool_specs(owner.remembers()));
                 }
+                if !closed.is_empty() {
+                    tools = config
+                        .shelves
+                        .keep(doc.session_id.as_deref(), tools, catalog);
+                }
                 tools
             } else {
                 Vec::new()
@@ -872,8 +879,6 @@ pub async fn run(
                 dispatch_catalog,
                 native_seed,
             );
-            llm::wear(&mut doc.transcript, doc.persona.as_ref());
-            know_owner(&mut doc.transcript, &owner);
             if native_seed && !closed.is_empty() {
                 // the same for every goal, so with the part that is cached
                 if let Some(head) = doc.transcript.first_mut() {
@@ -890,7 +895,15 @@ pub async fn run(
                     );
                 }
             }
-            weave_history(&mut doc.transcript, history);
+            let parts = settings(doc.persona.as_ref(), &owner);
+            if doc.transcript.first().is_some_and(|t| t.role == "system") {
+                weave_history(&mut doc.transcript, history);
+                llm::settle(&mut doc.transcript, &parts);
+            } else {
+                // the first question joins the instructions, so they come first
+                llm::settle(&mut doc.transcript, &parts);
+                weave_history(&mut doc.transcript, history);
+            }
             let (facts, past) = tokio::join!(
                 async { memory::recall(rpc, &doc.goal, query.as_ref(), owner.remembers()).await },
                 async {
@@ -923,6 +936,9 @@ pub async fn run(
                 "{}",
                 llm::prompt_breakdown(&doc.id, llm_catalog, dispatch_catalog, &doc.transcript)
             );
+            if !closed.is_empty() {
+                config.shelves.note(doc);
+            }
             doc.checkpoint = store::Checkpoint::Replayable;
             persist(db, doc).await?;
         }
@@ -1149,6 +1165,7 @@ pub async fn run(
             {
                 let names = tool_shelf::names_of(&params);
                 let told = tool_shelf::open(doc, catalog, &names);
+                config.shelves.note(doc);
                 push_tool_result(doc, format!("[TOOL RESULT name={name} status=ok]\n{told}"))?;
                 next_step(doc, "tool_open", json!({"tools": names}));
                 persist(db, doc).await?;
@@ -1292,7 +1309,15 @@ pub async fn run(
                 let observed =
                     dispatch_observe_value(rpc, doc, spec.timeout_ms, &name, params).await?;
                 doc.checkpoint = store::Checkpoint::Replayable;
-                if let Some(result) = observed {
+                // another call of the same step still waits: the model speaks for both
+                if let Some(result) = observed.filter(|_| doc.pending_calls.is_empty()) {
+                    let quick = (config.quick_answers && first_call)
+                        .then(|| crate::quick::answer(&doc.goal, &name, &result))
+                        .flatten();
+                    if let Some(answer) = quick {
+                        finish_canned(db, doc, answer, "quick").await?;
+                        return Ok(());
+                    }
                     if let Some(answer) = crate::templates::answer(
                         &config.templates,
                         &doc.goal,

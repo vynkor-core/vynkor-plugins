@@ -706,6 +706,21 @@ pub fn handle_goal_cost(db: &AiDb, params: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// `usage_period`: what was spent between two moments, and on what.
+pub fn handle_usage_period(db: &AiDb, params: &[u8]) -> Result<Vec<u8>, String> {
+    #[derive(serde::Deserialize)]
+    struct Params {
+        from_ms: i64,
+        to_ms: Option<i64>,
+        top: Option<u32>,
+    }
+    let p: Params = serde_json::from_slice(params).map_err(|e| format!("invalid params: {e}"))?;
+    let to = p.to_ms.unwrap_or(i64::MAX);
+    let data = crate::telemetry::period(db, p.from_ms, to, p.top.unwrap_or(5).min(50))
+        .map_err(|e| format!("db error: {e}"))?;
+    serde_json::to_vec(&data).map_err(|e| format!("failed to encode response: {e}"))
+}
+
 pub fn handle_usage_stats(db: &AiDb) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&db.usage_stats().map_err(|e| format!("db error: {e}"))?)
         .map_err(|e| format!("failed to encode response: {e}"))

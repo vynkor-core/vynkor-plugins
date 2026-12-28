@@ -29,6 +29,7 @@ pub mod engine;
 pub mod llm;
 pub mod memory;
 pub mod param_usage;
+pub mod quick;
 pub mod recall;
 pub mod request;
 pub mod routines;
@@ -84,6 +85,10 @@ pub struct Config {
     pub dedupe_window_ms: i64,
     /// Answer templates by tool name (`AGENT_PLUGIN_ANSWER_TEMPLATES`).
     pub templates: std::sync::Arc<std::collections::BTreeMap<String, String>>,
+    /// Plain requests answered without a second call to the model.
+    pub quick_answers: bool,
+    /// The tools each conversation was given.
+    pub shelves: std::sync::Arc<tool_shelf::Shelves>,
 }
 
 impl Default for Config {
@@ -102,6 +107,8 @@ impl Default for Config {
             recent: dedupe::Recent::default(),
             dedupe_window_ms: 0,
             templates: Default::default(),
+            quick_answers: false,
+            shelves: Default::default(),
         }
     }
 }
@@ -165,6 +172,8 @@ impl Config {
             recent: d.recent,
             dedupe_window_ms: dedupe::window_ms(),
             templates: std::sync::Arc::new(templates::load()),
+            quick_answers: quick::on(),
+            shelves: Default::default(),
         }
     }
 }

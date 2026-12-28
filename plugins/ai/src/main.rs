@@ -79,6 +79,7 @@ fn manifest() -> PluginManifest {
             "usage_stats".to_string(),
             "ai_status".to_string(),
             "usage_goal_cost".to_string(),
+            "usage_period".to_string(),
             "connection_warm".to_string(),
         ],
         action_specs: vynkor_plugin_manifest::action_specs(),
@@ -139,6 +140,7 @@ async fn handle_action_request(
         "list_agents" => handler::handle_list_agents(db),
         "usage_stats" => handler::handle_usage_stats(db),
         "usage_goal_cost" => handler::handle_goal_cost(db, &req.params_json),
+        "usage_period" => handler::handle_usage_period(db, &req.params_json),
         "connection_warm" => handler::handle_connection_warm(caller, &req.params_json, db).await,
         "refresh_models" => handler::handle_refresh_models(caller, db, &cfg.discovery).await,
         other => {

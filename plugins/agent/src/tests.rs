@@ -3608,3 +3608,60 @@ async fn with_learning_off_a_mention_is_not_saved() {
     let index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
     assert_eq!(index.as_array().unwrap().len(), 1);
 }
+
+/// Scoped `AGENT_PLUGIN_CACHE_FIRST=on`.
+struct CacheFirstGuard;
+
+impl Drop for CacheFirstGuard {
+    fn drop(&mut self) {
+        std::env::remove_var("AGENT_PLUGIN_CACHE_FIRST");
+    }
+}
+
+#[tokio::test]
+async fn agents_share_the_beginning_of_a_request() {
+    let shim = start_plugin(Config::default()).await;
+    std::env::set_var("AGENT_PLUGIN_CACHE_FIRST", "on");
+    let _cache = CacheFirstGuard;
+    shim.chats_normal("S1", false, vec![turn(1, "q1", "a1", "ok")])
+        .await;
+    for (name, me) in [("Джарвис", "Анна"), ("Пятница", "Борис")] {
+        shim.call("owner_set", serde_json::json!({"name": me}))
+            .await
+            .unwrap();
+        shim.push_ai_reply("ok").await;
+        shim.call(
+            "goal_start",
+            serde_json::json!({"goal": "какая версия ядра", "persona": {"name": name}}),
+        )
+        .await
+        .unwrap();
+    }
+    let asked = shim.ai_requests().await;
+    let msg = |r: usize, m: usize| asked[r]["messages"][m]["content"].as_str().unwrap();
+    assert_eq!(asked[0]["messages"][0]["role"], "system");
+    assert_eq!(msg(0, 0), msg(1, 0));
+    assert_eq!(asked[0]["tools"], asked[1]["tools"]);
+    assert!(msg(0, 1).starts_with("[SETTINGS]") && msg(0, 1).ends_with("q1"));
+    assert!(msg(0, 1).contains("Джарвис") && msg(0, 1).contains("Анна"));
+    assert!(msg(1, 1).contains("Пятница") && msg(1, 1).contains("Борис"));
+}
+
+#[tokio::test]
+async fn a_plain_request_takes_one_call_to_the_model() {
+    let shim = start_plugin(Config {
+        quick_answers: true,
+        ..Config::default()
+    })
+    .await;
+    // not one of the known tools: the model puts it into words
+    shim.push_ai_reply(r#"{"tool": "ping_a", "params": {}}"#)
+        .await;
+    shim.push_ai_reply("pong").await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "какой заряд"}))
+        .await
+        .unwrap();
+    assert_eq!(res["final_answer"], "pong");
+    assert_eq!(shim.ai_requests().await.len(), 2);
+}

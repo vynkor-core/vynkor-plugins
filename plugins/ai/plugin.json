@@ -1,6 +1,6 @@
 {
   "plugin_id": "ai",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "permissions": [
     "network",
     "secrets"
@@ -478,6 +478,21 @@
         "required": ["goal_id"],
         "properties": {
           "goal_id": {"type": "string"}
+        }
+      },
+      "output": {"type": "object"}
+    },
+    {
+      "name": "usage_period",
+      "description": "Report what the models cost between two moments: in all, by purpose, by model, and the goals that took the most. Read-only.",
+      "risk": "low",
+      "input": {
+        "type": "object",
+        "required": ["from_ms"],
+        "properties": {
+          "from_ms": {"type": "integer"},
+          "to_ms": {"type": "integer"},
+          "top": {"type": "integer", "minimum": 0, "maximum": 50, "default": 5}
         }
       },
       "output": {"type": "object"}
