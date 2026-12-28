@@ -7,7 +7,8 @@
 # also needs its wiring in plugin.json (`x-choices`) and a plugin that knows its API.
 # gpg asks for the passphrase of the app's update key; the key never goes to CI.
 # Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY;
-# VYNKOR_UPDATE_KEY_GPG (~/.sign/vynkor_update.gpg).
+# VYNKOR_UPDATE_KEY_GPG (~/.sign/vynkor_update.gpg); VYNKOR_UPDATE_PASSFILE: a file with
+# the passphrase, for a run without questions.
 # Needs rclone, python3 with cryptography.
 set -euo pipefail
 [[ $# -eq 0 ]] || { sed -n '2,/^set/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
@@ -20,7 +21,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-gpg --quiet --decrypt "$key" | python3 "$here/sign.py" "$work/search.json"
+gpg_args=(--quiet --decrypt)
+[[ -z ${VYNKOR_UPDATE_PASSFILE:-} ]] ||
+  gpg_args=(--batch --pinentry-mode loopback --passphrase-file "$VYNKOR_UPDATE_PASSFILE" "${gpg_args[@]}")
+gpg "${gpg_args[@]}" "$key" | python3 "$here/sign.py" "$work/search.json"
 
 export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare
 export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
