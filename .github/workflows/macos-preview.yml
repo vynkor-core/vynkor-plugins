@@ -27,7 +27,7 @@ jobs:
         run: |
           test "$(uname -m)" = "$EXPECTED_ARCH"
           scripts/package-macos-preview.sh macos-preview
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plugins-macos-${{ matrix.arch }}
           path: macos-preview/
