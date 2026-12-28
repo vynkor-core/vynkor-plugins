@@ -28,6 +28,7 @@ pub mod discovery;
 pub mod engine;
 pub mod llm;
 pub mod memory;
+mod named;
 pub mod param_usage;
 pub mod quick;
 pub mod recall;
@@ -480,6 +481,7 @@ async fn start_goal(
         session_id: resolved.map(|r| r.id),
         origin: Some(origin),
         history_hint: String::new(),
+        named: Vec::new(),
         tool_trace: Vec::new(),
         recalled_sessions: Vec::new(),
         device_tools: device_tools::bind(caller, params.device_tools),

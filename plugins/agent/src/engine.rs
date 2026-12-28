@@ -577,7 +577,8 @@ pub(crate) async fn dispatch_observe_value(
     if let Some(snapshot) = crate::param_usage::record(name, &params) {
         crate::param_usage::save(rpc, 5_000, snapshot);
     }
-    let mut outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
+    let sent = crate::named::attach(name, params.clone(), &doc.named);
+    let mut outcome = rpc.call(name, sent, spec_timeout_ms).await;
     if outcome.is_err() && is_device_target(name) {
         let err = outcome.as_ref().err().unwrap().to_string();
         if is_retryable_device_error(&err) {
@@ -778,6 +779,10 @@ pub async fn run(
     let query = match &entry {
         Entry::Fresh { history, query } => {
             doc.history_hint = history_text(history);
+            if own_words(doc) {
+                let asked = history.iter().map(|(q, _)| q.as_str());
+                doc.named = crate::named::addresses(asked.chain([doc.goal.as_str()]));
+            }
             query.clone()
         }
         Entry::ApprovedResume | Entry::Recovered => None,

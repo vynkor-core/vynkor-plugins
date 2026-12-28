@@ -194,6 +194,13 @@ this question.
 The filter's index is built in the background, soon after the start and only
 for tools whose text changed. Until it is ready tools are picked by keywords.
 
+### Addresses the person named
+
+`web_read` (search 0.1.6) opens only pages a search found or the person named. The
+agent takes the addresses from the person's own messages of the conversation and adds
+them to the call as `named_by_user`, replacing whatever the model wrote there. A goal
+that a schedule, an e-mail or another outside source started names nothing.
+
 ### Start-up self-check
 
 A few seconds after start the agent checks that every `ai` profile it is set
