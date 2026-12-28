@@ -20,12 +20,13 @@ blocks unwrapped, qwen-style `<tool_call>` drift tolerated).
 
 ## Operator note
 
-`agent` declares two kernel permissions — `PERMISSION_STORAGE` +
-`PERMISSION_EVENT_PUBLISH` (same shape as `scheduler`). It holds
+`agent` declares three kernel permissions: `PERMISSION_STORAGE`,
+`PERMISSION_EVENT_PUBLISH` and `PERMISSION_NETWORK` (since 0.1.19; weather, maps,
+exchange rates, GitHub and RSS ask it of their caller). It holds
 `PERMISSION_STORAGE` because it calls `database`'s gated actions directly
 (T-19 anti-laundering).
 
-**Permissions for dispatched tools are NOT declared in this manifest** —
+**Other permissions for dispatched tools are NOT declared in this manifest** —
 they come from the operator's JWT grant for `agent`. T-19 requires the
 *caller* of a gated action to hold that action's permission, so if you put
 `notify_send` on the allowlist, mint the agent's token with
@@ -200,6 +201,22 @@ for tools whose text changed. Until it is ready tools are picked by keywords.
 agent takes the addresses from the person's own messages of the conversation and adds
 them to the call as `named_by_user`, replacing whatever the model wrote there. A goal
 that a schedule, an e-mail or another outside source started names nothing.
+
+### Short commands without the LLM (opt-in)
+
+With the `reflex` plugin installed, `AGENT_PLUGIN_REFLEX` decides what happens
+to phrases like "сделай потише" or "how much battery is left":
+
+- `off` (default): nothing changes;
+- `shadow`: reflex is asked, its decision is written to the goal as a step of
+  kind `reflex`, and the LLM answers as usual, so the two can be compared;
+- `on`: a sure decision is carried out and answered from a template. The calls
+  are limited to the list in `src/reflex.rs` (sound, screen, player, lights and
+  plugs, Bluetooth, and reading lists and states), never high risk or needing
+  confirmation.
+
+If reflex is missing, slow or unsure, or a call fails, the LLM takes the goal.
+Goals from a phone that brings its own tools always go to the LLM.
 
 ### Start-up self-check
 

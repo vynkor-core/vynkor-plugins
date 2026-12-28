@@ -1,0 +1,63 @@
+percent	громкость сорок	40
+percent	звук на тридцать пять	35
+percent	поставь 60 процентов	60
+percent	подсветку на половину поставь	50
+percent	volume seventy five	75
+percent	set it to max	100
+percent	измени громкость на максимальную	100
+percent	яркость на минимальный уровень	0
+percent	сделай до семидесяти	70
+percent	громче	None
+percent	от 20 до 40	None
+percent	громкость 400	None
+seconds	перемотай на полминуты	30
+seconds	назад на минуту	60
+seconds	вперёд на две минуты	120
+seconds	skip ahead 20 seconds	20
+seconds	go back half a minute	30
+seconds	минуту двадцать секунд	80
+seconds	jump forward a couple of minutes	120
+seconds	перемотай чуть-чуть	None
+room	включи свет на кухне	кухня
+room	погаси в спальне	спальня
+room	свет в ванной	ванная
+room	turn on the living room light	living room
+room	включи свет	None
+room	свет на кухне и в спальне	None
+stop:volume.up	сделай громче	None
+stop:volume.up	ничего не слышу, прибавь	None
+stop:volume.up	не трогай звук	ban
+stop:volume.down	don't touch the volume	ban
+stop:dnd.on	не беспокоить	None
+stop:dnd.on	turn on do not disturb	None
+stop:media.next	эта не нравится, дальше	None
+stop:lock.screen	как заблокировать экран	question
+stop:lock.screen	how do I lock the screen	question
+stop:media.status	как называется песня	None
+stop:weather.now	how is it outside	None
+stop:media.pause	когда песня закончится, поставь на паузу	condition
+stop:media.pause	поставь на паузу, когда придёт мама	condition
+stop:light.off	через десять минут выключи свет	delay
+stop:media.pause	pause it in an hour	delay
+stop:weather.now	какая погода завтра	delay
+stop:weather.now	погода в Париже	other place
+stop:weather.now	weather in Rome	other place
+stop:weather.now	какая погода на улице	None
+stop:weather.now	is it raining in the city	None
+stop:media.pause	pause the music and turn off the light	two
+stop:media.play	go ahead and play	None
+stop:light.off	выключи телевизор	other tv
+stop:light.off	выключи комп	other computer
+stop:lock.screen	заблокируй комп	None
+stop:media.pause	phone's ringing, pause it	None
+stop:volume.down	громкость на телефоне убавь	other phone
+stop:mute.on	он сказал выключи звук	retold
+stop:light.off	переведи: выключи свет	retold
+stop:mute.on	someone's at the door, cut the sound	None
+stop:media.status	назови название композиции	None
+stop:wifi.status	tell me if the wifi works	None
+stop:media.pause	pause it if mom comes	condition
+stop:system.load	насколько загружен компьютер	None
+stop:bt.off	выключи блютуз на ноуте	None
+stop:power.saver	put the laptop in power saving mode	None
+stop:system.load	покажи загрузку на телефоне	other phone

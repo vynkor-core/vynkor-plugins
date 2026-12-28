@@ -56,6 +56,9 @@ AGENT_PLUGIN_SMALL_TALK=off            # on: greetings/thanks skip the tool loop
 # AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS=20 # hide never-used optional params after N calls of a tool; 0 = off
 # AGENT_PLUGIN_DEDUPE_MS=5000           # same goal twice within this window joins the first; 0 = off
 
+# --- Short commands without the LLM (reflex plugin) ---
+AGENT_PLUGIN_REFLEX=off                       # off | shadow | on (needs the reflex plugin)
+
 # --- Learned routines -----------------------------------------------------------
 # Repeated single-tool device commands are mined nightly on a LOCAL model and
 # then served with no LLM call. Operator commands:

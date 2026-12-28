@@ -54,6 +54,7 @@ fn manifest() -> PluginManifest {
         permissions: vec![
             "PERMISSION_STORAGE".into(),
             "PERMISSION_EVENT_PUBLISH".into(),
+            "PERMISSION_NETWORK".into(),
         ],
         actions: ACTIONS.iter().map(|s| s.to_string()).collect(),
         action_specs: vynkor_plugin_manifest::action_specs(),

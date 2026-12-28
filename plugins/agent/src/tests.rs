@@ -80,6 +80,18 @@ fn fixture_registry() -> Value {
                  "requires_confirmation": false}
             ]
         },
+        // Offered only where a test allowlists them (reflex).
+        "system": {
+            "actions": ["sys_volume", "sys_volume_set"],
+            "action_specs": [
+                {"name": "sys_volume", "description": "Volume",
+                 "params_schema": "{\"type\":\"object\"}", "risk": "low",
+                 "requires_confirmation": false},
+                {"name": "sys_volume_set", "description": "Set volume",
+                 "params_schema": "{\"type\":\"object\"}", "risk": "medium",
+                 "requires_confirmation": false}
+            ]
+        },
         // Allowlisted test tools: a running plugin must declare them, or
         // the catalog drops them as offline (`tools::drop_offline`).
         "ping": {
@@ -618,6 +630,9 @@ async fn run_shim(
                             .unwrap_or(Value::Null);
                         let outcome = if req.action.starts_with("db_") {
                             db.lock().await.handle(&req.action, params)
+                        } else if req.action == "reflex_route" {
+                            let set = db.lock().await.kv.get("__reflex__").cloned();
+                            set.ok_or_else(|| "action not found: reflex_route".to_string())
                         } else if req.action == "vec_upsert" {
                             handle_vec_upsert(&vec_store, params).await
                         } else if req.action == "vec_delete" {
@@ -645,11 +660,18 @@ async fn run_shim(
                             }
                         } else {
                             let action_is_secret = req.action == "secret_get";
+                            let volume = match req.action.as_str() {
+                                "sys_volume" => Some(serde_json::json!({"percent": 65})),
+                                "sys_volume_set" => Some(params.clone()),
+                                _ => None,
+                            };
                             let big = params.get("big").and_then(Value::as_bool) == Some(true);
                             let envfail = req.action == "fs_read"
                                 && params.get("path").and_then(Value::as_str) == Some("/tmp/envfail");
                             dispatched.lock().await.push((req.action.clone(), params));
-                            if envfail {
+                            if let Some(v) = volume {
+                                Ok(v)
+                            } else if envfail {
                                 Err("read failed:\nDB_PASSWORD=hunter2\nAPI_KEY=abc".to_string())
                             } else if action_is_secret {
                                 Ok(serde_json::json!({"secret": "hunter2", "note": "hunter2"}))
@@ -3667,4 +3689,120 @@ async fn a_plain_request_takes_one_call_to_the_model() {
         .unwrap();
     assert_eq!(res["final_answer"], "pong");
     assert_eq!(shim.ai_requests().await.len(), 2);
+}
+
+/// Sets the reflex mode for one test and restores it after.
+struct ReflexEnvGuard;
+
+impl ReflexEnvGuard {
+    fn set(mode: &str) -> Self {
+        std::env::set_var(agent_plugin::reflex::REFLEX_ENV, mode);
+        std::env::set_var(
+            "AGENT_PLUGIN_ALLOWED_ACTIONS",
+            "notify_send,fs_read,secret_get,ping_a,ping_b,sys_volume,sys_volume_set",
+        );
+        ReflexEnvGuard
+    }
+}
+
+impl Drop for ReflexEnvGuard {
+    fn drop(&mut self) {
+        std::env::remove_var(agent_plugin::reflex::REFLEX_ENV);
+        std::env::set_var(
+            "AGENT_PLUGIN_ALLOWED_ACTIONS",
+            "notify_send,fs_read,secret_get,ping_a,ping_b",
+        );
+    }
+}
+
+async fn seed_reflex(shim: &Shim, decision: Value) {
+    let mut db = shim.db.lock().await;
+    db.kv.insert("__reflex__".to_string(), decision);
+}
+
+fn louder() -> Value {
+    serde_json::json!({
+        "decision": "act", "card": "volume.up", "sure": 0.99, "ms": 200,
+        "steps": [
+            {"action": "sys_volume", "params": {}},
+            {"action": "sys_volume_set", "params":
+                {"percent": {"$last": "percent", "add": 10, "min": 0, "max": 100}}},
+        ],
+        "reply": "Громкость {percent}%.",
+    })
+}
+
+async fn say(shim: &Shim, goal: &str) -> Value {
+    let goal = serde_json::json!({ "goal": goal });
+    shim.call("goal_start", goal).await.unwrap()
+}
+
+#[tokio::test]
+async fn reflex_carries_out_a_command_without_llm() {
+    let shim = start_plugin(Config::default()).await;
+    let _env = ReflexEnvGuard::set("on");
+    seed_reflex(&shim, louder()).await;
+
+    let res = say(&shim, "сделай громче").await;
+    assert_eq!(res["status"], "completed", "{res}");
+    assert_eq!(res["final_answer"], "Громкость 75%.", "{res}");
+    assert!(shim.ai_requests().await.is_empty());
+    let calls = shim.dispatched().await;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, "sys_volume_set");
+    assert_eq!(calls[1].1, serde_json::json!({"percent": 75}));
+}
+
+#[tokio::test]
+async fn reflex_in_shadow_only_writes_its_decision_down() {
+    let shim = start_plugin(Config::default()).await;
+    let _env = ReflexEnvGuard::set("shadow");
+    seed_reflex(&shim, louder()).await;
+    shim.push_ai_reply("ответ модели").await;
+
+    let res = say(&shim, "сделай громче").await;
+    assert_eq!(res["final_answer"], "ответ модели", "{res}");
+    assert!(shim.dispatched().await.is_empty());
+    assert_eq!(res["steps"][0]["kind"], "reflex");
+    assert_eq!(res["steps"][0]["detail"]["card"], "volume.up");
+}
+
+#[tokio::test]
+async fn reflex_missing_unsure_or_out_of_bounds_goes_to_the_llm() {
+    let shim = start_plugin(Config::default()).await;
+    let _env = ReflexEnvGuard::set("on");
+    let step = |action: &str| {
+        serde_json::json!({"decision": "act", "card": "x", "ms": 1, "reply": "ok",
+            "steps": [{"action": "sys_volume", "params": {}}, {"action": action, "params": {}}]})
+    };
+    let cases = [
+        None,
+        Some(serde_json::json!({"decision": "pass", "reason": "not sure", "ms": 1})),
+        Some(serde_json::json!({"decision": "act", "steps": [], "ms": 1})),
+        // in the catalog, but not a call reflex may make
+        Some(step("notify_send")),
+        Some(step("no_such_tool")),
+    ];
+    for case in cases {
+        if let Some(d) = case.clone() {
+            seed_reflex(&shim, d).await;
+        }
+        shim.push_ai_reply("ответ модели").await;
+        let res = say(&shim, "сделай громче").await;
+        assert_eq!(res["final_answer"], "ответ модели", "{case:?}: {res}");
+        // checked as a whole: the allowed first step did not run either
+        assert!(shim.dispatched().await.is_empty(), "{case:?}");
+    }
+}
+
+#[tokio::test]
+async fn reflex_is_off_by_default() {
+    let shim = start_plugin(Config::default()).await;
+    seed_reflex(&shim, louder()).await;
+    shim.push_ai_reply("ответ модели").await;
+    assert_eq!(
+        say(&shim, "сделай громче").await["final_answer"],
+        "ответ модели"
+    );
+    assert!(shim.dispatched().await.is_empty());
 }

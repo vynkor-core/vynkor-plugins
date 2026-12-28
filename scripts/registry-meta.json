@@ -407,6 +407,18 @@
     "tags": ["currency", "rates", "units"],
     "status": "beta"
   },
+  "reflex": {
+    "name": "Reflex",
+    "description": "Carries out short commands with a small model on this computer, without the internet or credits. Off until you turn it on.",
+    "category": "ai",
+    "tags": [
+      "ai",
+      "local",
+      "commands",
+      "voice"
+    ],
+    "status": "experimental"
+  },
   "rss": {
     "name": "RSS",
     "description": "Subscribe to RSS/Atom feeds, fetch and query deduplicated articles.",

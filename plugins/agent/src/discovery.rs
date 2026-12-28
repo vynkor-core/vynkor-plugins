@@ -7,7 +7,7 @@
 //! Action names are globally unique across plugins (the kernel refuses
 //! ambiguous manifest declarations), so bare action names work as tool
 //! names. The agent's own actions are skipped — they are the loop's API,
-//! not tools for the model.
+//! not tools for the model; so are those of `reflex`, a step before it.
 
 use std::collections::BTreeMap;
 
@@ -105,7 +105,7 @@ pub async fn discover(rpc: &Rpc) -> Result<BTreeMap<String, ToolSpec>, String> {
             .get("plugin_id")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if slug.is_empty() || slug == "agent" {
+        if slug.is_empty() || slug == "agent" || slug == "reflex" {
             continue;
         }
         let manifest = plugin_manifest(rpc, slug).await?;
