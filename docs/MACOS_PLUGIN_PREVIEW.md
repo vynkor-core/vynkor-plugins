@@ -13,7 +13,8 @@ Linux registry and version paths stay unchanged.
 | Tasks and reminders | scheduler, tasks, notify | Create and move a reminder, quit and reopen before it fires, check both notification permission and inbox. Test completion before the deadline. |
 | First desktop providers | clipboard, launcher, filesystem | Use Desktop launched from Finder. Copy multiline text from TextEdit, launch an app by bundle ID, then move an allowlisted file to Trash and restore it from Finder. |
 | Voice and desktop tools | system, metrics, sound, mic, hotkey, window, a11y, capture, input, connectivity, presence, media, browser | The "macOS" section of each README lists the limits. Grant, refuse and revoke each permission from Desktop, then call the actions. |
-| Other plugins | All plugins outside the preview set | Verify dependencies, permissions and live behavior before adding them to the native registry. |
+| Reflex | reflex | Apple Silicon only. Download the model from Settings, turn it on, say "make it louder", kill the plugin and check that `llama-server` is gone within a second or two. |
+| The rest of the store | Every other plugin, except `speech`, `stt`, `tts` and `daemon` | They compile for Apple Silicon and have no Mac code of their own. Call one action of each before signing. |
 
 ## Release layout
 
