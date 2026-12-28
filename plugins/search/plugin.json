@@ -1,6 +1,6 @@
 {
   "plugin_id": "search",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "permissions": [
     "network",
     "secrets"
@@ -332,11 +332,29 @@
           "brave",
           "tavily",
           "searxng"
-        ]
+        ],
+        "x-words": {
+          "en": {
+            "title": "Search service",
+            "hint": "Brave and Tavily need a key, SearXNG needs an address"
+          },
+          "ru": {
+            "title": "Поисковый сервис",
+            "hint": "Для Brave и Tavily нужен ключ, для SearXNG адрес"
+          }
+        }
       },
       "SEARCH_PLUGIN_SEARXNG_URL": {
         "type": "string",
-        "description": "Operator-controlled HTTP(S) base URL of a JSON-enabled SearXNG instance."
+        "description": "Operator-controlled HTTP(S) base URL of a JSON-enabled SearXNG instance.",
+        "x-words": {
+          "en": {
+            "title": "SearXNG address"
+          },
+          "ru": {
+            "title": "Адрес SearXNG"
+          }
+        }
       },
       "SEARCH_PLUGIN_DEFAULT_KEY_ENV": {
         "type": "string",
@@ -348,6 +366,40 @@
       }
     },
     "required": [],
-    "additionalProperties": true
+    "additionalProperties": true,
+    "x-choices": {
+      "list": "search",
+      "check": {
+        "action": "web_search",
+        "params": {
+          "query": "Vynkor",
+          "count": 1
+        }
+      },
+      "options": {
+        "brave": {
+          "set": {
+            "SEARCH_PLUGIN_PROVIDER": "brave",
+            "SEARCH_PLUGIN_DEFAULT_KEY_ENV": "SEARCH_BRAVE_KEY"
+          },
+          "secret": "SEARCH_BRAVE_KEY",
+          "host": "api.search.brave.com"
+        },
+        "tavily": {
+          "set": {
+            "SEARCH_PLUGIN_PROVIDER": "tavily",
+            "SEARCH_PLUGIN_DEFAULT_KEY_ENV": "SEARCH_TAVILY_KEY"
+          },
+          "secret": "SEARCH_TAVILY_KEY",
+          "host": "api.tavily.com"
+        },
+        "searxng": {
+          "set": {
+            "SEARCH_PLUGIN_PROVIDER": "searxng"
+          },
+          "address": "SEARCH_PLUGIN_SEARXNG_URL"
+        }
+      }
+    }
   }
 }

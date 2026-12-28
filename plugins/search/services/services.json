@@ -1,0 +1,37 @@
+{
+  "plugin": "search",
+  "title": {"en": "Where to search", "ru": "Где искать"},
+  "text": {
+    "en": "To search the web the assistant needs one of these services. Its key stays on this computer; what is searched for goes to the service.",
+    "ru": "Чтобы искать в интернете, помощнику нужен один из этих сервисов. Ключ остаётся на этом компьютере, а поисковые запросы уходят сервису."
+  },
+  "items": [
+    {
+      "id": "brave",
+      "name": "Brave Search",
+      "text": {
+        "en": "Its own index of the web. A monthly amount of requests comes free, a card is asked for at sign-up.",
+        "ru": "Собственный индекс интернета. Часть запросов каждый месяц бесплатна, при регистрации просят карту."
+      },
+      "link": "https://brave.com/search/api/"
+    },
+    {
+      "id": "tavily",
+      "name": "Tavily",
+      "text": {
+        "en": "Made for assistants. A monthly amount of requests comes free.",
+        "ru": "Сделан для ассистентов. Часть запросов каждый месяц бесплатна."
+      },
+      "link": "https://app.tavily.com/"
+    },
+    {
+      "id": "searxng",
+      "name": "SearXNG",
+      "text": {
+        "en": "Your own search server, free and without a key. It has to be allowed to answer in JSON.",
+        "ru": "Свой поисковый сервер, бесплатно и без ключа. В его настройках должен быть разрешён ответ в JSON."
+      },
+      "link": "https://docs.searxng.org/admin/installation.html"
+    }
+  ]
+}

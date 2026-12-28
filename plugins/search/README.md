@@ -34,6 +34,14 @@ its permission too (Manifest v2: per-action `permission` on
 to run with `sandbox: true`. `network` still needs `sandbox: false` (real
 egress) — see `plugins/network/README.md`.
 
+## Choosing a service in the app
+
+The plugin's page in Vynkor Desktop shows a card for each service. `plugin.json` says what
+choosing one means (`config_schema`, `x-choices`): which settings to write, where its key or
+address goes, which host to let through and how to check it. What the cards say and their order
+is `services/services.json`, published as a signed file by `services/publish.sh`, so it changes
+without a release. Without that file the page has the plain form.
+
 ## Action: `web_search`
 
 Request (`ActionRequest.params_json`):
