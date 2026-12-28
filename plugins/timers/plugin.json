@@ -91,6 +91,10 @@
           },
           "ringing": {
             "type": "boolean"
+          },
+          "warning": {
+            "type": "string",
+            "description": "Present when nothing can play the ring."
           }
         }
       }
@@ -170,6 +174,10 @@
           },
           "ringing": {
             "type": "boolean"
+          },
+          "warning": {
+            "type": "string",
+            "description": "Present when nothing can play the ring."
           }
         }
       }
@@ -310,6 +318,10 @@
           },
           "ringing": {
             "type": "boolean"
+          },
+          "warning": {
+            "type": "string",
+            "description": "Present when nothing can play the ring."
           }
         }
       }

@@ -12,6 +12,8 @@ use vynkor_plugin_schema::{check, Step, KV_KEY};
 use vynkor_sdk::{proto::PluginManifest, VynkorClient};
 
 const DB: &str = "ERR_TIMERS_DATABASE: check database availability and stored timers";
+const SILENT: &str =
+    "It is set but will make no sound: the `sound` plugin is not running. Tell the person.";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 // The sleep clock stops while a laptop is suspended and ignores clock changes,
 // so the wall clock is read again at least this often.
@@ -193,7 +195,14 @@ impl Handler for Timers {
         } else {
             serde_json::from_slice(params).map_err(|_| "ERR_TIMERS_INPUT: send a JSON object")?
         };
-        self.update(Some((action, p))).await.map(|r| r.0)
+        let mut reply = self.update(Some((action, p))).await?.0;
+        // The person must hear now, not at the hour, that nothing can ring.
+        if matches!(action, "timer_set" | "alarm_set" | "timer_snooze")
+            && (self.kernel.call("sound_status", json!({}), 1500).await).is_err()
+        {
+            reply["warning"] = json!(SILENT);
+        }
+        Ok(reply)
     }
 }
 

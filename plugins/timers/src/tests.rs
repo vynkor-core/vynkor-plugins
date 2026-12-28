@@ -246,3 +246,33 @@ fn weekly_timeout_rearms_across_dst() {
     restored.due(New_York, friday + 60000, 60000).unwrap();
     assert_eq!(restored.deadline(), Some(monday));
 }
+
+#[tokio::test]
+async fn setting_says_when_nothing_can_ring() {
+    for audible in [true, false] {
+        let (client, mut peer) = testing::pair();
+        let task = tokio::spawn(async move { serve(client, UTC, 60000).await.unwrap() });
+        peer.accept_registration().await;
+        let mut db = json!({"schema_version":1});
+        let r = peer
+            .call("timer_set", json!({"seconds":600}), |req| {
+                let p: Value = serde_json::from_slice(&req.params_json).unwrap();
+                let key = p["key"].as_str().unwrap_or_default().to_owned();
+                Some(match req.action.as_str() {
+                    "db_get" => Ok(json!({"found":db.get(&key).is_some(),"value":db[&key]})),
+                    "db_set" => {
+                        db[&key] = p["value"].clone();
+                        Ok(json!({}))
+                    }
+                    "sound_status" if audible => Ok(json!({"playing":[]})),
+                    a => Err(format!("no provider for {a}")),
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(r["kind"], "timer");
+        assert_eq!(r["warning"].is_string(), !audible, "{r}");
+        peer.shutdown().await;
+        task.await.unwrap();
+    }
+}
