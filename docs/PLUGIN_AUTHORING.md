@@ -97,6 +97,15 @@ supervisor restarts the plugin instead of reading exit 0 as a stop.
   it. The operator's own `max_vmem_mb` wins. Needs kernel 0.1.18; older ones
   ignore it.
 
+- `"calls_any": true`: the plugin picks the actions it calls while it runs,
+  like `agent` and `automations`. Without it the kernel notes every provider
+  missing from `requires` and `uses` in its log and in `vyn status`. Do not
+  use it to silence a dependency you know in advance.
+
+- `"sandbox": false`: the store installs the plugin without the sandbox. A
+  plugin with its own connections normally gets `sandbox_network: true` from
+  `vynm`, but not when it also names `network` in `requires` or `uses`.
+
 - Sharing action names with another plugin (FND-01): only through an
   **interface**. `speech` declares the same `stt_*` / `tts_*` actions as
   `stt` and `tts`, so all three say `"implements": ["stt@1"]` (and/or

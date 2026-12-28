@@ -16,6 +16,7 @@
     "max": "*"
   },
   "binary": "agent",
+  "calls_any": true,
   "events": [],
   "files": [
     "agent",
