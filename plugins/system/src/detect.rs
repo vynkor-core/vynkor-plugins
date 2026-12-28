@@ -21,9 +21,17 @@ pub async fn detect() -> SystemBackends {
     let runner: SharedRunner = Arc::new(RealRunner);
     // One shared system-bus connection for every system-bus capability.
     let sys_conn = SystemBus::connect().await;
+    let (volume, mic) = detect_volume(Arc::clone(&runner)).await;
     SystemBackends {
+        mic,
+        #[cfg(target_os = "linux")]
+        logind: sys_conn
+            .as_ref()
+            .map(|bus| Arc::new(crate::power::Power::new(Arc::new(bus.0.clone())))),
+        #[cfg(not(target_os = "linux"))]
+        logind: None,
         battery: detect_battery(&runner, sys_conn.as_ref()).await,
-        volume: detect_volume(Arc::clone(&runner)).await,
+        volume,
         brightness: detect_brightness(&runner),
         lock: detect_lock(&runner, sys_conn.as_ref()).await,
         power: detect_power(sys_conn.as_ref()).await,
@@ -89,18 +97,24 @@ async fn detect_battery(
 /// is "present" when its binary exists and answers its probe; a
 /// present-but-broken tool is still selected so callers see its real
 /// error instead of silent absence.
-async fn detect_volume(runner: SharedRunner) -> Option<Arc<dyn Volume>> {
+async fn detect_volume(runner: SharedRunner) -> (Option<Arc<dyn Volume>>, Option<Arc<dyn Volume>>) {
     if probe(&*runner, "wpctl", &["--version"]).await {
-        return Some(Arc::new(WpctlVolume::new(runner)));
+        return (
+            Some(Arc::new(WpctlVolume::new(runner.clone()))),
+            Some(Arc::new(WpctlVolume::mic(runner))),
+        );
     }
     if probe(&*runner, "pactl", &["--version"]).await {
-        return Some(Arc::new(PactlVolume::new(runner)));
+        return (
+            Some(Arc::new(PactlVolume::new(runner.clone()))),
+            Some(Arc::new(PactlVolume::mic(runner))),
+        );
     }
     #[cfg(not(target_os = "linux"))]
     if probe(&*runner, "osascript", &["-e", "1"]).await {
-        return Some(Arc::new(crate::macos::MacosVolume::new(runner)));
+        return (Some(Arc::new(crate::macos::MacosVolume::new(runner))), None);
     }
-    None
+    (None, None)
 }
 
 #[cfg(target_os = "linux")]
@@ -201,7 +215,7 @@ mod tests {
     #[tokio::test]
     async fn prefers_wpctl_when_present() {
         let runner = Arc::new(FakeRunner::new(&["wpctl", "pactl"]));
-        let vol = detect_volume(Arc::clone(&runner) as SharedRunner).await;
+        let (vol, _) = detect_volume(Arc::clone(&runner) as SharedRunner).await;
         assert!(vol.is_some());
         // Only wpctl was probed; pactl never needed.
         assert_eq!(runner.ran(), vec!["wpctl".to_string()]);
@@ -210,7 +224,7 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_pactl_without_wpctl() {
         let runner = Arc::new(FakeRunner::new(&["pactl"]));
-        let vol = detect_volume(Arc::clone(&runner) as SharedRunner).await;
+        let (vol, _) = detect_volume(Arc::clone(&runner) as SharedRunner).await;
         assert!(vol.is_some());
         assert_eq!(runner.ran(), vec!["wpctl".to_string(), "pactl".to_string()]);
     }
@@ -219,14 +233,14 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_osascript_without_unix_audio_tools() {
         let runner = Arc::new(FakeRunner::new(&["osascript"]));
-        let vol = detect_volume(Arc::clone(&runner) as SharedRunner).await;
+        let (vol, _) = detect_volume(Arc::clone(&runner) as SharedRunner).await;
         assert!(vol.is_some());
     }
 
     #[tokio::test]
     async fn no_provider_without_any_tool() {
         let runner = Arc::new(FakeRunner::new(&[]));
-        let vol = detect_volume(Arc::clone(&runner) as SharedRunner).await;
+        let (vol, _) = detect_volume(Arc::clone(&runner) as SharedRunner).await;
         assert!(vol.is_none());
     }
 }

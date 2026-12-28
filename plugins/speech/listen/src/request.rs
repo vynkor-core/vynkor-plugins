@@ -332,6 +332,8 @@ pub struct ListenStartParams {
     pub partial: bool,
     /// Wake-phrase listening (`stt_wake_detected` / `stt_command`).
     pub wake: bool,
+    /// Listen only for these names (`stt_name_heard`), see [`crate::spot`].
+    pub names: Vec<crate::spot::Name>,
 }
 
 /// Parse + validate the `stt_listen_start` request.
@@ -344,6 +346,7 @@ pub fn parse_listen_start_request(params_json: &[u8]) -> Result<ListenStartParam
         language: Option<String>,
         partial: Option<bool>,
         wake: Option<bool>,
+        names: Option<Vec<crate::spot::Name>>,
     }
     let raw: Raw = serde_json::from_slice(params_json).map_err(|e| format!("invalid JSON: {e}"))?;
     let (partial, wake) = (raw.partial.unwrap_or(false), raw.wake.unwrap_or(false));
@@ -351,6 +354,13 @@ pub fn parse_listen_start_request(params_json: &[u8]) -> Result<ListenStartParam
         return Err(
             "partial and wake are exclusive (a wake stream decodes per utterance)".to_string(),
         );
+    }
+    let names = raw.names.unwrap_or_default();
+    if !names.is_empty() {
+        if partial || wake {
+            return Err("names cannot be combined with partial or wake".to_string());
+        }
+        crate::spot::check_names(&names)?;
     }
 
     let sample_rate_hz = raw
@@ -371,6 +381,7 @@ pub fn parse_listen_start_request(params_json: &[u8]) -> Result<ListenStartParam
         language: raw.language.filter(|l| !l.is_empty()),
         partial,
         wake,
+        names,
     })
 }
 

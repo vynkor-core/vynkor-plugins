@@ -10,12 +10,24 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "github";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 17] = [
     "gh_list_issues",
     "gh_create_issue",
     "gh_list_prs",
     "gh_list_runs",
     "github_status",
+    "gh_get_issue",
+    "gh_get_pr",
+    "gh_run_failure",
+    "gh_notifications",
+    "gh_list_releases",
+    "gh_search",
+    "gh_my_work",
+    "gh_comment",
+    "gh_close_issue",
+    "gh_reopen_issue",
+    "gh_label",
+    "gh_rerun_run",
 ];
 
 fn manifest() -> PluginManifest {
@@ -107,7 +119,7 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
                             let _ = reply.send(result);
                         }
                     }
-                    other => println!("[{PLUGIN_ID}] unhandled {other:?}"),
+                    _ => {}
                 }
             }
             Some(env) = out_rx.recv() => { let _ = client.send("kernel", env).await; }
@@ -135,6 +147,24 @@ async fn main() -> Result<(), VynkorError> {
 mod manifest_specs_tests {
     use serde_json::Value;
 
+    #[test]
+    fn public_actions_require_confirmation() {
+        let parsed: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let specs = vynkor_plugin_manifest::specs_from_manifest(&parsed);
+        for name in [
+            "gh_create_issue",
+            "gh_comment",
+            "gh_close_issue",
+            "gh_reopen_issue",
+            "gh_label",
+            "gh_rerun_run",
+        ] {
+            let spec = specs.iter().find(|s| s.name == name).unwrap();
+            assert!(spec.requires_confirmation);
+            assert_eq!(spec.risk, vynkor_sdk::proto::ActionRisk::High as i32);
+        }
+    }
+
     // Regression guard: an action that reaches the model with an empty
     // description gets dropped by the agent's embedding filter, and one
     // with no risk label falls through to the agent's name-shaped
@@ -153,6 +183,9 @@ mod manifest_specs_tests {
             parsed["actions"].as_array().unwrap().len(),
             "every declared action must produce a spec"
         );
+        for name in super::ACTIONS {
+            assert!(specs.iter().any(|s| s.name == name));
+        }
         let undocumented: Vec<&str> = specs
             .iter()
             .filter(|s| s.description.is_empty())

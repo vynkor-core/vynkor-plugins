@@ -25,12 +25,17 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "contacts";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 11] = [
     "contact_create",
     "contact_get",
     "contact_list",
     "contact_update",
     "contact_delete",
+    "contact_restore",
+    "contact_resolve",
+    "contact_birthdays",
+    "contact_import_vcf",
+    "contact_export_vcf",
     "contacts_status",
 ];
 
@@ -331,12 +336,85 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn import_update_trash_and_restore() {
+        use serde_json::json;
+        let (tx, mut rx) = mpsc::channel::<RpcCall>(8);
+        let rpc = Rpc::new(tx);
+        let fake = tokio::spawn(async move {
+            let mut db = FakeDb::default();
+            while let Some(call) = rx.recv().await {
+                let p: Value = serde_json::from_slice(&call.params_json).unwrap();
+                if call.action == "db_set" && p["key"] == "contact:1" {
+                    if p["value"]["deleted_at_ms"].is_number() {
+                        assert_eq!(p["ttl_ms"], contacts_plugin::store::RETENTION)
+                    } else {
+                        assert!(p["ttl_ms"].is_null())
+                    }
+                }
+                call.reply.send(db.handle(&call.action, p)).unwrap();
+            }
+        });
+        let run = |action: &'static str, p: Value| {
+            let r = rpc.clone();
+            async move {
+                let result = handle_action(
+                    r,
+                    &Config::default(),
+                    action,
+                    &serde_json::to_vec(&p).unwrap(),
+                )
+                .await
+                .unwrap();
+                serde_json::from_slice::<Value>(&result.data).unwrap()
+            }
+        };
+        let cards="BEGIN:VCARD\nVERSION:3.0\nFN:Anna\nEMAIL:a@b.co\nEMAIL;TYPE=work:w@b.co\nTEL:+123\nTEL;TYPE=cell:+1 (45) 67\nEND:VCARD\nBEGIN:VCARD\nVERSION:4.0\nFN:Duplicate\nTEL:145-67\nEND:VCARD";
+        assert_eq!(
+            run("contact_import_vcf", json!({"data":cards})).await,
+            json!({"imported":1,"skipped":1,"failed":0})
+        );
+        let duplicate = "BEGIN:VCARD\nVERSION:3.0\nFN:Other\nEMAIL:W@B.CO\nEND:VCARD";
+        assert_eq!(
+            run("contact_import_vcf", json!({"data":duplicate})).await["skipped"],
+            1
+        );
+        let id = json!({"id":"1"});
+        run(
+            "contact_update",
+            json!({"id":"1","telegram":"@anna","birthday":"--02-29"}),
+        )
+        .await;
+        assert_eq!(
+            run("contact_delete", id.clone()).await,
+            json!({"deleted":true})
+        );
+        assert_eq!(
+            run("contact_delete", id.clone()).await,
+            json!({"deleted":false})
+        );
+        assert_eq!(
+            run("contact_list", json!({"trashed":true})).await["total"],
+            1
+        );
+        assert_eq!(run("contact_get", id.clone()).await["found"], false);
+        assert_eq!(run("contact_export_vcf", json!({})).await["count"], 0);
+        assert_eq!(run("contact_restore", id.clone()).await["restored"], true);
+        let c = run("contact_get", id).await;
+        assert_eq!(c["contact"]["telegram"], "@anna");
+        assert_eq!(c["contact"]["emails"][0]["label"], "work");
+        drop(rpc);
+        fake.await.unwrap();
+    }
+
     async fn start_plugin(config: Config) -> Shim {
         let (plugin_side, kernel_side) = UnixStream::pair().unwrap();
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client, config).await;
+            serve(plugin_client, config)
+                .await
+                .expect("fake kernel session");
         });
 
         let (tx, rx) = mpsc::channel::<Cmd>(16);

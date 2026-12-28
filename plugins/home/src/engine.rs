@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::assistant::Bridge;
 use crate::backend::{self, Backends, Command, ProfileValue, SetRequest};
 use crate::kernel::{Event, Kernel};
 use crate::lan::{self, AddrPolicy};
@@ -24,18 +25,25 @@ pub struct Home {
     path: Option<PathBuf>,
     policy: AddrPolicy,
     timeout: Duration,
+    assistant: Option<Bridge>,
     observations: Observations,
 }
 
 impl Home {
     pub fn new(kernel: Arc<dyn Kernel>, path: Option<PathBuf>) -> Self {
         Self {
+            assistant: None,
             kernel,
             path,
             policy: lan::is_lan_ip,
             timeout: lan::DEFAULT_TIMEOUT,
             observations: Observations::default(),
         }
+    }
+
+    pub fn with_assistant(mut self, base: &str, secret: String, extra: &str) -> Self {
+        self.assistant = (!base.trim().is_empty()).then(|| Bridge::new(base, secret, extra));
+        self
     }
 
     #[cfg(test)]
@@ -45,6 +53,9 @@ impl Home {
     }
 
     fn registry(&self) -> Result<Registry, String> {
+        if self.path.is_none() && self.assistant.is_some() {
+            return Ok(Registry::default());
+        }
         let path = self
             .path
             .as_ref()
@@ -62,7 +73,10 @@ impl Home {
 
     pub async fn handle(&self, action: &str, params: &Value) -> Result<Value, String> {
         match action {
-            "home_devices" => self.devices(params),
+            "home_devices" => self.devices(params).await,
+            "home_history" | "home_scenes" | "home_scene_run" | "home_automations" => {
+                self.remote(action, params).await
+            }
             "home_discover_vdp" => onboarding::discover(self.kernel.as_ref(), params).await,
             "home_import_vdp" => {
                 let file = self
@@ -80,13 +94,37 @@ impl Home {
         }
     }
 
-    fn devices(&self, p: &Value) -> Result<Value, String> {
+    async fn remote(&self, action: &str, p: &Value) -> Result<Value, String> {
+        self.assistant
+            .as_ref()
+            .ok_or("ERR_HOME_NOT_CONFIGURED: set HOME_ASSISTANT_PLUGIN_URL")?
+            .handle(self.kernel.as_ref(), action, p)
+            .await
+    }
+
+    async fn devices(&self, p: &Value) -> Result<Value, String> {
         let room = opt_str(p, "room")?;
         let device_type = opt_str(p, "device_type")?;
         let reg = self.registry()?;
-        let list: Vec<Value> = reg
+        let merged = self.assistant.is_some()
+            || ["domain", "query", "limit", "area"]
+                .iter()
+                .any(|k| p.get(k).is_some());
+        let query = opt_str(p, "query")?.unwrap_or_default().to_lowercase();
+        let domain = opt_str(p, "domain")?;
+        let limit = match p.get("limit") {
+            Some(n) => {
+                n.as_u64()
+                    .filter(|v| (1..=500).contains(v))
+                    .ok_or("ERR_HOME_BAD_PARAMS: limit must be 1..500")? as usize
+            }
+            None => usize::MAX,
+        };
+        let mut list: Vec<Value> = reg
             .devices
             .iter()
+            .filter(|d| p.get("area").is_none() && domain.is_none_or(|v| v == d.device_type))
+            .filter(|d| d.id.to_lowercase().contains(&query) || d.name.to_lowercase().contains(&query))
             .filter(|d| device_type.is_none_or(|kind| d.device_type.eq_ignore_ascii_case(kind.trim())))
             .filter(|d| match room {
                 None => true,
@@ -96,6 +134,9 @@ impl Home {
             })
             .map(|d| {
                 let mut s = d.summary();
+                if merged {
+                    s["source"] = json!("file");
+                }
                 s["dimmable"] = json!(backend::dimmable(d));
                 let (optional, commands): (Vec<_>, Vec<_>) = backend::supported(d)
                     .into_iter().partition(|cmd| matches!(cmd, Command::SetMode | Command::SetPosition));
@@ -124,12 +165,28 @@ impl Home {
             .collect();
         rooms.sort_unstable();
         rooms.dedup();
-        Ok(json!({ "count": list.len(), "devices": list, "rooms": rooms }))
+        let mut out = json!({"rooms":rooms});
+        if let Some(bridge) = &self.assistant {
+            bridge.validate_input("home_devices", p)?;
+            match bridge.devices(self.kernel.as_ref(), p, &reg).await {
+                Ok(remote) => list.extend(remote),
+                Err(e) => out["errors"] = json!([e]),
+            }
+        }
+        list.truncate(limit);
+        out["count"] = json!(list.len());
+        out["devices"] = Value::Array(list);
+        Ok(out)
     }
 
     async fn state(&self, p: &Value) -> Result<Value, String> {
         let reg = self.registry()?;
-        let dev = resolve(&reg, p)?;
+        let dev = match resolve(&reg, p) {
+            Err(e) if self.assistant.is_some() && e.starts_with("ERR_HOME_UNKNOWN_DEVICE:") => {
+                return self.remote("home_state", p).await
+            }
+            result => result?,
+        };
         let st = self.backends().state(dev).await?;
         self.observations.state(
             self.kernel.as_ref(),
@@ -181,20 +238,66 @@ impl Home {
     }
 
     async fn set(&self, p: &Value, confirmed: bool) -> Result<Value, String> {
-        let command = Command::parse(
-            opt_str(p, "command")?.ok_or("ERR_HOME_BAD_PARAMS: command is required")?,
-        )?;
-        let brightness = match p.get("brightness") {
-            None | Some(Value::Null) => None,
-            Some(v) => Some(
-                v.as_u64()
-                    .filter(|b| *b <= 100)
-                    .ok_or("ERR_HOME_BAD_PARAMS: brightness must be an integer 0..100")?
-                    as u8,
-            ),
+        let action = if confirmed {
+            "home_set_confirmed"
+        } else {
+            "home_set"
         };
+        if p.get("area").is_some() || p.get("domain").is_some() {
+            if p.get("device").is_some()
+                || p.get("room").is_some()
+                || p.get("area").is_none()
+                || p.get("domain").is_none()
+            {
+                return Err(
+                    "ERR_HOME_BAD_PARAMS: use area and domain together without device or room"
+                        .into(),
+                );
+            }
+            return self.remote(action, p).await;
+        }
+        let parsed = (|| -> Result<_, String> {
+            let command = Command::parse(
+                opt_str(p, "command")?.ok_or("ERR_HOME_BAD_PARAMS: command is required")?,
+            )?;
+            let brightness = match p.get("brightness") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(
+                    v.as_u64()
+                        .filter(|b| *b <= 100)
+                        .ok_or("ERR_HOME_BAD_PARAMS: brightness must be an integer 0..100")?
+                        as u8,
+                ),
+            };
+            Ok((command, brightness))
+        })();
+        // File-only callers historically get command errors before file errors.
+        if self.assistant.is_none() {
+            if let Err(e) = &parsed {
+                return Err(e.clone());
+            }
+        }
         let reg = self.registry()?;
-        let dev = resolve(&reg, p)?;
+        let dev = match resolve(&reg, p) {
+            Err(e) if self.assistant.is_some() && e.starts_with("ERR_HOME_UNKNOWN_DEVICE:") => {
+                return self.remote(action, p).await
+            }
+            result => result?,
+        };
+        for key in [
+            "brightness_percent",
+            "color",
+            "color_temp_kelvin",
+            "temperature",
+            "hvac_mode",
+            "position_percent",
+            "volume_percent",
+        ] {
+            if p.get(key).is_some() {
+                return Err(format!("ERR_HOME_UNSUPPORTED: {key} is unavailable for file devices, check home_devices"));
+            }
+        }
+        let (command, brightness) = parsed?;
         if dev.sensitive && !confirmed {
             return Err(format!(
                 "ERR_HOME_NEEDS_CONFIRMATION: {} is marked sensitive; use home_set_confirmed",
@@ -222,7 +325,7 @@ impl Home {
 
     pub fn status(&self) -> Value {
         let file = self.path.as_ref().map(|p| p.display().to_string());
-        match self.registry() {
+        let mut status = match self.registry() {
             Ok(reg) => {
                 let mut kinds = serde_json::Map::new();
                 for d in &reg.devices {
@@ -232,7 +335,12 @@ impl Home {
                 json!({ "devices_file": file, "ok": true, "devices": reg.devices.len(), "kinds": kinds })
             }
             Err(e) => json!({ "devices_file": file, "ok": false, "devices": 0, "error": e }),
+        };
+        if let Some(bridge) = &self.assistant {
+            status["home_assistant"] = bridge.status();
+            status["ok"] = json!(status["ok"] == true && status["home_assistant"]["ok"] == true);
         }
+        status
     }
 
     pub fn observe_mqtt(&self, event: &Event) {
@@ -324,6 +432,46 @@ mod tests {
         let k = Arc::new(FakeKernel::default());
         let h = Home::new(k.clone(), Some(p.clone())).with_policy(loopback_ok);
         (h, k, dir)
+    }
+
+    #[tokio::test]
+    async fn file_precedence_and_partial_listing() {
+        let (home, k, dir) = home_with(
+            r#"{"devices":[{"id":"desk","name":"Desk lamp","kind":"vdp","device_id":"esp1","property":"led"}]}"#,
+        );
+        let plain = home.handle("home_devices", &json!({})).await.unwrap();
+        assert!(plain["devices"][0].get("source").is_none());
+        let home = home.with_assistant("https://ha.example", "TEST".into(), "");
+        assert_eq!(home.status()["home_assistant"]["ok"], true);
+        assert!(home
+            .handle(
+                "home_set",
+                &json!({"device":"desk lamp","command":"on","color":"red"})
+            )
+            .await
+            .unwrap_err()
+            .starts_with("ERR_HOME_UNSUPPORTED"));
+        assert!(k.calls.lock().unwrap().is_empty());
+        k.reply(
+            "mqtt_device_command",
+            Ok(json!({"success":true,"data":{"value":true}})),
+        );
+        home.handle("home_set", &json!({"device":"desk","command":"on"}))
+            .await
+            .unwrap();
+        assert!(k
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(a, _)| a.starts_with("mqtt_")));
+        let list = home
+            .handle("home_devices", &json!({"query":"LAMP","limit":1}))
+            .await
+            .unwrap();
+        assert_eq!(list["devices"][0]["source"], "file");
+        assert_eq!(list["errors"].as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

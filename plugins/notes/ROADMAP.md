@@ -28,11 +28,13 @@ deferred and what comes next.
 
 - `note_tags` — **shipped (v0.2)**.
 - Pinned/archived flags with list filtering — **shipped (v0.2)**.
-- Bulk export/import action for backup/migration.
+- Concurrent append, Markdown checklists, 30-day trash and paged Markdown
+  export shipped in v0.2.4.
+- Import remains deferred until duplicate handling and metadata mapping
+  have a defined contract.
 
 ## Scale ceiling
 
-List operations materialize every stored note (one `db_batch_get`, capped by
-`DATABASE_PLUGIN_MAX_RESPONSE_BYTES`, 4 MiB by default ≈ several thousand
-typical notes). Beyond that, move listing to raw SQL via `db_query` or add a
-secondary index-key scheme — decided when it hurts, not before.
+Listing, title lookup and export scan the collection in memory. Oversized
+database batches split into smaller reads. Export pagination bounds the
+returned page, while a secondary index would be needed to avoid full scans.

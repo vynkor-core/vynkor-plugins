@@ -102,6 +102,8 @@ pub trait PowerProfiles: Send + Sync {
 /// `ERR_SYS_NOT_SUPPORTED`.
 #[derive(Clone, Default)]
 pub struct SystemBackends {
+    pub mic: Option<Arc<dyn Volume>>,
+    pub logind: Option<Arc<crate::power::Power>>,
     pub battery: Option<Arc<dyn Battery>>,
     pub volume: Option<Arc<dyn Volume>>,
     pub brightness: Option<Arc<dyn Brightness>>,

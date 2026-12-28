@@ -50,13 +50,18 @@ every plugin's README lists them.
 | [`contacts`](plugins/contacts/) | Contact store (name, email, phone, tags) as a thin schema over database. |
 | [`email`](plugins/email/) | Send mail over SMTP and list IMAP mailboxes, with vault-first credentials. |
 | [`github`](plugins/github/) | List and create issues, list pull requests and CI runs through the GitHub REST API. |
+| [`maps`](plugins/maps/) *(beta)* | Find places, nearby services and driving routes with OpenStreetMap. |
+| [`mcp`](plugins/mcp/) *(beta)* | Discover and call tools on operator-configured Model Context Protocol servers. |
+| [`money`](plugins/money/) *(beta)* | Track expenses and budgets, look up reference exchange rates and convert currencies and everyday units. |
 | [`mqtt`](plugins/mqtt/) | MQTT client with device registry, telemetry and OTA for Tasmota/ESPHome/Zigbee2MQTT-style devices. |
 | [`notes`](plugins/notes/) | Note CRUD with search as a thin schema over database. |
+| [`pdf`](plugins/pdf/) *(beta)* | Read, combine, split, compress and convert local documents. |
 | [`rss`](plugins/rss/) | Subscribe to RSS/Atom feeds, fetch and query deduplicated articles. |
 | [`search`](plugins/search/) | Web search through Brave or Tavily with vault-first API keys. |
 | [`tasks`](plugins/tasks/) | To-do list with due dates, lists and tags as a thin schema over database. |
 | [`telegram`](plugins/telegram/) | Telegram user-account client: dialogs, history, search, send/edit/forward, media and voice. |
 | [`telegram-bot`](plugins/telegram-bot/) | Chat with the agent from Telegram: text and voice notes, confirmations as buttons. |
+| [`timers`](plugins/timers/) *(beta)* | Set countdowns and local alarms, repeat on weekdays, snooze or stop ringing. |
 | [`weather`](plugins/weather/) | Current weather and daily forecast from Open-Meteo — no API key. |
 
 ### Desktop and media
@@ -73,13 +78,14 @@ every plugin's README lists them.
 | [`library`](plugins/library/) | Index local music, photos and video under allowlisted roots for search and random picks. |
 | [`media`](plugins/media/) | Control MPRIS players and per-app audio streams: play/pause/seek/volume/shuffle/loop. |
 | [`window`](plugins/window/) | List, focus, minimize, maximize, fullscreen, close and move windows on Hyprland, sway and X11. |
+| [`youtube`](plugins/youtube/) *(beta)* | Search YouTube, read captions and play videos in mpv or a browser. |
 
 ### Home and automations
 
 | Plugin | What it does |
 |---|---|
 | [`automations`](plugins/automations/) | Declarative trigger → conditions → action rules over kernel events, with cooldowns and a confirmation gate. |
-| [`home`](plugins/home/) *(beta)* | Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases. |
+| [`home`](plugins/home/) *(beta)* | Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, and everything a Home Assistant server knows: devices, scenes and history. |
 | [`phone`](plugins/phone/) *(experimental)* | Window-less camera (photo and live stream) on an Ubuntu Touch phone over ssh or locally, via a libhybris helper. |
 | [`presence`](plugins/presence/) *(beta)* | Who is home from phones on the Wi-Fi: arrived/left events for automations, no root needed. |
 | [`scheduler`](plugins/scheduler/) | One-shot and cron schedules (IANA time zones) that publish events or call actions. |
@@ -88,9 +94,11 @@ every plugin's README lists them.
 
 | Plugin | What it does |
 |---|---|
+| [`backup`](plugins/backup/) *(beta)* | Create, verify and extract snapshots of assistant data for offline recovery. |
 | [`cloud-sync`](plugins/cloud-sync/) | Encrypted backup and restore of sync state to WebDAV or S3-compatible storage. |
 | [`connectivity`](plugins/connectivity/) | Wi-Fi through NetworkManager and Bluetooth through BlueZ: scan, connect, pair, toggle; Wi-Fi passwords stay in NetworkManager. |
 | [`database`](plugins/database/) | Per-caller SQLite KV and SQL storage with TTLs, counters and change events. |
+| [`docker`](plugins/docker/) *(beta)* | Check Docker or Podman containers, read logs and control selected services. |
 | [`filesystem`](plugins/filesystem/) | Sandboxed file browse/read/write/move/delete behind an allowlist of roots. |
 | [`indexer`](plugins/indexer/) *(beta)* | Semantic search over your own folders: notes, documents, PDFs and saved pages, re-embedded as they change. |
 | [`metrics`](plugins/metrics/) | Periodic CPU/RAM/disk/battery samples with range queries for graphs. |

@@ -136,6 +136,11 @@ struct NetworkPlugin {
     /// it's only ever invoked for hostnames needing DNS resolution.
     extra_blocklist: network_plugin::ssrf::Blocklist,
     allowlist: network_plugin::ssrf::Allowlist,
+    /// For [`network_plugin::ssrf::PUBLIC_CALLERS_ENV`]: the ids, and a client
+    /// without redirects that reaches public addresses as well.
+    public_callers: std::collections::HashSet<String>,
+    public_client: reqwest::Client,
+    public_allowlist: network_plugin::ssrf::Allowlist,
     /// Per-caller in-flight cap for the `http_request` concurrency gate.
     inflight: Inflight,
     /// Per-caller request/error/latency counters for `network_stats`.
@@ -189,6 +194,16 @@ impl NetworkPlugin {
                     )
                 })
                 .collect(),
+            public_callers: network_plugin::ssrf::public_callers(
+                &std::env::var(network_plugin::ssrf::PUBLIC_CALLERS_ENV).unwrap_or_default(),
+            ),
+            public_client: Self::build_client(
+                reqwest::redirect::Policy::none(),
+                extra_blocklist.clone(),
+                allowlist.and_public(),
+                &config,
+            ),
+            public_allowlist: allowlist.and_public(),
             extra_blocklist,
             allowlist,
             inflight: Inflight::new(max_inflight_per_caller),
@@ -268,11 +283,23 @@ impl NetworkPlugin {
         builder.build().expect("failed to build reqwest client")
     }
 
-    fn client_for(&self, params: &request::HttpRequestParams) -> &reqwest::Client {
+    /// Which client carries this request, and the addresses it may reach.
+    /// `caller` comes from the kernel, a plugin cannot claim another's id.
+    fn route(
+        &self,
+        caller: &str,
+        params: &request::HttpRequestParams,
+    ) -> (&reqwest::Client, &network_plugin::ssrf::Allowlist) {
+        let reads = matches!(params.method.as_str(), "GET" | "HEAD") && !params.has_body();
         if params.follow_redirects {
-            &self.redirect_clients[params.max_redirects]
+            (
+                &self.redirect_clients[params.max_redirects],
+                &self.allowlist,
+            )
+        } else if reads && self.public_callers.contains(caller) {
+            (&self.public_client, &self.public_allowlist)
         } else {
-            &self.client
+            (&self.client, &self.allowlist)
         }
     }
 
@@ -345,18 +372,18 @@ impl NetworkPlugin {
     /// still authoritative at connect time (a name can re-resolve between
     /// here and there — rebinding TOCTOU), but a host that's blocked today
     /// fails here deterministically.
-    async fn precheck_host(&self, url: &str) -> Result<(), String> {
+    async fn precheck_host(
+        &self,
+        url: &str,
+        allowlist: &network_plugin::ssrf::Allowlist,
+    ) -> Result<(), String> {
         let Ok(url) = url::Url::parse(url) else {
             return Ok(()); // parse_request already validated; nothing to gate
         };
         let host_str = url.host_str().unwrap_or_default();
-        network_plugin::ssrf::check_literal_ip_host(
-            host_str,
-            &self.extra_blocklist,
-            &self.allowlist,
-        )?;
+        network_plugin::ssrf::check_literal_ip_host(host_str, &self.extra_blocklist, allowlist)?;
         if host_str.parse::<std::net::IpAddr>().is_err() && !host_str.is_empty() {
-            handler::check_host_reachable(host_str, &self.extra_blocklist, &self.allowlist).await?;
+            handler::check_host_reachable(host_str, &self.extra_blocklist, allowlist).await?;
         }
         Ok(())
     }
@@ -381,6 +408,7 @@ impl NetworkPlugin {
         let end = self
             .run_stream(
                 &req.action_id,
+                &req.caller_plugin_id,
                 &req.params_json,
                 &sink,
                 &mut status,
@@ -420,6 +448,7 @@ impl NetworkPlugin {
     async fn run_stream(
         &self,
         action_id: &str,
+        caller: &str,
         params_json: &[u8],
         sink: &ResponseSink,
         status: &mut u16,
@@ -430,8 +459,9 @@ impl NetworkPlugin {
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_default();
-        self.precheck_host(&params.url).await?;
-        let mut resp = handler::open_stream(self.client_for(&params), &params).await?;
+        let (client, allowlist) = self.route(caller, &params);
+        self.precheck_host(&params.url, allowlist).await?;
+        let mut resp = handler::open_stream(client, &params).await?;
         *status = resp.status().as_u16();
         let headers: HashMap<String, String> = resp
             .headers()
@@ -537,7 +567,8 @@ impl NetworkPlugin {
             }
         }
 
-        if let Err(e) = self.precheck_host(&params.url).await {
+        let (client, allowlist) = self.route(caller_plugin_id, &params);
+        if let Err(e) = self.precheck_host(&params.url, allowlist).await {
             return HttpOutcome {
                 response: Err(e),
                 status: 0,
@@ -563,7 +594,7 @@ impl NetworkPlugin {
         };
 
         let outcome = handler::fetch_with_stats(
-            self.client_for(&params),
+            client,
             &params,
             attach_cookies.as_deref(),
             params.use_cookies,
@@ -941,6 +972,14 @@ mod tests {
         Arc::new(NetworkPlugin {
             client,
             redirect_clients,
+            public_callers: network_plugin::ssrf::public_callers("reader"),
+            public_client: NetworkPlugin::build_client(
+                reqwest::redirect::Policy::none(),
+                extra_blocklist.clone(),
+                allowlist.and_public(),
+                &config,
+            ),
+            public_allowlist: allowlist.and_public(),
             extra_blocklist,
             allowlist,
             inflight: Inflight::new(max_inflight_per_caller),
@@ -950,6 +989,33 @@ mod tests {
             start: std::time::Instant::now(),
             streams: Mutex::new(HashMap::new()),
         })
+    }
+
+    #[tokio::test]
+    async fn only_a_reading_request_of_a_public_caller_leaves_the_list() {
+        let plugin = test_plugin();
+        let open = |caller: &str, params: serde_json::Value| {
+            let p = request::parse_request(params.to_string().as_bytes()).unwrap();
+            let (_, list) = plugin.route(caller, &p);
+            list.permits("example.org", &"8.8.8.8".parse().unwrap())
+        };
+        let url = "https://example.org/";
+        let get = serde_json::json!({"method": "GET", "url": url});
+        assert!(open("reader", get.clone()) && !open("other", get));
+        for params in [
+            serde_json::json!({"method": "POST", "url": url, "body": "x"}),
+            serde_json::json!({"method": "GET", "url": url, "body": "x"}),
+            serde_json::json!({"method": "GET", "url": url, "follow_redirects": true}),
+        ] {
+            assert!(!open("reader", params.clone()), "{params}");
+        }
+        let out = plugin
+            .run_http_request(
+                "reader",
+                br#"{"method":"GET","url":"http://169.254.169.254/"}"#,
+            )
+            .await;
+        assert!(out.response.unwrap_err().contains("blocked"));
     }
 
     #[test]

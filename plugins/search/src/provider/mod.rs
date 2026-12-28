@@ -4,6 +4,7 @@
 //! action (see `crate::handler`), not here.
 
 pub mod brave;
+pub mod searxng;
 pub mod tavily;
 
 use std::collections::HashMap;

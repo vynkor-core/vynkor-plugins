@@ -18,13 +18,17 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "notes";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 11] = [
     "note_create",
     "note_get",
     "note_list",
     "note_update",
     "note_delete",
     "note_tags",
+    "note_append",
+    "note_check",
+    "note_restore",
+    "note_export",
     "notes_status",
 ];
 
@@ -41,6 +45,7 @@ fn manifest() -> PluginManifest {
 }
 
 struct Handler {
+    rpc: Rpc,
     kernel: Kernel,
     config: Config,
 }
@@ -51,7 +56,7 @@ impl vynkor_plugin_runtime::Handler for Handler {
         if action == "notes_status" {
             return Ok(serde_json::json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}));
         }
-        let rpc = Rpc::new(self.kernel.clone());
+        let rpc = self.rpc.clone();
         let result = handle_action(rpc, &self.config, action, params).await?;
         if let Some(ev) = result.event {
             if !self.kernel.publish(ev.event_type, &ev.payload) {
@@ -71,6 +76,7 @@ async fn serve(client: VynkorClient, config: Config) -> Result<(), VynkorError> 
     let served = vynkor_plugin_runtime::serve(client, reg, |kernel| {
         println!("[{PLUGIN_ID}] registered with kernel");
         Arc::new(Handler {
+            rpc: Rpc::new(kernel.clone()),
             kernel: kernel.clone(),
             config,
         })
@@ -116,6 +122,8 @@ mod tests {
     /// end without a live kernel.
     #[derive(Default)]
     struct FakeDb {
+        expires: BTreeMap<String, u64>,
+        now: Arc<std::sync::atomic::AtomicU64>,
         kv: BTreeMap<String, Value>,
     }
 
@@ -127,6 +135,9 @@ mod tests {
                     .unwrap_or_default()
                     .to_string()
             }
+            let now = self.now.load(std::sync::atomic::Ordering::Relaxed);
+            self.kv
+                .retain(|k, _| self.expires.get(k).is_none_or(|t| *t > now));
             match action {
                 "db_incr" => {
                     let k = key(&params);
@@ -138,6 +149,10 @@ mod tests {
                 }
                 "db_set" => {
                     let k = key(&params);
+                    self.expires.remove(&k);
+                    if let Some(ttl) = params["ttl_ms"].as_u64() {
+                        self.expires.insert(k.clone(), now + ttl);
+                    }
                     self.kv
                         .insert(k, params.get("value").cloned().unwrap_or(Value::Null));
                     Ok(serde_json::json!({"ok": true}))
@@ -187,6 +202,7 @@ mod tests {
     }
 
     struct Shim {
+        now: Arc<std::sync::atomic::AtomicU64>,
         tx: mpsc::Sender<Cmd>,
         published: Published,
     }
@@ -222,17 +238,25 @@ mod tests {
         let plugin_client = VynkorClient::from_stream(plugin_side, None);
         let kernel_client = VynkorClient::from_stream(kernel_side, None);
         tokio::spawn(async move {
-            let _ = serve(plugin_client, config).await;
+            if let Err(e) = serve(plugin_client, config).await {
+                eprintln!("notes serve: {e}");
+            }
         });
 
         let (tx, rx) = mpsc::channel::<Cmd>(16);
         let published: Published = Arc::new(Mutex::new(Vec::new()));
-        tokio::spawn(run_shim(kernel_client, rx, published.clone()));
-        Shim { tx, published }
+        let db = FakeDb::default();
+        let now = db.now.clone();
+        tokio::spawn(run_shim(kernel_client, rx, published.clone(), db));
+        Shim { tx, published, now }
     }
 
-    async fn run_shim(mut kernel: VynkorClient, mut rx: mpsc::Receiver<Cmd>, published: Published) {
-        let mut db = FakeDb::default();
+    async fn run_shim(
+        mut kernel: VynkorClient,
+        mut rx: mpsc::Receiver<Cmd>,
+        published: Published,
+        mut db: FakeDb,
+    ) {
         let mut pending: StdHashMap<String, oneshot::Sender<Result<Value, String>>> =
             StdHashMap::new();
         let mut seq: u64 = 0;
@@ -379,6 +403,100 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn simultaneous_appends_and_check() {
+        let shim = start_plugin(Config::default()).await;
+        let (a, b) = tokio::join!(
+            shim.call(
+                "note_append",
+                json!({"title":"Список","text":"Milk\n\nTea","checklist":true})
+            ),
+            shim.call("note_append", json!({"title":"СПИСОК","text":"Bread"}))
+        );
+        assert_eq!(a.unwrap()["id"], b.unwrap()["id"]);
+        let result = shim
+            .call("note_check", json!({"id":"1","item":"MIL"}))
+            .await
+            .unwrap();
+        let body = result["note"]["body"].as_str().unwrap();
+        assert!(body == "Bread\n- [x] Milk\n- [ ] Tea" || body == "- [x] Milk\n- [ ] Tea\nBread");
+        shim.call("note_create", json!({"title":"Список"}))
+            .await
+            .unwrap();
+        assert!(shim
+            .call("note_append", json!({"title":"список","text":"x"}))
+            .await
+            .unwrap_err()
+            .contains("ERR_NOTES_TITLE"));
+        assert!(shim
+            .call("note_append", json!({"id":"99","text":"x"}))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn trash_expiry_and_export_pages() {
+        let shim = start_plugin(Config::default()).await;
+        for _ in 0..3 {
+            shim.call("note_create", json!({"title":"../same","tags":["one"]}))
+                .await
+                .unwrap();
+        }
+        shim.call("note_update", json!({"id":"2","archived":true}))
+            .await
+            .unwrap();
+        for id in ["1", "2"] {
+            shim.call("note_delete", json!({"id":id})).await.unwrap();
+        }
+        assert_eq!(
+            shim.call("note_list", json!({"trashed":true}))
+                .await
+                .unwrap()["total"],
+            2
+        );
+        assert_eq!(
+            shim.call("note_export", json!({}))
+                .await
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let month = 2_592_000_000;
+        shim.now
+            .store(month - 1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            shim.call("note_restore", json!({"id":"2"})).await.unwrap()["restored"],
+            true
+        );
+        shim.now.store(month, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            shim.call("note_restore", json!({"id":"1"})).await.unwrap()["restored"],
+            false
+        );
+        assert_eq!(
+            shim.call("note_list", json!({"trashed":true}))
+                .await
+                .unwrap()["total"],
+            0
+        );
+        assert_eq!(
+            shim.call("note_get", json!({"id":"2"})).await.unwrap()["note"]["archived"],
+            true
+        );
+        for offset in 0..2 {
+            let files = shim
+                .call("note_export", json!({"offset":offset,"limit":1}))
+                .await
+                .unwrap();
+            assert_eq!(files.as_array().unwrap().len(), 1);
+            assert_eq!(files[0]["filename"], format!("{}-___same.md", offset + 2));
+        }
     }
 
     #[tokio::test]

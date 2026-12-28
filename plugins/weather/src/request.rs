@@ -192,6 +192,20 @@ pub fn parse_forecast(
     })
 }
 
+pub fn place_name(params: &serde_json::Value) -> Result<Option<&str>, String> {
+    let Some(value) = params.get("place") else {
+        return Ok(None);
+    };
+    if params.get("lat").is_some() || params.get("lon").is_some() {
+        return Err("place cannot be combined with lat or lon".into());
+    }
+    let name = value.as_str().ok_or("place must be a string")?;
+    if name.chars().any(char::is_control) || !(1..=128).contains(&name.trim().chars().count()) {
+        return Err("place must contain 1..128 characters and no control characters".into());
+    }
+    Ok(Some(name.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

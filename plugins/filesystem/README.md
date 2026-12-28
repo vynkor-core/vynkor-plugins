@@ -1,7 +1,8 @@
 # filesystem plugin
 
-Sandboxed local file browse/read/write for vynkor plugins. Seven actions:
-`fs_list` (read-only directory browse), `fs_read` (windowed file read),
+Sandboxed local file browse/read/write for vynkor plugins. Eight actions:
+`fs_list` (read-only directory browse), `fs_search` (recursive metadata search),
+`fs_read` (windowed file read),
 `fs_write` (full-file create/overwrite), `fs_delete` (permanent or
 freedesktop-trash removal), `fs_mkdir` (directory creation), `fs_rename`
 (rename within a root), and `fs_move` (move across directories). No exec, no
@@ -16,7 +17,7 @@ least one root.
 
 `filesystem` declares two kernel permissions — `files_read` and `files_write`
 (`plugin.json`: `"permissions": ["files_read", "files_write"]`) — mapped
-per-action (`fs_list`/`fs_read` → `files_read`; `fs_write`/`fs_delete`/
+per-action (`fs_list`/`fs_search`/`fs_read` → `files_read`; `fs_write`/`fs_delete`/
 `fs_mkdir`/`fs_rename`/`fs_move` → `files_write`).
 It opens no sockets and spawns no processes; all I/O is plain `std::fs`, so it
 is safe to run with `sandbox: true`.
@@ -78,6 +79,41 @@ Response:
 - Entries are sorted dirs-first, then by name; capped at
   `FILES_PLUGIN_MAX_LIST_ENTRIES` (default 1000) with `truncated: true`.
 - `modified_unix_ms` is `null` when the filesystem doesn't provide mtime.
+
+### `fs_search`
+
+```json
+{ "query": "contract", "extensions": [".pdf", "docx"], "modified_after_ms": 1754956800000, "modified_before_ms": 1755043200000 }
+```
+
+Search all allowed roots or one absolute directory (`path`). Supply at least
+one of `query`, `extensions`, `modified_after_ms` or `modified_before_ms`.
+Filters combine. Every whitespace-separated query word must occur somewhere
+in the entry name, in any order, ignoring Unicode case (1–200 characters,
+nonblank). Extensions match files only (1–20 choices, optional leading dot,
+case-insensitive). Modification times are Unix milliseconds, inclusive at
+the lower bound and exclusive at the upper. Unknown times fail date filters.
+
+- `kind` — `file`, `dir` or `any` (default). Links can match under `any`
+  and are never followed. Unreadable directories are skipped.
+- `include_hidden` — default false, skipping dotfiles and hidden subtrees.
+- `limit` — 1–200, default 50. Newest first, unknown times last, ties by path.
+
+```json
+{
+  "results": [
+    { "path": "/srv/data/Contract.pdf", "name": "Contract.pdf", "kind": "file", "size_bytes": 128, "modified_unix_ms": 1755000000000 }
+  ],
+  "total_matched": 1,
+  "scanned": 42,
+  "truncated": false,
+  "incomplete": false
+}
+```
+
+`scanned` counts entries before filtering. `truncated` means `total_matched`
+exceeded the limit. `incomplete` means the walk stopped at 200,000 entries
+or 10 seconds, so counts and results cover only the visited entries.
 
 ### `fs_read`
 
@@ -187,6 +223,6 @@ plugins:
 ## Testing
 
 `cargo test` — no network, no kernel: request parsing, sandbox resolution
-(traversal, symlink escapes, deny-all), and all seven actions against real
+(traversal, symlink escapes, deny-all), and all eight actions against real
 `tempdir` fixtures (sorting, hidden files, caps, encoding rules, truncation
 flags, write/delete/mkdir/rename/move behaviors).

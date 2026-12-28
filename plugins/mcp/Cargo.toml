@@ -1,0 +1,26 @@
+[package]
+name = "mcp-plugin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "mcp"
+path = "src/main.rs"
+
+[dependencies]
+vynkor-sdk = "0.0.9"
+vynkor-plugin-manifest = { path = "../_shared/plugin-manifest" }
+vynkor-plugin-runtime = { path = "../_shared/plugin-runtime" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-trait = "0.1"
+
+sha2 = "0.10"
+libc = "0.2"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tempfile = "3"

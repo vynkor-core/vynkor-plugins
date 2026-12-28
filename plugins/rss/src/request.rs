@@ -8,6 +8,8 @@ pub enum RssRequest {
         id: String,
     },
     List,
+    Import(String),
+    Export,
     Fetch {
         id: String,
         timeout_ms: u64,
@@ -17,6 +19,8 @@ pub enum RssRequest {
     },
     Articles {
         feed_id: Option<String>,
+        since_ms: Option<i64>,
+        tag: Option<String>,
         unread_only: bool,
         query: Option<String>,
         limit: usize,
@@ -52,6 +56,8 @@ struct FetchAllParams {
 #[derive(Deserialize)]
 struct ArticlesParams {
     feed_id: Option<String>,
+    since_ms: Option<i64>,
+    tag: Option<String>,
     unread_only: Option<bool>,
     query: Option<String>,
     limit: Option<usize>,
@@ -67,22 +73,31 @@ struct MarkReadParams {
     read: Option<bool>,
 }
 
-fn validate_url(url: &str) -> Result<String, String> {
-    let u = url.trim().to_string();
-    if u.is_empty() {
-        return Err("params.url must not be empty".into());
+pub fn validate_url(url: &str) -> Result<String, String> {
+    let mut u = url::Url::parse(url.trim()).map_err(|_| "provide an HTTP(S) URL")?;
+    u.set_fragment(None);
+    if !matches!(u.scheme(), "http" | "https")
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.as_str().len() > 2048
+    {
+        return Err("use an HTTP(S) URL without credentials up to 2048 bytes".into());
     }
-    if !u.starts_with("http://") && !u.starts_with("https://") {
-        return Err("params.url must start with http:// or https://".into());
-    }
-    if u.len() > 2048 {
-        return Err("params.url exceeds 2048 bytes".into());
-    }
-    Ok(u)
+    Ok(u.into())
 }
 
 pub fn parse_request(action: &str, params_json: &[u8]) -> Result<RssRequest, String> {
     match action {
+        "rss_export_opml" => Ok(RssRequest::Export),
+        "rss_import_opml" => {
+            #[derive(Deserialize)]
+            struct Import {
+                data: String,
+            }
+            let p: Import =
+                serde_json::from_slice(params_json).map_err(|_| "provide OPML text in data")?;
+            Ok(RssRequest::Import(p.data))
+        }
         "rss_add" => {
             let p: AddParams = serde_json::from_slice(params_json)
                 .map_err(|e| format!("invalid params for rss_add: {e}"))?;
@@ -150,6 +165,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<RssRequest, Str
                         Some(t)
                     }
                 }),
+                since_ms: p.since_ms,
+                tag: p.tag,
                 limit,
                 offset: p.offset.unwrap_or(0),
             })

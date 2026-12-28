@@ -1,17 +1,6 @@
-# contacts plugin roadmap
+# Contacts roadmap
 
-> Audit 2026-09-27. Cross-plugin priorities live in root `PLANS.md`; this
-> file holds the plugin-level backlog. **STAT-01** (rename a bare `status`
-> action to `<slug>_status`) applies wherever this plugin declares `status`.
-
-## Next
-
-- **vCard import/export** — `contact_import_vcf {data}` /
-  `contact_export_vcf`; the store is "vCard-ish" but has no vCard I/O.
-- **Birthdays & dates** — `birthday` field; a daily scan (or `calendar`
-  events) feeding the morning briefing.
-- **Multiple values** — several emails/phones with labels; `telegram`
-  handle and address fields.
-- **Dedupe/merge** — `contact_merge {ids[]}`.
-- **Resolve** — `contact_resolve {name}` → best match with email/phone/
-  telegram peer, so "write to Anna" works across email and telegram.
+- Add a merge preview before combining duplicates. Shared family numbers make automatic merging unsafe.
+- Leave scheduled birthday notifications to calendar or briefing integrations so users control when they receive them.
+- Consider structured addresses and primary value labels if lossless vCard exchange becomes necessary. The current contact model stores one display address and labels on additional values.
+- Consider batch writes for large imports. The current database API writes one contact at a time.

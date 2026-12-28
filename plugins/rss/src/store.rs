@@ -7,8 +7,19 @@ pub const NEXT_ARTICLE_ID: &str = "meta:next_article_id";
 pub const FEED_PREFIX: &str = "feed:";
 pub const ARTICLE_PREFIX: &str = "article:";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Feed {
+    pub site: String,
+    pub tags: Vec<String>,
+    pub last_fetch_ms: Option<i64>,
+    pub last_error: Option<String>,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+    pub failures: u32,
+    pub last_attempt_ms: Option<i64>,
+    pub pending: bool,
+
     pub id: String,
     pub url: String,
     pub title: String,
@@ -35,7 +46,10 @@ impl Db {
         Self { rpc, timeout_ms }
     }
     pub async fn call(&self, action: &str, params: Value) -> Result<Value, String> {
-        self.rpc.call(action, params, self.timeout_ms).await
+        self.rpc
+            .call(action, params, self.timeout_ms)
+            .await
+            .map_err(|_| "ERR_RSS_DATABASE check database availability and retry".into())
     }
     pub async fn next_id(&self, key: &str) -> Result<u64, String> {
         let v = self
@@ -84,21 +98,24 @@ impl Db {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
-        let v = self
-            .call("db_batch_get", serde_json::json!({"keys": keys}))
-            .await?;
-        let values = v
-            .get("values")
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("db_batch_get bad: {v}"))?;
         let mut out = Vec::new();
-        for (k, val) in values {
-            if val.is_null() {
-                continue;
-            }
-            match serde_json::from_value::<Feed>(val.clone()) {
-                Ok(f) => out.push(f),
-                Err(e) => eprintln!("[rss] skip corrupt {k}: {e}"),
+        for keys in keys.chunks(100) {
+            let v = self
+                .call("db_batch_get", serde_json::json!({"keys": keys}))
+                .await?;
+            let values = v
+                .get("values")
+                .and_then(Value::as_object)
+                .ok_or_else(|| format!("db_batch_get bad: {v}"))?;
+
+            for val in values.values() {
+                if val.is_null() {
+                    continue;
+                }
+                match serde_json::from_value::<Feed>(val.clone()) {
+                    Ok(f) => out.push(f),
+                    Err(_) => eprintln!("[rss] skip corrupt record"),
+                }
             }
         }
         Ok(out)
@@ -166,21 +183,17 @@ impl Db {
                 .and_then(Value::as_object)
                 .ok_or_else(|| format!("db_batch_get bad: {v}"))?;
 
-            for (k, val) in values {
+            for val in values.values() {
                 if val.is_null() {
                     continue;
                 }
                 match serde_json::from_value::<Article>(val.clone()) {
                     Ok(a) => out.push(a),
-                    Err(e) => eprintln!("[rss] skip corrupt {k}: {e}"),
+                    Err(_) => eprintln!("[rss] skip corrupt record"),
                 }
             }
         }
         Ok(out)
-    }
-    pub async fn find_article_by_link(&self, link: &str) -> Result<Option<Article>, String> {
-        let all = self.list_articles().await?;
-        Ok(all.into_iter().find(|a| a.link == link))
     }
 }
 pub fn now_ms() -> i64 {

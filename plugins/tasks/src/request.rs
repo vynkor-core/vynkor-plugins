@@ -1,6 +1,40 @@
 //! Request parsing for tasks plugin.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Every {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repeat {
+    pub every: Every,
+    #[serde(deserialize_with = "interval")]
+    pub interval: u8,
+}
+
+fn interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let n = u8::deserialize(d)?;
+    if !(1..=99).contains(&n) {
+        return Err(serde::de::Error::custom("use repeat.interval from 1 to 99"));
+    }
+    Ok(n)
+}
 
 pub const MAX_TITLE_BYTES: usize = 512;
 pub const MAX_NOTES_BYTES: usize = 4096;
@@ -13,6 +47,8 @@ pub const MAX_LIMIT: usize = 500;
 #[derive(Debug)]
 pub enum TasksRequest {
     Create {
+        priority: Priority,
+        repeat: Option<Repeat>,
         title: String,
         notes: String,
         list: String,
@@ -24,6 +60,11 @@ pub enum TasksRequest {
         id: String,
     },
     List {
+        priority: Option<Priority>,
+        due_before_ms: Option<i64>,
+        due_after_ms: Option<i64>,
+        overdue: Option<bool>,
+        trashed: bool,
         query: Option<String>,
         list: Option<String>,
         status: Option<String>,
@@ -32,6 +73,8 @@ pub enum TasksRequest {
         offset: usize,
     },
     Update {
+        priority: Option<Priority>,
+        repeat: Option<Option<Repeat>>,
         id: String,
         title: Option<String>,
         notes: Option<String>,
@@ -45,6 +88,9 @@ pub enum TasksRequest {
         id: String,
         done: bool,
     },
+    Restore {
+        id: String,
+    },
     Delete {
         id: String,
     },
@@ -52,6 +98,10 @@ pub enum TasksRequest {
 
 #[derive(Deserialize)]
 struct CreateParams {
+    #[serde(default)]
+    priority: Priority,
+    #[serde(default)]
+    repeat: Option<Repeat>,
     title: String,
     #[serde(default)]
     notes: String,
@@ -72,6 +122,16 @@ struct IdParams {
 #[derive(Deserialize)]
 struct ListParams {
     #[serde(default)]
+    priority: Option<Priority>,
+    #[serde(default)]
+    due_before_ms: Option<i64>,
+    #[serde(default)]
+    due_after_ms: Option<i64>,
+    #[serde(default)]
+    overdue: Option<bool>,
+    #[serde(default)]
+    trashed: bool,
+    #[serde(default)]
     query: Option<String>,
     #[serde(default)]
     list: Option<String>,
@@ -87,6 +147,10 @@ struct ListParams {
 
 #[derive(Deserialize)]
 struct UpdateParams {
+    #[serde(default)]
+    priority: Option<Priority>,
+    #[serde(default, deserialize_with = "nullable_patch")]
+    repeat: Option<Option<Repeat>>,
     id: String,
     #[serde(default)]
     title: Option<String>,
@@ -111,10 +175,10 @@ struct DoneParams {
     done: Option<bool>,
 }
 
-fn nullable_patch<'de, D: serde::Deserializer<'de>>(
+fn nullable_patch<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<Option<i64>>, D::Error> {
-    Option::<i64>::deserialize(deserializer).map(Some)
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 fn validate_lead(lead: Option<i64>) -> Result<(), String> {
@@ -189,6 +253,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                 return Err("remind_before_ms requires due_ms".into());
             }
             Ok(TasksRequest::Create {
+                priority: p.priority,
+                repeat: p.repeat,
                 title,
                 notes: p.notes,
                 list,
@@ -207,6 +273,9 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
         "task_list" => {
             let p: ListParams = serde_json::from_slice(params_json)
                 .map_err(|e| format!("invalid params for task_list: {e}"))?;
+            if p.due_before_ms.is_some_and(|n| n < 0) || p.due_after_ms.is_some_and(|n| n < 0) {
+                return Err("use nonnegative due bounds".into());
+            }
             let limit = p.limit.unwrap_or(DEFAULT_LIMIT);
             if limit == 0 || limit > MAX_LIMIT {
                 return Err(format!("params.limit 1..{MAX_LIMIT}"));
@@ -250,6 +319,11 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                 }
             });
             Ok(TasksRequest::List {
+                priority: p.priority,
+                due_before_ms: p.due_before_ms,
+                due_after_ms: p.due_after_ms,
+                overdue: p.overdue,
+                trashed: p.trashed,
                 query,
                 list,
                 status,
@@ -262,7 +336,9 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
             let p: UpdateParams = serde_json::from_slice(params_json)
                 .map_err(|e| format!("invalid params for task_update: {e}"))?;
             let id = require_nonempty_id(p.id)?;
-            if p.title.is_none()
+            if p.priority.is_none()
+                && p.repeat.is_none()
+                && p.title.is_none()
                 && p.notes.is_none()
                 && p.list.is_none()
                 && p.due_ms.is_none()
@@ -271,7 +347,7 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
                 && p.done.is_none()
             {
                 return Err(
-                    "task_update requires at least one of title, notes, list, due_ms, remind_before_ms, tags, done"
+                    "task_update requires at least one of priority, repeat, title, notes, list, due_ms, remind_before_ms, tags, done"
                         .into(),
                 );
             }
@@ -303,6 +379,8 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
             let title = p.title.map(|s| s.trim().to_string());
             let list = p.list.map(|s| s.trim().to_string());
             Ok(TasksRequest::Update {
+                priority: p.priority,
+                repeat: p.repeat,
                 id,
                 title,
                 notes: p.notes,
@@ -319,6 +397,13 @@ pub fn parse_request(action: &str, params_json: &[u8]) -> Result<TasksRequest, S
             Ok(TasksRequest::Done {
                 id: require_nonempty_id(p.id)?,
                 done: p.done.unwrap_or(true),
+            })
+        }
+        "task_restore" => {
+            let p: IdParams = serde_json::from_slice(params_json)
+                .map_err(|e| format!("provide a task id: {e}"))?;
+            Ok(TasksRequest::Restore {
+                id: require_nonempty_id(p.id)?,
             })
         }
         "task_delete" => {

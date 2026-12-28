@@ -22,6 +22,7 @@ use crate::store::{
     self, Db, GoalDoc, StepRec, Turn, STATUS_COMPLETED, STATUS_ERROR, STATUS_MAX_STEPS,
     STATUS_NEEDS_CONFIRMATION,
 };
+use crate::tool_shelf;
 use crate::tools::Catalog;
 use crate::watchdog;
 use crate::{Config, Rpc};
@@ -31,7 +32,7 @@ const OBSERVATION_MAX: usize = 8192;
 /// Cap on the whole persisted transcript (chars) — guards both the LLM
 /// context window and the `database` document size.
 const TRANSCRIPT_MAX_CHARS: usize = 262_144;
-const TOOLS_COLLECTION: &str = "agent-tools";
+pub(crate) const TOOLS_COLLECTION: &str = "agent-tools";
 const EMBEDDING_FILTER_ENV: &str = "AGENT_PLUGIN_EMBEDDING_FILTER";
 /// How many nearest tools the embedding filter asks `vector-db` for. The
 /// historical 35 keeps most of a ~40-tool catalog, i.e. barely filters;
@@ -61,7 +62,7 @@ fn parse_min_score(raw: Option<&str>) -> f64 {
 }
 
 #[allow(clippy::match_like_matches_macro)]
-fn embedding_filter_enabled() -> bool {
+pub(crate) fn embedding_filter_enabled() -> bool {
     if cfg!(test) {
         return false;
     }
@@ -75,13 +76,7 @@ fn embedding_filter_enabled() -> bool {
     )
 }
 
-/// Sentinel doc id holding a hash of the catalog's exact (name, description)
-/// content. Never matches a real tool name, so it's harmless if it ever
-/// surfaces in a `vec_query` result — [`embedding_filtered_catalog`] only
-/// keeps hits present in `catalog.tools`.
-const CATALOG_HASH_ID: &str = "__catalog_hash__";
-
-fn embed_hints() -> std::collections::BTreeMap<String, String> {
+pub(crate) fn embed_hints() -> std::collections::BTreeMap<String, String> {
     let Some(path) = std::env::var(EMBED_HINTS_FILE_ENV)
         .ok()
         .filter(|p| !p.trim().is_empty())
@@ -101,7 +96,7 @@ fn embed_hints() -> std::collections::BTreeMap<String, String> {
 }
 
 /// What a tool is embedded from: name, description and the operator's hint.
-fn embed_text(
+pub(crate) fn embed_text(
     tool: &crate::tools::ToolSpec,
     hints: &std::collections::BTreeMap<String, String>,
 ) -> String {
@@ -109,77 +104,6 @@ fn embed_text(
         Some(hint) => format!("{} — {} {}", tool.name, tool.description, hint.trim()),
         None => format!("{} — {}", tool.name, tool.description),
     }
-}
-
-/// Hash every tool's exact embedded text (name + description), order-
-/// independent, so renaming/adding/removing a tool OR editing an existing
-/// tool's description (without changing the count) both invalidate the
-/// cache — unlike the old `stats.count`-within-5 heuristic, which missed
-/// small catalog edits entirely (see BUG: tg_get_unread/tg_transcribe_voice
-/// silently invisible to the LLM after being added to the allowlist).
-fn catalog_content_hash(catalog: &Catalog) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let hints = embed_hints();
-    let mut texts: Vec<String> = catalog
-        .tools
-        .iter()
-        .map(|t| embed_text(t, &hints))
-        .collect();
-    texts.sort_unstable();
-    let mut hasher = DefaultHasher::new();
-    texts.hash(&mut hasher);
-    format!("{:x}", hasher.finish())
-}
-
-async fn ensure_tool_embeddings(rpc: &Rpc, catalog: &Catalog) -> Result<(), String> {
-    let expected_hash = catalog_content_hash(catalog);
-    let cached_hash = rpc
-        .call(
-            "vec_get",
-            json!({"collection": TOOLS_COLLECTION, "id": CATALOG_HASH_ID}),
-            5000,
-        )
-        .await
-        .ok()
-        .filter(|v| v.get("found").and_then(Value::as_bool) == Some(true))
-        .and_then(|v| {
-            v.get("metadata")
-                .and_then(|m| m.get("hash"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    if cached_hash.as_deref() == Some(expected_hash.as_str()) {
-        return Ok(());
-    }
-    let hints = embed_hints();
-    let docs: Vec<Value> = catalog
-        .tools
-        .iter()
-        .map(|t| {
-            let text = embed_text(t, &hints);
-            json!({"id": t.name, "text": text, "metadata": {"name": t.name}})
-        })
-        .collect();
-    for chunk in docs.chunks(50) {
-        let batch = json!({"collection": TOOLS_COLLECTION, "docs": chunk});
-        rpc.call("vec_upsert_batch", batch, 30000)
-            .await
-            .map_err(|e| format!("vec_upsert_batch failed: {e}"))?;
-    }
-    rpc.call(
-        "vec_upsert",
-        json!({
-            "collection": TOOLS_COLLECTION,
-            "id": CATALOG_HASH_ID,
-            "text": CATALOG_HASH_ID,
-            "metadata": {"hash": expected_hash},
-        }),
-        5000,
-    )
-    .await
-    .map_err(|e| format!("vec_upsert (hash sentinel) failed: {e}"))?;
-    Ok(())
 }
 
 async fn embedding_filtered_catalog(
@@ -191,8 +115,8 @@ async fn embedding_filtered_catalog(
     if !embedding_filter_enabled() || goal.trim().is_empty() {
         return None;
     }
-    if let Err(e) = ensure_tool_embeddings(rpc, catalog).await {
-        eprintln!("[agent] embedding filter: ensure failed: {e}");
+    if !crate::tool_index::ready(rpc, catalog).await {
+        eprintln!("[agent] embedding filter: the tool index is still being built");
         return None;
     }
     let resp = recall::vec_query(
@@ -244,15 +168,20 @@ async fn embedding_filtered_catalog(
         })
         .unwrap_or_default();
     if hits.len() < 3 {
+        // an emptied store answers with nothing: look again next time
+        crate::tool_index::forget();
         return None;
     }
-    let hit_set = with_small_families(catalog, hits.into_iter().collect());
-    let filtered: Vec<_> = catalog
+    let rank = |name: &str| hits.iter().position(|h| h == name).unwrap_or(usize::MAX);
+    let hit_set = with_small_families(catalog, hits.iter().cloned().collect());
+    let mut filtered: Vec<_> = catalog
         .tools
         .iter()
         .filter(|t| hit_set.contains(&t.name))
         .cloned()
         .collect();
+    // nearest first: what does not fit is cut from the end
+    filtered.sort_by_key(|t| rank(&t.name));
     if filtered.len() < 3 {
         return None;
     }
@@ -349,7 +278,7 @@ fn raise_token_alert(rpc: &Rpc, alert: String) {
 /// Real tool names sharing a name part with a guessed one, best first: the
 /// model invents `system_info` for `sys_info` when the filter missed it.
 /// Parts match when one is a prefix of the other ("sys" ~ "system").
-fn suggest_tools<'a>(catalog: &'a Catalog, guess: &str) -> Vec<&'a str> {
+pub(crate) fn suggest_tools<'a>(catalog: &'a Catalog, guess: &str) -> Vec<&'a str> {
     fn parts(s: &str) -> Vec<String> {
         s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -394,7 +323,7 @@ fn unknown_tool_streak(steps: &[StepRec]) -> usize {
 }
 
 /// The ai plugin rejects more than this many native tools.
-const MAX_NATIVE_TOOLS: usize = 64;
+pub(crate) const MAX_NATIVE_TOOLS: usize = 64;
 
 /// Without the embedding filter the keyword filter keeps every tool it does
 /// not recognise (106 live), the provider rejects them all, and the goal
@@ -648,7 +577,8 @@ pub(crate) async fn dispatch_observe_value(
     if let Some(snapshot) = crate::param_usage::record(name, &params) {
         crate::param_usage::save(rpc, 5_000, snapshot);
     }
-    let mut outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
+    let sent = crate::named::attach(name, params.clone(), &doc.named);
+    let mut outcome = rpc.call(name, sent, spec_timeout_ms).await;
     if outcome.is_err() && is_device_target(name) {
         let err = outcome.as_ref().err().unwrap().to_string();
         if is_retryable_device_error(&err) {
@@ -717,12 +647,59 @@ pub(crate) fn check_quota(doc: &GoalDoc, spec: &crate::tools::ToolSpec) -> Resul
 /// matched. `Ok(false)` — the call failed or came back empty — leaves the
 /// doc untouched for the normal loop to take over, so the fast path can
 /// only ever save tokens, never lose a goal.
+async fn owner_or_default(rpc: &Rpc) -> memory::Owner {
+    memory::owner(rpc).await.unwrap_or_else(|e| {
+        eprintln!("[agent] the user's profile was not read: {e}");
+        memory::Owner {
+            // whether to learn is not known: do not
+            remember: Some(false),
+            ..Default::default()
+        }
+    })
+}
+
+/// The user said it here themselves. A goal that a schedule or a message from
+/// somebody else started must not teach the memory anything.
+fn own_words(doc: &GoalDoc) -> bool {
+    const OTHERS: [&str; 6] = [
+        "telegram",
+        "tg-watcher",
+        "email",
+        "automations",
+        "scheduler",
+        "github",
+    ];
+    doc.origin
+        .as_ref()
+        .is_none_or(|o| !OTHERS.iter().any(|s| o.source.starts_with(s)))
+}
+
+/// What the user told about themselves, and whether anything said here is kept.
+fn about_person(owner: &memory::Owner) -> Vec<String> {
+    let mut parts: Vec<String> = owner.block().into_iter().collect();
+    if !owner.remembers() {
+        parts.push(
+            "Learning from conversations is off: what the user mentions is not kept for \
+             other conversations. Never say you saved or noted it, unless memory_save has just \
+             succeeded. Do not bring the memory up yourself."
+                .into(),
+        );
+    }
+    parts
+}
+
 async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, String> {
     let mut plan = doc.llm.clone();
     if let Some(id) = smalltalk::agent_id() {
         plan = llm::fallback_plan(&plan, &id);
     }
-    let transcript = llm::small_talk_messages(&doc.goal, &doc.context);
+    let mut transcript = llm::small_talk_messages(&doc.goal, &doc.context);
+    let owner = owner_or_default(rpc).await;
+    llm::settle(
+        &mut transcript,
+        &about_person(&owner),
+        llm::persona_text(doc.persona.as_ref()),
+    );
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
@@ -802,6 +779,10 @@ pub async fn run(
     let query = match &entry {
         Entry::Fresh { history, query } => {
             doc.history_hint = history_text(history);
+            if own_words(doc) {
+                let asked = history.iter().map(|(q, _)| q.as_str());
+                doc.named = crate::named::addresses(asked.chain([doc.goal.as_str()]));
+            }
             query.clone()
         }
         Entry::ApprovedResume | Entry::Recovered => None,
@@ -823,12 +804,16 @@ pub async fn run(
         with_device = device_tools::join(catalog, &doc.device_tools, catalog, usize::MAX);
         &with_device
     };
+    let mut closed = Vec::new();
     let effective = if doc.native_tools.is_some() {
         catalog.clone()
     } else {
-        let filtered = crate::param_usage::prune_catalog(
+        let mut filtered = crate::param_usage::prune_catalog(
             effective_catalog(rpc, operator_catalog, &doc.goal, &hint, query.as_ref()).await,
         );
+        if !pilot && tool_shelf::enabled() && llm::want_native_tools(&filtered, false) {
+            (filtered, closed) = tool_shelf::split(filtered, operator_catalog, &tool_shelf::core());
+        }
         if doc.device_tools.is_empty() {
             filtered
         } else {
@@ -836,7 +821,8 @@ pub async fn run(
                 &filtered,
                 &doc.device_tools,
                 operator_catalog,
-                MAX_NATIVE_TOOLS,
+                // one place is for `tool_open`
+                MAX_NATIVE_TOOLS - usize::from(!closed.is_empty()),
             )
         }
     };
@@ -856,8 +842,22 @@ pub async fn run(
             };
             doc.fallback_catalog =
                 native_seed.then(|| llm::degraded_tool_catalog_block(llm_catalog));
+            let owner = owner_or_default(rpc).await;
             doc.native_tools = Some(if native_seed {
-                llm::catalog_tools_param(llm_catalog)
+                let mut tools = llm::catalog_tools_param(llm_catalog);
+                if !closed.is_empty() {
+                    tools = tool_shelf::arrange(tools, &tool_shelf::core());
+                }
+                if !pilot {
+                    // the same for every goal, so in front, where it is cached
+                    tools.splice(0..0, memory::tool_specs(owner.remembers()));
+                }
+                if !closed.is_empty() {
+                    tools = config
+                        .shelves
+                        .keep(doc.session_id.as_deref(), tools, catalog);
+                }
+                tools
             } else {
                 Vec::new()
             });
@@ -886,6 +886,13 @@ pub async fn run(
                 dispatch_catalog,
                 native_seed,
             );
+            if native_seed && !closed.is_empty() {
+                // the same for every goal, so with the part that is cached
+                if let Some(head) = doc.transcript.first_mut() {
+                    head.content.push_str("\n\n");
+                    head.content.push_str(&tool_shelf::note(operator_catalog));
+                }
+            }
             if pilot || llm::cache_first() {
                 if let (Some(origin), Some(goal_turn)) = (&doc.origin, doc.transcript.last_mut()) {
                     goal_turn.content = format!(
@@ -895,15 +902,20 @@ pub async fn run(
                     );
                 }
             }
-            weave_history(&mut doc.transcript, history);
+            let (person, agent) = (
+                about_person(&owner),
+                llm::persona_text(doc.persona.as_ref()),
+            );
+            if doc.transcript.first().is_some_and(|t| t.role == "system") {
+                weave_history(&mut doc.transcript, history);
+                llm::settle(&mut doc.transcript, &person, agent);
+            } else {
+                // the first question joins the instructions, so they come first
+                llm::settle(&mut doc.transcript, &person, agent);
+                weave_history(&mut doc.transcript, history);
+            }
             let (facts, past) = tokio::join!(
-                async {
-                    if memory::enabled() {
-                        memory::recall(rpc, &doc.goal, query.as_ref()).await
-                    } else {
-                        None
-                    }
-                },
+                async { memory::recall(rpc, &doc.goal, query.as_ref(), owner.remembers()).await },
                 async {
                     match &query {
                         Some(q) if config.recall => {
@@ -934,6 +946,9 @@ pub async fn run(
                 "{}",
                 llm::prompt_breakdown(&doc.id, llm_catalog, dispatch_catalog, &doc.transcript)
             );
+            if !closed.is_empty() {
+                config.shelves.note(doc);
+            }
             doc.checkpoint = store::Checkpoint::Replayable;
             persist(db, doc).await?;
         }
@@ -1008,6 +1023,14 @@ pub async fn run(
                     name: call.name.clone(),
                     params,
                 },
+                None if tool_shelf::is_closed(doc, catalog, &call.name) => {
+                    let name = call.name.clone();
+                    tool_shelf::open(doc, catalog, std::slice::from_ref(&name));
+                    push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\n{name} was closed, so nothing has been done. It is open now: call it again with its parameters."))?;
+                    next_step(doc, "tool_open", json!({"tools": [name]}));
+                    persist(db, doc).await?;
+                    continue;
+                }
                 None => {
                     let name = call.name.clone();
                     push_tool_result(doc, format!("[TOOL RESULT name={name} status=error]\nTool is unavailable in this snapshot or arguments are invalid."))?;
@@ -1129,7 +1152,11 @@ pub async fn run(
                     .steps
                     .iter()
                     .any(|s| s.kind == "tool_error" || s.kind == "unknown_tool");
-                if !pilot && memory::enabled() && !failed_tool {
+                if !pilot
+                    && !failed_tool
+                    && own_words(doc)
+                    && owner_or_default(rpc).await.remembers()
+                {
                     // Detached: extraction is one extra LLM round-trip and
                     // must not sit between the finished goal and its caller.
                     let rpc = rpc.clone();
@@ -1138,18 +1165,39 @@ pub async fn run(
                     let session_id = doc.session_id.clone();
                     let goal = doc.goal.clone();
                     tokio::spawn(async move {
-                        memory::remember(
-                            &rpc,
-                            &plan,
-                            &goal_id,
-                            session_id.as_deref(),
-                            &goal,
-                            &answer,
-                        )
-                        .await;
+                        memory::remember(&rpc, &plan, &goal_id, session_id.as_deref(), &goal).await;
                     });
                 }
                 return Ok(());
+            }
+            Reply::ToolCall { name, params }
+                if name == tool_shelf::TOOL_OPEN && tool_shelf::offered(doc) =>
+            {
+                let names = tool_shelf::names_of(&params);
+                let told = tool_shelf::open(doc, catalog, &names);
+                config.shelves.note(doc);
+                push_tool_result(doc, format!("[TOOL RESULT name={name} status=ok]\n{told}"))?;
+                next_step(doc, "tool_open", json!({"tools": names}));
+                persist(db, doc).await?;
+            }
+            Reply::ToolCall { name, params }
+                if [memory::SAVE_TOOL, memory::DROP_TOOL].contains(&name.as_str())
+                    && tool_shelf::declared(doc, &name) =>
+            {
+                let (id, session) = (doc.id.clone(), doc.session_id.clone());
+                let told =
+                    memory::tool_call(rpc, &name, &params, &doc.goal, &id, session.as_deref())
+                        .await;
+                let (status, text) = match told {
+                    Ok(t) => ("ok", t),
+                    Err(e) => ("error", e),
+                };
+                push_tool_result(
+                    doc,
+                    format!("[TOOL RESULT name={name} status={status}]\n{text}"),
+                )?;
+                next_step(doc, "memory", json!({"tool": name, "ok": status == "ok"}));
+                persist(db, doc).await?;
             }
             Reply::ToolCall { name, params } => {
                 let Some(spec) = catalog.get(&name) else {
@@ -1271,7 +1319,15 @@ pub async fn run(
                 let observed =
                     dispatch_observe_value(rpc, doc, spec.timeout_ms, &name, params).await?;
                 doc.checkpoint = store::Checkpoint::Replayable;
-                if let Some(result) = observed {
+                // another call of the same step still waits: the model speaks for both
+                if let Some(result) = observed.filter(|_| doc.pending_calls.is_empty()) {
+                    let quick = (config.quick_answers && first_call)
+                        .then(|| crate::quick::answer(&doc.goal, &name, &result))
+                        .flatten();
+                    if let Some(answer) = quick {
+                        finish_canned(db, doc, answer, "quick").await?;
+                        return Ok(());
+                    }
                     if let Some(answer) = crate::templates::answer(
                         &config.templates,
                         &doc.goal,
@@ -1458,29 +1514,6 @@ mod tests {
     }
 
     #[test]
-    fn catalog_hash_is_order_independent() {
-        let a = cat(vec![spec("a", "does a"), spec("b", "does b")]);
-        let b = cat(vec![spec("b", "does b"), spec("a", "does a")]);
-        assert_eq!(catalog_content_hash(&a), catalog_content_hash(&b));
-    }
-
-    #[test]
-    fn catalog_hash_changes_when_a_tool_is_added() {
-        let before = cat(vec![spec("a", "does a")]);
-        let after = cat(vec![spec("a", "does a"), spec("b", "does b")]);
-        assert_ne!(catalog_content_hash(&before), catalog_content_hash(&after));
-    }
-
-    #[test]
-    fn catalog_hash_changes_when_a_description_is_edited_without_changing_count() {
-        // Regression: the old count-within-5 heuristic missed exactly this
-        // case — same number of tools, different content.
-        let before = cat(vec![spec("a", "old description")]);
-        let after = cat(vec![spec("a", "new description")]);
-        assert_ne!(catalog_content_hash(&before), catalog_content_hash(&after));
-    }
-
-    #[test]
     fn embed_top_k_defaults_and_clamps() {
         assert_eq!(parse_top_k(None), DEFAULT_EMBED_TOP_K);
         assert_eq!(parse_top_k(Some("12")), 12);
@@ -1495,13 +1528,6 @@ mod tests {
         assert_eq!(parse_min_score(Some("0.45")), 0.45);
         assert_eq!(parse_min_score(Some("1.5")), DEFAULT_EMBED_MIN_SCORE);
         assert_eq!(parse_min_score(Some("-0.1")), DEFAULT_EMBED_MIN_SCORE);
-    }
-
-    #[test]
-    fn catalog_hash_stable_for_identical_content() {
-        let a = cat(vec![spec("a", "does a"), spec("b", "does b")]);
-        let b = cat(vec![spec("a", "does a"), spec("b", "does b")]);
-        assert_eq!(catalog_content_hash(&a), catalog_content_hash(&b));
     }
 
     fn plain(name: &str) -> crate::tools::ToolSpec {

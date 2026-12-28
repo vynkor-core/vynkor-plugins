@@ -8,6 +8,7 @@
 //!   through the `mqtt` plugin;
 //! - [`engine`] — the `home_*` actions.
 
+mod assistant;
 pub mod backend;
 pub mod engine;
 pub mod kernel;

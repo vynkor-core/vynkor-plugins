@@ -18,8 +18,12 @@ const PLUGIN_ID: &str = "email";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Every action, in `plugin.json` order.
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 10] = [
     "email_send",
+    "email_attachment",
+    "email_reply",
+    "email_draft",
+    "email_mailboxes",
     "email_list",
     "email_read",
     "email_move",
@@ -65,6 +69,9 @@ async fn handle_action_request(
             )
             .map_err(|e| e.to_string()),
         ),
+        "email_attachment" | "email_reply" | "email_draft" | "email_mailboxes" => {
+            Some(handler::mail::handle(client, &req.action, p).await)
+        }
         "email_send" => Some(handler::handle_email_send(client, p).await),
         "email_list" => Some(handler::handle_email_list(client, p).await),
         "email_read" => Some(handler::handle_email_read(client, p).await),

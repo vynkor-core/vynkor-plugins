@@ -8,6 +8,7 @@
 
 use vynkor_sdk::VynkorClient;
 
+pub mod mail;
 use crate::imap_ops;
 use crate::request::{self, EmailSendParams, ImapTarget};
 
@@ -59,7 +60,11 @@ fn imap_stub_enabled() -> bool {
 /// re-validates the addresses (stricter than `request::is_valid_email`), so a
 /// caller-provided address that slips past the parse-time check still fails
 /// cleanly here without leaking anything.
-fn build_message(params: &EmailSendParams) -> Result<lettre::Message, String> {
+fn build_message(
+    params: &EmailSendParams,
+    thread: Option<&mail::Thread>,
+    draft: bool,
+) -> Result<lettre::Message, String> {
     use lettre::message::header::ContentType;
     use lettre::message::Mailbox;
     use lettre::Address;
@@ -102,6 +107,14 @@ fn build_message(params: &EmailSendParams) -> Result<lettre::Message, String> {
         builder = builder.reply_to(Mailbox::new(None, reply_to));
     }
 
+    if draft {
+        builder = builder.keep_bcc();
+    }
+    if let Some(t) = thread {
+        builder = builder
+            .in_reply_to(t.parent.clone())
+            .references(t.references.clone());
+    }
     let builder = builder.subject(params.subject.clone());
 
     if params.attachments.is_empty() {
@@ -159,7 +172,17 @@ pub async fn handle_email_send(
     // into `Credentials` below — never formatted into an error or log.
     let password = crate::key_resolve::resolve_secret(client, &params.credentials_env).await?;
 
-    if smtp_stub_enabled() {
+    send(params, password, None, smtp_stub_enabled()).await
+}
+
+async fn send(
+    params: EmailSendParams,
+    password: String,
+    thread: Option<mail::Thread>,
+    stubbed: bool,
+) -> Result<Vec<u8>, String> {
+    let email = build_message(&params, thread.as_ref(), false)?;
+    if stubbed {
         let message_id = format!("stub-{}", unix_millis());
         return serde_json::to_vec(&serde_json::json!({
             "message_id": message_id,
@@ -175,7 +198,6 @@ pub async fn handle_email_send(
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
-    let email = build_message(&params)?;
     // Correlation id for the caller. Deliberately our own, not lettre's
     // generated Message-Id header (lettre 0.11 has no getter for it); it is
     // returned verbatim so the caller can correlate the reply with this send.
@@ -183,17 +205,21 @@ pub async fn handle_email_send(
 
     let creds = Credentials::new(params.smtp_user.clone(), password);
 
-    let mailer = AsyncSmtpTransport::<Tokio1Executor>::relay(&params.smtp_host)
-        .map_err(|e| {
-            format!(
-                "failed to configure SMTP relay for host '{}': {e}",
-                params.smtp_host
-            )
-        })?
-        .port(params.smtp_port)
-        .credentials(creds)
-        .timeout(Some(std::time::Duration::from_millis(params.timeout_ms)))
-        .build();
+    let mailer = if params.smtp_port == 587 {
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&params.smtp_host)
+    } else {
+        AsyncSmtpTransport::<Tokio1Executor>::relay(&params.smtp_host)
+    }
+    .map_err(|e| {
+        format!(
+            "failed to configure SMTP relay for host '{}': {e}",
+            params.smtp_host
+        )
+    })?
+    .port(params.smtp_port)
+    .credentials(creds)
+    .timeout(Some(std::time::Duration::from_millis(params.timeout_ms)))
+    .build();
 
     let mut attempt = 1;
     loop {
@@ -203,7 +229,12 @@ pub async fn handle_email_send(
                 tokio::time::sleep(backoff_delay(attempt)).await;
                 attempt += 1;
             }
-            Err(e) => return Err(format!("SMTP send failed after {attempt} attempt(s): {e}")),
+            // The server's own words say what is wrong; they never hold the password.
+            Err(e) => {
+                return Err(format!(
+                    "ERR_EMAIL_SMTP: send failed after {attempt} attempt(s), check relay, credentials and recipients: {e}"
+                ))
+            }
         }
     }
 
@@ -283,9 +314,8 @@ pub async fn handle_email_list(
         }));
     }
 
-    let (mailbox, limit, unseen_only) = (params.mailbox.clone(), params.limit, params.unseen_only);
     imap_call(params.target(), password, move |s| {
-        imap_ops::list(s, &mailbox, limit, unseen_only)
+        imap_ops::list_matching(s, &params.mailbox, params.limit, &params.query)
     })
     .await
 }
@@ -393,7 +423,7 @@ mod tests {
     }
 
     fn formatted(params: &EmailSendParams) -> String {
-        String::from_utf8(build_message(params).unwrap().formatted()).unwrap()
+        String::from_utf8(build_message(params, None, false).unwrap().formatted()).unwrap()
     }
 
     #[test]

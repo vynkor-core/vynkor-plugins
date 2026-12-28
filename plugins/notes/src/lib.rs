@@ -51,11 +51,15 @@ impl Config {
 #[derive(Clone)]
 pub struct Rpc {
     kernel: Kernel,
+    schema: std::sync::Arc<tokio::sync::OnceCell<()>>,
 }
 
 impl Rpc {
     pub fn new(kernel: Kernel) -> Self {
-        Self { kernel }
+        Self {
+            kernel,
+            schema: Default::default(),
+        }
     }
 
     /// One kernel-routed action round-trip. Resolves to the decoded
@@ -99,8 +103,35 @@ pub async fn handle_action(
     action: &str,
     params_json: &[u8],
 ) -> Result<ActionResult, String> {
-    let req = request::parse_request(action, params_json)?;
+    let req = request::parse_request(action, params_json)
+        .map_err(|e| format!("ERR_NOTES_PARAMS: {e}"))?;
+    // Include title lookup and creation in the same critical section.
+    static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    use request::NotesRequest::*;
+    let _guard = match req {
+        Get { .. } | List { .. } | Tags | Export { .. } => None,
+        _ => Some(WRITES.lock().await),
+    };
+    let schema = rpc.schema.clone();
     let db = store::Db::new(rpc, config.db_timeout_ms);
+    schema
+        .get_or_try_init(|| db.ensure_schema())
+        .await
+        .map_err(storage_error)?;
+    run(&db, req).await.map_err(|e| {
+        if e.starts_with("ERR_NOTES_") {
+            e
+        } else {
+            storage_error(e)
+        }
+    })
+}
+
+fn storage_error(e: String) -> String {
+    format!("ERR_NOTES_STORAGE: check the database and retry: {e}")
+}
+
+async fn run(db: &store::Db, req: request::NotesRequest) -> Result<ActionResult, String> {
     match req {
         request::NotesRequest::Create {
             title,
@@ -117,6 +148,7 @@ pub async fn handle_action(
                 tags,
                 pinned,
                 archived: false,
+                trashed: false,
                 created_at_ms: now,
                 updated_at_ms: now,
             };
@@ -126,7 +158,7 @@ pub async fn handle_action(
                 Some(changed("created", &note.id)),
             )
         }
-        request::NotesRequest::Get { id } => match db.get(&id).await? {
+        request::NotesRequest::Get { id } => match db.get(&id, false).await? {
             Some(note) => ok(json!({"found": true, "note": note}), None),
             None => ok(json!({"found": false, "note": null}), None),
         },
@@ -134,11 +166,14 @@ pub async fn handle_action(
             tag,
             query,
             archived,
+            trashed,
             limit,
             offset,
         } => {
-            let mut notes = db.list().await?;
-            notes.retain(|n| n.archived == archived);
+            let mut notes = db.list(trashed).await?;
+            if !trashed {
+                notes.retain(|n| n.archived == archived);
+            }
             if let Some(tag) = tag {
                 notes.retain(|n| n.tags.iter().any(|t| t == &tag));
             }
@@ -162,7 +197,7 @@ pub async fn handle_action(
         }
         request::NotesRequest::Tags => {
             let mut counts: BTreeMap<String, u64> = BTreeMap::new();
-            for note in db.list().await? {
+            for note in db.list(false).await? {
                 for tag in note.tags {
                     *counts.entry(tag).or_default() += 1;
                 }
@@ -184,10 +219,9 @@ pub async fn handle_action(
             pinned,
             archived,
         } => {
-            let mut note = db
-                .get(&id)
-                .await?
-                .ok_or_else(|| format!("note not found: {id}"))?;
+            let mut note = db.get(&id, false).await?.ok_or_else(|| {
+                "ERR_NOTES_NOT_FOUND: note not found, check note_list".to_string()
+            })?;
             if let Some(t) = title {
                 note.title = t;
             }
@@ -204,7 +238,9 @@ pub async fn handle_action(
                 note.archived = a;
             }
             if note.title.trim().is_empty() && note.body.trim().is_empty() {
-                return Err("note must keep a non-empty title or body".to_string());
+                return Err(
+                    "ERR_NOTES_PARAMS: note must keep a non-empty title or body".to_string()
+                );
             }
             note.updated_at_ms = store::now_ms();
             db.put(&note).await?;
@@ -214,11 +250,161 @@ pub async fn handle_action(
             )
         }
         request::NotesRequest::Delete { id } => {
-            let deleted = db.delete(&id).await?;
-            let event = deleted.then(|| changed("deleted", &id));
-            ok(json!({"deleted": deleted}), event)
+            let Some(mut note) = db.get(&id, false).await? else {
+                return ok(json!({"deleted":false}), None);
+            };
+            note.trashed = true;
+            db.put(&note).await?;
+            ok(json!({"deleted":true}), Some(changed("deleted", &id)))
+        }
+        request::NotesRequest::Restore { id } => {
+            let Some(mut note) = db.get(&id, true).await? else {
+                return ok(json!({"restored":false}), None);
+            };
+            note.trashed = false;
+            db.put(&note).await?;
+            ok(json!({"restored":true}), Some(changed("restored", &id)))
+        }
+        request::NotesRequest::Append {
+            target,
+            text,
+            checklist,
+        } => {
+            let mut note = resolve(db, target, true).await?;
+            let created = note.id.is_empty();
+            append_text(&mut note.body, &text, checklist)?;
+            if created {
+                note.id = db.next_id().await?.to_string();
+            }
+            note.updated_at_ms = store::now_ms();
+            db.put(&note).await?;
+            ok(
+                json!({"id":note.id,"note":note}),
+                Some(changed(
+                    if created { "created" } else { "updated" },
+                    &note.id,
+                )),
+            )
+        }
+        request::NotesRequest::Check { target, item, done } => {
+            let mut note = resolve(db, target, false).await?;
+            check_item(&mut note.body, &item, done)?;
+            note.updated_at_ms = store::now_ms();
+            db.put(&note).await?;
+            ok(
+                json!({"updated":true,"note":note}),
+                Some(changed("updated", &note.id)),
+            )
+        }
+        request::NotesRequest::Export { limit, offset } => {
+            let mut notes = db.list(false).await?;
+            notes.sort_by_key(id_num);
+            ok(
+                Value::Array(notes.iter().skip(offset).take(limit).map(export).collect()),
+                None,
+            )
         }
     }
+}
+
+async fn resolve(db: &store::Db, target: request::Target, create: bool) -> Result<Note, String> {
+    let missing = "ERR_NOTES_NOT_FOUND: note not found, check note_list";
+    match target {
+        request::Target::Id { id } => db.get(&id, false).await?.ok_or_else(|| missing.into()),
+        request::Target::Title { title } => {
+            let lower = title.to_lowercase();
+            let mut hits = db
+                .list(false)
+                .await?
+                .into_iter()
+                .filter(|n| n.title.to_lowercase() == lower);
+            match hits.next() {
+                Some(_) if hits.next().is_some() => {
+                    Err("ERR_NOTES_TITLE: multiple notes match, use an id from note_list".into())
+                }
+                Some(n) => Ok(n),
+                None if create => Ok(Note {
+                    title,
+                    created_at_ms: store::now_ms(),
+                    ..Default::default()
+                }),
+                None => Err(missing.into()),
+            }
+        }
+    }
+}
+
+fn append_text(body: &mut String, text: &str, checklist: bool) -> Result<(), String> {
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    if checklist {
+        for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            body.push_str("- [ ] ");
+            body.push_str(line);
+            body.push('\n');
+        }
+        body.pop();
+    } else {
+        body.push_str(text);
+    }
+    request::check_size("body", body, request::MAX_BODY_BYTES)
+        .map_err(|e| format!("ERR_NOTES_SIZE: shorten text, {e}"))
+}
+
+fn check_item(body: &mut String, item: &str, done: bool) -> Result<(), String> {
+    let needle = item.to_lowercase();
+    let mut matches = Vec::new();
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        if let Some(label) = line
+            .strip_prefix("- [ ] ")
+            .or_else(|| line.strip_prefix("- [x] "))
+            .or_else(|| line.strip_prefix("- [X] "))
+        {
+            if label.to_lowercase().contains(&needle) {
+                matches.push((offset + 3, label.trim_end()));
+            }
+        }
+        offset += line.len();
+    }
+    // "milk" ticks "milk" even when "milk powder" is on the same list.
+    let exact = |m: &(usize, &str)| m.1.trim().to_lowercase() == needle.trim();
+    if matches.iter().filter(|m| exact(m)).count() == 1 {
+        matches.retain(exact);
+    }
+    match matches.as_slice() {
+        [] => Err("ERR_NOTES_ITEM: no matching checkbox, check the item text".into()),
+        [(pos, _)] => {
+            body.replace_range(*pos..*pos + 1, if done { "x" } else { " " });
+            Ok(())
+        }
+        _ => Err(format!(
+            "ERR_NOTES_AMBIGUOUS: specify a more precise item, matches: {:?}",
+            matches.iter().map(|m| m.1).collect::<Vec<_>>()
+        )),
+    }
+}
+
+fn export(note: &Note) -> Value {
+    let stem: String = note
+        .title
+        .chars()
+        .take(48)
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    let filename = format!("{}-{stem}.md", id_num(note));
+    let heading = if note.title.is_empty() {
+        String::new()
+    } else {
+        format!("# {}\n\n", note.title)
+    };
+    let markdown = format!(
+        "---\ntags: {}\n---\n\n{heading}{}",
+        json!(note.tags),
+        note.body
+    );
+    json!({"filename":filename,"markdown":markdown})
 }
 
 fn id_num(n: &Note) -> u64 {
@@ -233,5 +419,60 @@ fn changed(op: &'static str, id: &str) -> ChangeEvent {
     ChangeEvent {
         event_type: "changed",
         payload: json!({"op": op, "id": id}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selectors_and_limits() {
+        for bad in [
+            json!({"text":"a"}),
+            json!({"id":"1","title":"x","text":"a"}),
+            json!({"title":" ","text":"a"}),
+            json!({"id":"1","text":" "}),
+        ] {
+            assert!(request::parse_request("note_append", bad.to_string().as_bytes()).is_err());
+        }
+        assert!(request::parse_request(
+            "note_append",
+            br#"{"title":"a","text":"b","checklist":true}"#
+        )
+        .is_ok());
+        assert!(request::parse_request("note_check", br#"{"id":"1","item":" "}"#).is_err());
+        assert!(request::parse_request("note_export", br#"{"limit":0}"#).is_err());
+    }
+    #[test]
+    fn append_lines_and_enforce_final_size() {
+        let mut body = "intro\n".to_string();
+        append_text(&mut body, "milk\r\n \n茶", true).unwrap();
+        append_text(&mut body, "end", false).unwrap();
+        assert_eq!(body, "intro\n- [ ] milk\n- [ ] 茶\nend");
+        assert!(append_text(&mut body, &"a".repeat(request::MAX_BODY_BYTES), false).is_err());
+    }
+    #[test]
+    fn only_change_one_marker() {
+        let mut body = "молоко\r\n- [ ] Молоко\r\n- [X] молоко сухое\n".to_string();
+        let before = body.clone();
+        let err = check_item(&mut body, "МОЛ", true).unwrap_err();
+        assert!(err.contains("Молоко") && err.contains("молоко сухое"));
+        assert!(check_item(&mut body, "missing", true).is_err());
+        assert_eq!(body, before);
+        check_item(&mut body, "СУХ", false).unwrap();
+        assert_eq!(body, before.replace("[X]", "[ ]"));
+        check_item(&mut body, "молоко", true).unwrap();
+        assert!(body.contains("- [x] Молоко\r\n- [ ] молоко сухое"));
+    }
+    #[test]
+    fn legacy_export() {
+        let note:Note=serde_json::from_value(json!({"id":"4","title":"../a\\b","body":"hello","tags":["yes","a\n---","x: y"],"created_at_ms":1,"updated_at_ms":2})).unwrap();
+        assert!(!note.trashed);
+        let file = export(&note);
+        assert_eq!(file["filename"], "4-___a_b.md");
+        assert!(file["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("---\ntags: [\"yes\",\"a\\n---\",\"x: y\"]\n---\n"));
     }
 }

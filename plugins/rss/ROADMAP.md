@@ -1,19 +1,13 @@
-# rss plugin roadmap
+# RSS roadmap
 
-> Audit 2026-09-27. Cross-plugin priorities live in root `PLANS.md`; this
-> file holds the plugin-level backlog. **STAT-01** (rename a bare `status`
-> action to `<slug>_status`) applies wherever this plugin declares `status`.
+## Shipped in 0.1.4
 
-## Implemented (unreleased)
+- Staggered conditional refresh, failure backoff and new article events.
+- Site discovery, OPML transfer, subscription metadata and article filters.
+- Per-feed retention that favors unread articles.
 
-- Batch read state by ID list or feed with an exclusive time cutoff.
+## Later
 
-## Next
-
-- **Background refresh** — optional `RSS_PLUGIN_REFRESH_SECS` loop with
-  `plugin.rss.new_articles {feed_id, count}` events (today: pull-only,
-  scheduled through `scheduler` → `rss_fetch_all`).
-- **OPML import/export** — bring an existing subscription list in one call.
-- **Per-feed metadata** — title/site from the feed itself, last error,
-  last fetch time in `rss_list`.
-- **Semantic dedupe/search** over `vector-db` (INT-05's "what's new" angle).
+- Semantic search would require a separate vector index. Text, tag and time filters work without one.
+- Discovery uses alternate links in static HTML. Running site JavaScript would require a browser.
+- OPML carries subscriptions and folder paths. Transferring read history needs a separate backup format.

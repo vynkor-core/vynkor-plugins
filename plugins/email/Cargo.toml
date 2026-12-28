@@ -1,6 +1,6 @@
 [package]
 name = "email-plugin"
-version = "0.2.4"
+version = "0.2.6"
 edition = "2021"
 publish = false
 
@@ -24,3 +24,5 @@ mail-parser = "0.11"
 imap = { version = "3.0.0-alpha.15", default-features = false }
 rustls-connector = "0.23"
 base64 = "0.23"
+imap-proto = "0.16"
+tempfile = "3"

@@ -17,8 +17,12 @@ own. Agents and clients get structured CRUD without raw storage access.
 |---|---|---|
 | `note_create` | `{title?, body?, tags?[], pinned?}` | `{id, note}` |
 | `note_get` | `{id}` | `{found, note?}` |
-| `note_list` | `{tag?, query?, archived?, limit?, offset?}` | `{notes: [...], total}` |
+| `note_list` | `{tag?, query?, archived?, trashed?, limit?, offset?}` | `{notes: [...], total}` |
 | `note_update` | `{id, title?, body?, tags?, pinned?, archived?}` | `{updated, note}` |
+| `note_append` | `{id or title, text, checklist?}` | `{id, note}` |
+| `note_check` | `{id or title, item, done?}` | `{updated, note}` |
+| `note_restore` | `{id}` | `{restored}` |
+| `note_export` | `{limit?, offset?}` | `[{filename, markdown}]` |
 | `note_delete` | `{id}` | `{deleted}` |
 | `note_tags` | `{}` | `{tags: [{tag, count}]}` |
 | `notes_status` | `{}` | `{ok, version}` — health check for `vyn status` |
@@ -71,6 +75,32 @@ Reading a missing note is `{"found": false}`, deleting a missing one is
 `{"deleted": false}` — neither is an error. Updating a missing note IS an
 error (`ACTION_ERROR`, "note not found").
 
+## Lists and checkboxes
+
+Give exactly one id or exact case-insensitive title. Titles include archived
+notes. Duplicate titles require an id. Only append creates a missing title.
+Append starts a new line and checks the final body size before saving.
+
+- `note_append {"title":"Shopping","text":"milk\neggs","checklist":true}`
+  adds each nonblank line as an unchecked item such as `- [ ] milk`.
+- `note_check {"title":"shopping","item":"MIL"}` changes it to `- [x] milk`.
+  Set `done:false` to uncheck. Matching uses a case-insensitive substring of
+  the item text. Multiple matches are listed in the error and nothing changes.
+
+## Trash and Markdown export
+
+Delete moves a note to trash. Only `note_list {"trashed":true}` shows trash,
+including previously archived notes. Restore preserves the id, archive and
+pin flags and clears the database expiry. It returns `restored:false` for a
+missing, expired or live id. The database expires trash after 30 days and
+sweeps expired records on access. Schema version 1 treats old notes as live.
+
+Export returns active and archived notes in ascending numeric id order.
+Each filename begins with the unique id and contains up to 48 sanitized
+title characters and a .md extension. Each document includes YAML front
+matter with quoted tags, an optional title heading and the original body.
+Use smaller pages for large notes. No files are written.
+
 ## Change events
 
 Every mutation publishes a best-effort `plugin.notes.changed` event to the
@@ -81,7 +111,7 @@ kernel event bus, sent AFTER the action response (the same contract as
 {"op": "created", "id": "1"}
 ```
 
-`op` is `created` | `updated` | `deleted`; deletes publish only when a note
+`op` is `created` | `updated` | `deleted` | `restored`; deletes publish only when a note
 was actually removed. Reads publish nothing.
 
 ## Validation limits
@@ -102,8 +132,9 @@ Listing loads all note docs into memory (`db_keys` prefix scan +
 Served by the shared `vynkor-plugin-runtime` (`plugins/_shared`): its loop
 owns the `VynkorClient` and is the single reader of the connection, answers
 pings, runs every action in its own task and routes our `database` calls
-back by `action_id`. A slow database round-trip never delays a ping or
-another request.
+back by `action_id`. Writes serialize within the plugin process, including title
+lookup and creation, so concurrent appends retain both entries. Reads and
+kernel pings can proceed during writes.
 
 ## Config
 
@@ -124,5 +155,5 @@ recording). No live kernel or `database` binary needed.
 
 ## Status
 
-v0.2. Depends on the `database` plugin being registered and running. The
+v0.2.4. Depends on the `database` plugin being registered and running. The
 manifest declares `PERMISSION_STORAGE` + `PERMISSION_EVENT_PUBLISH`.

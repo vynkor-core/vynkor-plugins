@@ -1,5 +1,6 @@
 //! `tasks` plugin — task CRUD over `database`.
 
+mod repeat;
 pub mod request;
 pub mod store;
 
@@ -48,11 +49,15 @@ pub struct RpcCall {
 }
 #[derive(Clone)]
 pub struct Rpc {
+    schema: std::sync::Arc<tokio::sync::OnceCell<()>>,
     tx: mpsc::Sender<RpcCall>,
 }
 impl Rpc {
     pub fn new(tx: mpsc::Sender<RpcCall>) -> Self {
-        Self { tx }
+        Self {
+            tx,
+            schema: Default::default(),
+        }
     }
     pub async fn call(
         &self,
@@ -98,7 +103,26 @@ pub async fn handle_action(
     action: &str,
     params_json: &[u8],
 ) -> Result<ActionResult, String> {
-    let req = request::parse_request(action, params_json)?;
+    handle_at(rpc, config, action, params_json, store::now_ms())
+        .await
+        .map_err(|e| {
+            if e.starts_with("ERR_TASKS_") {
+                e
+            } else {
+                format!("ERR_TASKS_DATABASE: check database connectivity and retry ({e})")
+            }
+        })
+}
+
+async fn handle_at(
+    rpc: Rpc,
+    config: &Config,
+    action: &str,
+    params_json: &[u8],
+    now: i64,
+) -> Result<ActionResult, String> {
+    let req = request::parse_request(action, params_json)
+        .map_err(|e| format!("ERR_TASKS_PARAMS: check the request ({e})"))?;
     let db = store::Db::new(rpc, config.db_timeout_ms);
     let _guard = if matches!(
         &req,
@@ -110,6 +134,8 @@ pub async fn handle_action(
     };
     match req {
         request::TasksRequest::Create {
+            priority,
+            repeat,
             title,
             notes,
             list,
@@ -117,10 +143,15 @@ pub async fn handle_action(
             remind_before_ms,
             tags,
         } => {
+            validate_repeat(repeat, due_ms)?;
             let id = db.next_id().await?.to_string();
-            let now = store::now_ms();
+
             let task = Task {
                 id: id.clone(),
+                priority,
+                repeat,
+                repeat_anchor_ms: None,
+                deleted_at_ms: None,
                 title,
                 notes,
                 list,
@@ -145,6 +176,11 @@ pub async fn handle_action(
             None => ok(json!({"found": false, "task": Value::Null}), None),
         },
         request::TasksRequest::List {
+            priority,
+            due_before_ms,
+            due_after_ms,
+            overdue,
+            trashed,
             query,
             list,
             status,
@@ -153,6 +189,15 @@ pub async fn handle_action(
             offset,
         } => {
             let mut tasks = db.list().await?;
+            tasks.retain(|t| {
+                let late = !t.done && t.due_ms.is_some_and(|d| d < now);
+                t.deleted_at_ms.is_some() == trashed
+                    && !expired(t, now)
+                    && priority.is_none_or(|p| p == t.priority)
+                    && due_before_ms.is_none_or(|b| t.due_ms.is_some_and(|d| d < b))
+                    && due_after_ms.is_none_or(|a| t.due_ms.is_some_and(|d| d > a))
+                    && overdue.is_none_or(|v| v == late)
+            });
             if let Some(list) = list {
                 tasks.retain(|t| t.list == list);
             }
@@ -182,6 +227,8 @@ pub async fn handle_action(
         }
         request::TasksRequest::Update {
             id,
+            priority,
+            repeat,
             title,
             notes,
             list,
@@ -190,10 +237,9 @@ pub async fn handle_action(
             tags,
             done,
         } => {
-            let mut t = db
-                .get(&id)
-                .await?
-                .ok_or_else(|| format!("task not found: {id}"))?;
+            let mut t = db.get(&id).await?.ok_or_else(|| {
+                format!("ERR_TASKS_NOT_FOUND: check task id {id} or restore it from trash")
+            })?;
             if let Some(v) = title {
                 t.title = v;
             }
@@ -213,8 +259,23 @@ pub async fn handle_action(
             if let Some(v) = remind_before_ms {
                 t.remind_before_ms = v;
             }
+            if let Some(p) = priority {
+                t.priority = p;
+            }
+            if let Some(r) = repeat {
+                if t.repeat != r {
+                    t.repeat_anchor_ms = None;
+                }
+                t.repeat = r;
+            }
+            if previous_reminder.0 != t.due_ms || t.repeat.is_none() {
+                t.repeat_anchor_ms = None;
+            }
+            if repeat.is_some() || due_ms.is_some() {
+                validate_repeat(t.repeat, t.due_ms)?;
+            }
             if t.remind_before_ms.is_some() && t.due_ms.is_none() {
-                return Err("remind_before_ms requires due_ms".into());
+                return Err("ERR_TASKS_PARAMS: set due_ms before remind_before_ms".into());
             }
             if previous_reminder != (t.due_ms, t.remind_before_ms) {
                 t.reminder_attempted_at_ms = None;
@@ -223,39 +284,91 @@ pub async fn handle_action(
             if let Some(v) = tags {
                 t.tags = v;
             }
-            if let Some(d) = done {
-                if t.done != d {
-                    t.done = d;
-                    t.done_at_ms = if d { Some(store::now_ms()) } else { None };
-                }
-            }
-            t.updated_at_ms = store::now_ms();
+            let occurrence = set_done(&mut t, done, now)?;
+            t.updated_at_ms = now;
             db.put(&t).await?;
-            ok(
-                json!({"updated": true, "task": t}),
-                Some(changed("updated", &t.id)),
-            )
+            let mut result = json!({"updated":true,"task":t});
+            if occurrence {
+                result["completed_occurrence"] = json!(true);
+            }
+            ok(result, Some(changed("updated", &id)))
         }
         request::TasksRequest::Done { id, done } => {
-            let mut t = db
-                .get(&id)
-                .await?
-                .ok_or_else(|| format!("task not found: {id}"))?;
-            if t.done != done {
-                t.done = done;
-                t.done_at_ms = if done { Some(store::now_ms()) } else { None };
-                t.updated_at_ms = store::now_ms();
+            let mut t = db.get(&id).await?.ok_or_else(|| {
+                format!("ERR_TASKS_NOT_FOUND: check task id {id} or restore it from trash")
+            })?;
+            let changed_state = t.done != done;
+            let occurrence = set_done(&mut t, Some(done), now)?;
+            if changed_state || occurrence {
+                t.updated_at_ms = now;
                 db.put(&t).await?;
             }
             let op = if done { "completed" } else { "reopened" };
-            ok(json!({"done": t.done, "task": t}), Some(changed(op, &id)))
+            let mut result = json!({"done":t.done,"task":t});
+            if occurrence {
+                result["completed_occurrence"] = json!(true);
+            }
+            ok(result, Some(changed(op, &id)))
         }
         request::TasksRequest::Delete { id } => {
-            let deleted = db.delete(&id).await?;
-            let ev = deleted.then(|| changed("deleted", &id));
-            ok(json!({"deleted": deleted}), ev)
+            let Some(mut task) = db.get(&id).await? else {
+                return ok(json!({"deleted":false}), None);
+            };
+            task.deleted_at_ms = Some(now);
+            task.updated_at_ms = now;
+            db.put(&task).await?;
+            ok(json!({"deleted":true}), Some(changed("deleted", &id)))
+        }
+        request::TasksRequest::Restore { id } => {
+            let Some(mut task) = db
+                .load(&id)
+                .await?
+                .filter(|t| t.deleted_at_ms.is_some() && !expired(t, now))
+            else {
+                return ok(json!({"restored":false}), None);
+            };
+            task.deleted_at_ms = None;
+            task.updated_at_ms = now;
+            db.put(&task).await?;
+            ok(
+                json!({"restored":true,"task":task}),
+                Some(changed("restored", &id)),
+            )
         }
     }
+}
+
+fn expired(task: &Task, now: i64) -> bool {
+    task.deleted_at_ms
+        .is_some_and(|at| now.saturating_sub(at) >= store::TRASH_MS)
+}
+
+const NEED_DUE: &str = "ERR_TASKS_REPEAT: set due_ms or clear repeat with null";
+fn validate_repeat(rule: Option<request::Repeat>, due: Option<i64>) -> Result<(), String> {
+    if let Some(rule) = rule {
+        let due = due.ok_or(NEED_DUE)?;
+        repeat::next(rule, due, due)?;
+    }
+    Ok(())
+}
+
+fn set_done(t: &mut Task, done: Option<bool>, now: i64) -> Result<bool, String> {
+    let Some(done) = done else { return Ok(false) };
+    if let (true, Some(rule)) = (done, t.repeat) {
+        let due = t.due_ms.ok_or(NEED_DUE)?;
+        let anchor = *t.repeat_anchor_ms.get_or_insert(due);
+        t.due_ms = Some(repeat::next(rule, anchor, now.max(due))?);
+        t.done = false;
+        t.done_at_ms = None;
+        t.reminder_attempted_at_ms = None;
+        t.reminder_error = None;
+        return Ok(true);
+    }
+    if t.done != done {
+        t.done = done;
+        t.done_at_ms = done.then_some(now);
+    }
+    Ok(false)
 }
 
 fn id_num(t: &Task) -> u64 {
@@ -273,7 +386,8 @@ fn changed(op: &'static str, id: &str) -> ChangeEvent {
 }
 
 fn reminder_ready(task: &Task, now: i64) -> bool {
-    !task.done
+    task.deleted_at_ms.is_none()
+        && !task.done
         && task.reminder_attempted_at_ms.is_none()
         && task
             .due_ms
@@ -335,8 +449,8 @@ pub async fn scan_reminders(
     Ok(events)
 }
 
-#[tokio::test]
-async fn reminders_follow_updates_and_are_attempted_once() {
+#[cfg(test)]
+fn fake_db() -> (Rpc, tokio::task::JoinHandle<Vec<Value>>) {
     use std::collections::HashMap;
     let (tx, mut rx) = mpsc::channel::<RpcCall>(8);
     let rpc = Rpc::new(tx);
@@ -352,6 +466,16 @@ async fn reminders_follow_updates_and_are_attempted_once() {
                     json!({"value":next_id})
                 }
                 "db_set" => {
+                    if params["key"] != "schema_version" {
+                        assert_eq!(
+                            params["ttl_ms"],
+                            if params["value"]["deleted_at_ms"].is_number() {
+                                json!(store::TRASH_MS)
+                            } else {
+                                Value::Null
+                            }
+                        );
+                    }
                     records.insert(
                         params["key"].as_str().unwrap().to_owned(),
                         params["value"].clone(),
@@ -363,7 +487,9 @@ async fn reminders_follow_updates_and_are_attempted_once() {
                     json!({"found":value.is_some(),"value":value})
                 }
                 "db_keys" => json!({"keys":records.keys().collect::<Vec<_>>()}),
-                "db_batch_get" => json!({"values":records}),
+                "db_batch_get" => {
+                    json!({"values":records.iter().filter(|(k,_)|k.starts_with("task:")).collect::<HashMap<_,_>>()})
+                }
                 "notify_send" => {
                     messages.push(params["message"].clone());
                     json!({"delivered":true})
@@ -374,6 +500,12 @@ async fn reminders_follow_updates_and_are_attempted_once() {
         }
         messages
     });
+    (rpc, server)
+}
+
+#[tokio::test]
+async fn reminders_follow_updates_and_are_attempted_once() {
+    let (rpc, server) = fake_db();
     let config = Config::default();
     let call = |action, params: &'static [u8]| handle_action(rpc.clone(), &config, action, params);
     call(
@@ -430,4 +562,154 @@ async fn reminders_follow_updates_and_are_attempted_once() {
     );
     drop(rpc);
     assert_eq!(server.await.unwrap(), ["move", "move"]);
+}
+
+#[cfg(test)]
+async fn act(rpc: &Rpc, action: &str, params: Value, now: i64) -> Value {
+    let result = handle_at(
+        rpc.clone(),
+        &Config::default(),
+        action,
+        &serde_json::to_vec(&params).unwrap(),
+        now,
+    )
+    .await
+    .unwrap();
+    serde_json::from_slice(&result.data).unwrap()
+}
+
+#[tokio::test]
+async fn recurring_completion_and_filters() {
+    let (rpc, _) = fake_db();
+    let legacy: Task =
+        serde_json::from_value(json!({"id":"0","title":"old","created_at_ms":0,"updated_at_ms":0}))
+            .unwrap();
+    assert_eq!(legacy.priority, request::Priority::Normal);
+    act(&rpc,"task_create",json!({"title":"water","priority":"high","due_ms":100,"remind_before_ms":0,"repeat":{"every":"day","interval":2}}),0).await;
+    act(&rpc, "task_create", json!({"title":"other"}), 0).await;
+    for (filter, total) in [
+        (
+            json!({"priority":"high","overdue":true,"due_before_ms":101,"due_after_ms":99}),
+            1,
+        ),
+        (json!({"due_before_ms":100}), 0),
+        (json!({"due_after_ms":100}), 0),
+        (json!({"overdue":false}), 1),
+        (json!({"priority":"low"}), 0),
+    ] {
+        assert_eq!(act(&rpc, "task_list", filter, 101).await["total"], total);
+    }
+    assert_eq!(
+        scan_reminders(rpc.clone(), &Config::default(), 100)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut now = 500000000;
+    for action in ["task_done", "task_update"] {
+        let r = act(&rpc, action, json!({"id":"1","done":true}), now).await;
+        assert_eq!(r["completed_occurrence"], true);
+        assert_eq!(r["task"]["done"], false);
+        assert!(r["task"]["reminder_attempted_at_ms"].is_null());
+        let due = r["task"]["due_ms"].as_i64().unwrap();
+        assert!(due > now);
+        now = due;
+    }
+    assert_eq!(act(&rpc, "task_list", json!({}), now).await["total"], 2);
+    assert!(handle_at(
+        rpc.clone(),
+        &Config::default(),
+        "task_update",
+        br#"{"id":"1","due_ms":null}"#,
+        now
+    )
+    .await
+    .is_err());
+    let r = act(
+        &rpc,
+        "task_update",
+        json!({"id":"1","repeat":null,"due_ms":null,"priority":"low","done":true}),
+        now,
+    )
+    .await;
+    assert_eq!(r["task"]["priority"], "low");
+    assert_eq!(r["task"]["done"], true);
+}
+
+#[tokio::test]
+async fn trash_lifecycle() {
+    let (rpc, _) = fake_db();
+    let id = json!({"id":"1"});
+    act(
+        &rpc,
+        "task_create",
+        json!({"title":"test","due_ms":1,"remind_before_ms":0}),
+        0,
+    )
+    .await;
+    for (now, age, restorable) in [
+        (1, store::TRASH_MS - 1, true),
+        (store::TRASH_MS + 1, store::TRASH_MS, false),
+    ] {
+        assert_eq!(
+            act(&rpc, "task_delete", id.clone(), now).await,
+            json!({"deleted":true})
+        );
+        assert_eq!(
+            act(&rpc, "task_delete", id.clone(), now).await,
+            json!({"deleted":false})
+        );
+        assert_eq!(act(&rpc, "task_get", id.clone(), now).await["found"], false);
+        assert_eq!(act(&rpc, "task_list", json!({}), now).await["total"], 0);
+        assert!(scan_reminders(rpc.clone(), &Config::default(), now)
+            .await
+            .unwrap()
+            .is_empty());
+        for action in ["task_update", "task_done"] {
+            let error = handle_at(
+                rpc.clone(),
+                &Config::default(),
+                action,
+                br#"{"id":"1","done":true}"#,
+                now,
+            )
+            .await
+            .unwrap_err();
+            assert!(error.starts_with("ERR_TASKS_NOT_FOUND"));
+        }
+        let at = now + age;
+        assert_eq!(
+            act(&rpc, "task_list", json!({"trashed":true}), at).await["total"],
+            i64::from(restorable)
+        );
+        assert_eq!(
+            act(&rpc, "task_restore", id.clone(), at).await["restored"],
+            restorable
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_schedules() {
+    let (rpc, _) = fake_db();
+    for params in [
+        json!({"priority":"urgent"}),
+        json!({"repeat":{"every":"day","interval":1}}),
+        json!({"due_ms":1,"repeat":{"every":"day","interval":0}}),
+        json!({"due_ms":1,"repeat":{"every":"week","interval":100}}),
+        json!({"due_ms":1,"repeat":{"every":"hour","interval":1}}),
+    ] {
+        let mut p = params;
+        p["title"] = json!("test");
+        assert!(handle_action(
+            rpc.clone(),
+            &Config::default(),
+            "task_create",
+            &serde_json::to_vec(&p).unwrap()
+        )
+        .await
+        .unwrap_err()
+        .starts_with("ERR_TASKS_"));
+    }
 }

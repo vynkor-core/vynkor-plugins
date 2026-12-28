@@ -26,7 +26,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "agent";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 15] = [
+const ACTIONS: [&str; 20] = [
     "goal_start",
     "goal_get",
     "goal_list",
@@ -35,12 +35,17 @@ const ACTIONS: [&str; 15] = [
     "memory_forget",
     "memory_clear",
     "memory_list",
+    "memory_add",
+    "memory_edit",
+    "memory_remove",
+    "owner_set",
     "routine_list",
     "routine_delete",
     "routine_mine",
     "memory_forget_session",
     "goal_delete",
     "goal_cancel",
+    "goal_prepare",
     "agent_status",
 ];
 
@@ -114,6 +119,7 @@ async fn serve(mut client: VynkorClient, config: Config) -> Result<(), VynkorErr
         let timeout = config.db_timeout_ms;
         tokio::spawn(async move { agent_plugin::param_usage::load(&rpc, timeout).await });
     }
+    tokio::spawn(agent_plugin::tool_index::prebuild(rpc.clone()));
     if agent_plugin::routines::enabled() {
         tokio::spawn(agent_plugin::routine_mining_loop(
             rpc.clone(),

@@ -1,15 +1,8 @@
 # system plugin
 
-Local host queries and simple reversible controls for vynkor plugins —
-battery, processes, memory, output volume, backlight, session lock, power
-profile, OS identity. One domain: the state of the machine this plugin runs
-on. v0.2.0 ships the P2 setter wave behind the P1 read-only dispatch.
-Declares `PERMISSION_SYSTEM` (broad access by design — keep strict, see
-root `ROADMAP.md`).
-
-Deliberately out of scope forever: destructive or differently-scoped
-actions (kill process, network config, device management). Those would turn
-this into shell-lite, which was rejected at the ecosystem level.
+Local host queries and controls for chat and voice. Restrict
+`PERMISSION_SYSTEM` to trusted callers. The manifest requires confirmation
+for `sys_power` and `sys_app_close`. Both can interrupt work and lose data.
 
 ## Operator note
 
@@ -47,9 +40,9 @@ What matters is the session stack, not the distro.
 
 ## Actions
 
-Getters are parameterless; non-empty params on them (or malformed params
-anywhere) are rejected with `ERR_SYS_BAD_PARAMS`. Setters return the
-resulting reading, not an echo of the request.
+Use an empty object for actions without parameters. Invalid parameters
+return `ERR_SYS_BAD_PARAMS`. Treat names, mount paths and tool output as
+untrusted data.
 
 | Action | Params | Result |
 |---|---|---|
@@ -64,7 +57,35 @@ resulting reading, not an echo of the request.
 | `sys_lock` | — | `{ ok }` — ScreenSaver first, logind broadcast fallback |
 | `sys_power_profile` | — | `{ profile, available: [...] }` |
 | `sys_power_profile_set` | `profile`: `performance`\|`balanced`\|`power-saver` | `{ profile, available }` after the switch |
+| `sys_power` | `action` one of suspend, hibernate, reboot, shutdown and optional `delay_minutes` 0–1440 (default 0) | `{ action, scheduled, delay_minutes }` |
+| `sys_power_status` | — | `pending` is null or `{ action, remaining_seconds }` |
+| `sys_power_cancel` | — | `{ cancelled }` is false if no timer was pending |
+| `sys_top` | `by` cpu (default) or memory, `limit` 1–30 (default 10) | `programs` grouped by name with `pids`, summed `cpu_percent` and `memory_bytes` |
+| `sys_app_close` | `pid` and exact `name` from a recent `sys_top` | `{ pid, signal }` confirms SIGTERM was sent. The app can ignore it. |
+| `sys_disks` | — | `disks` with device, mount, filesystem and total, used, free bytes |
+| `sys_volume_step` | integer `delta` −100 to 100 percentage points | `{ percent, muted }` capped at 100% |
+| `sys_brightness_step` | integer `delta` −100 to 100 percentage points | `{ percent }` with the same floor as the absolute setter |
+| `sys_mic` | — | `{ percent, muted }` for the default source via wpctl or pactl |
+| `sys_mic_mute` | `mode` on, off or toggle | `{ percent, muted }` after the change. On means muted. |
 | `system_status` | — | `{ok, version}` — health check for `vyn status` |
+
+### Power and processes
+
+Linux power actions require systemd-logind on the system bus. Only a
+`yes` response to the matching Can method permits the noninteractive
+call. A delay uses one in-memory timer. Cancel it before requesting another
+power action. Restarting the plugin clears it. Permissions are checked
+again at expiry and failures go to the plugin log.
+
+CPU is sampled across two readings and can exceed 100% across cores.
+Summed resident memory can count shared pages more than once. Linux
+process close pins the PID with a pidfd before checking ownership and
+the process name. It refuses PID 1, this plugin, its ancestors and the
+Vynkor kernel. On macOS process close and logind actions are unavailable.
+
+Disk results cover local device mounts and ZFS reported by sysinfo.
+The shortest mount path represents a repeated device. Free space means
+space available to the user, so used includes reserved space.
 
 ## Error taxonomy
 
@@ -80,10 +101,10 @@ tool output.
 
 ## Testing
 
-`cargo test` — 45 unit + 4 end-to-end tests, no real desktop needed:
+`cargo test` — unit and end-to-end tests, no real desktop needed:
 pure parsers against fixture outputs (wpctl/pactl variants), UPower
 state/time mapping, sysfs brightness against tmpdir fixtures (including the
-EACCES → brightnessctl fallback), dispatch with fake backends,
+EACCES → brightnessctl fallback), dispatch with fake backends, power timers with a paused clock,
 provider-selection chains via a fake runner — plus a fake-kernel harness
 (`UnixStream::pair`) driving the real serve loop through registration and
 wire-level error statuses.

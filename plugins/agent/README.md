@@ -136,6 +136,12 @@ params) and continues the loop; `approve: false` declines the goal
 (`status: declined`, final answer names the declined tool). Resuming a goal
 that isn't awaiting confirmation is an error.
 
+### `goal_prepare`
+
+`{"agent_id"?}`: a goal is about to come, for example the person has just
+said the agent's name. Opens the connection to the model through `ai`'s
+`connection_warm`, which saves the next goal about a second. Starts nothing.
+
 ### `tools_list`
 
 Returns the effective catalog the model sees:
@@ -167,6 +173,34 @@ lives in the `database` key `routines`. Design:
 {}            // routine_mine → {"candidates": 1, "created": 1, "updated": 0, "dropped": 0, "skipped": 0}
 ```
 
+### Tools by name, opened when needed
+
+A declared tool sends its whole schema with every request. With
+`AGENT_PLUGIN_TOOL_OPEN=on` a goal gets the nearest tools in full (see
+`AGENT_PLUGIN_EMBEDDING_FILTER`); the others, and big ones that are not among
+the five nearest, are only named. The model calls `tool_open {"names": [...]}`
+and their parameters come with the next step. Only tools the operator allows
+can be opened, and opening asks for no permission of its own: confirmation
+and quotas apply to the call.
+
+`AGENT_PLUGIN_CORE_TOOLS` names the tools every goal gets in full, best the
+ones used most. Providers cache a request by its unchanged beginning, so these
+and the list of names are sent first and only the picked tools change.
+The whole request is ordered that way, by how seldom a part changes: the rules
+and the names of all tools, what the person told about themselves, the tools,
+the agent's name and character, the conversation, and last what was found for
+this question.
+
+The filter's index is built in the background, soon after the start and only
+for tools whose text changed. Until it is ready tools are picked by keywords.
+
+### Addresses the person named
+
+`web_read` (search 0.1.6) opens only pages a search found or the person named. The
+agent takes the addresses from the person's own messages of the conversation and adds
+them to the call as `named_by_user`, replacing whatever the model wrote there. A goal
+that a schedule, an e-mail or another outside source started names nothing.
+
 ### Start-up self-check
 
 A few seconds after start the agent checks that every `ai` profile it is set
@@ -183,14 +217,27 @@ average over the last 8 steps. Past `AGENT_PLUGIN_TOKEN_ALERT` (default
 `notify_send`, at most once per 6 h. `off` disables it. It exists because a
 broken embedding filter once ran every step at ~22k unnoticed for a month.
 
-### `memory_forget` / `memory_clear` / `memory_list` (AGT-01, opt-in)
+### The user's profile and the memory (AGT-01)
 
-With `AGENT_PLUGIN_MEMORY=on`, completed goals get an extraction pass (one
-extra cheap `chat_completion`) and durable facts land in the `vector-db`
-plugin (embedding routed through `ai`), collection
-`AGENT_PLUGIN_MEMORY_COLLECTION` (default `agent-memory`). Fresh goals
-recall up-to-5 similar facts scoring ≥0.72 into the transcript as a leading
-`[KNOWN CONTEXT]` turn.
+What the user told about themselves (`owner_set`: `name`, `about`, `remember`)
+goes with every role message. Facts live in this plugin's `database` key
+`memory:index` with their text and, for the search, in `vector-db`
+(`AGENT_PLUGIN_MEMORY_COLLECTION`, default `agent-memory`). While all facts
+together are under 2000 characters a goal gets all of them as `[KNOWN CONTEXT]`;
+past that, the 12 nearest.
+
+Learning from conversations is off until `remember` is set (or
+`AGENT_PLUGIN_MEMORY=on` while it never was). It is one short extra
+`chat_completion` after a completed goal of three words or more. It reads the
+user's message only, never the answer, and skips goals started by a schedule or
+by somebody's message. What it learns is announced as `plugin.agent.remembered`.
+
+The model has two tools of its own for "remember that…" and "forget that…":
+`memory_save` and `memory_drop`. With learning off, `memory_save` works only when
+the message itself asks to remember (Russian, English and Uzbek wording).
+
+`memory_list` returns the facts and the profile; `memory_add`, `memory_edit`
+and `memory_remove` change one fact by hand. The model cannot reach these.
 
 ```json
 {"query": "which server does the user run"}  // → {"forgotten": true, "id": "f1787…-0"}
@@ -332,6 +379,7 @@ Env vars set in the kernel's config under this plugin's `env:` list — see
 | `AGENT_PLUGIN_HISTORY_OLD_CHARS` | `300` | Older session turns are cut to this many characters a text; only the latest keeps 2000. `0` = no cut. |
 | `AGENT_PLUGIN_SMALL_TALK_CANNED` | `off` | `on`: a bare greeting, thanks, goodbye or how-are-you (small talk must be on) is answered from fixed replies with no LLM call, unless the session has history. |
 | `AGENT_PLUGIN_SMALL_TALK_REPLIES` | *(unset)* | JSON file `{"greeting": [...], "thanks": [...], "bye": [...], "how": [...]}` replacing the built-in replies per kind. |
+| `AGENT_PLUGIN_QUICK_ANSWERS` | `on` | The plainest requests ("what is the battery at?", "make it quieter", "set a timer for 5 minutes") are answered in Russian or English from the result of the tool, without a second call to the model. Anything that asks for more goes to the model. `off` turns it off. |
 | `AGENT_PLUGIN_ANSWER_TEMPLATES` | *(unset)* | JSON file `{"<tool>": "text with {path.into.result}"}`. A short single-purpose goal whose first tool call returns ok is answered from the template, skipping the phrasing step. Any unresolved placeholder falls back to the model. |
 | `AGENT_PLUGIN_PARAM_PRUNE_MIN_CALLS` | `20` | After this many calls of a tool, optional parameters the model never passed are left out of the schema it sees (dispatch still accepts them). Usage is saved in `database` under `agent:param_usage`. `0` = off. |
 | `AGENT_PLUGIN_DEDUPE_MS` | `5000` | The same goal text from the same caller, session and source within this window joins the goal already started. `0` = off. |

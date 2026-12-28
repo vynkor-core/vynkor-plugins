@@ -1,6 +1,6 @@
 {
   "plugin_id": "filesystem",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "permissions": [
     "files_read",
     "files_write"
@@ -93,6 +93,167 @@
           "truncated"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "fs_search",
+      "description": "Find files or folders recursively when the location is unknown. Supply name words, extensions or a modification time bound. Searches allowed roots without following links or reading file contents.",
+      "risk": "low",
+      "permission": "files_read",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Every whitespace-separated word must occur in the name, in any order, ignoring case.",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute directory to search. Defaults to all allowed roots.",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "description": "Restrict matches to files or directories. Any also includes links and other entries.",
+            "enum": [
+              "file",
+              "dir",
+              "any"
+            ],
+            "default": "any"
+          },
+          "extensions": {
+            "type": "array",
+            "description": "Match files with any of these extensions, ignoring case and an optional leading dot.",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "[^.\\s]"
+            }
+          },
+          "modified_after_ms": {
+            "type": "integer",
+            "description": "Earliest modification time, inclusive, in Unix milliseconds.",
+            "minimum": 0
+          },
+          "modified_before_ms": {
+            "type": "integer",
+            "description": "Upper bound on modification time, exclusive, in Unix milliseconds.",
+            "minimum": 0
+          },
+          "include_hidden": {
+            "type": "boolean",
+            "description": "Include dotfiles and descend into hidden directories.",
+            "default": false
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of matches to return.",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          }
+        },
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "extensions"
+            ]
+          },
+          {
+            "required": [
+              "modified_after_ms"
+            ]
+          },
+          {
+            "required": [
+              "modified_before_ms"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "description": "Newest first, then ascending path.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "dir",
+                    "symlink",
+                    "other"
+                  ]
+                },
+                "size_bytes": {
+                  "type": "integer"
+                },
+                "modified_unix_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Unix-ms mtime, null when unavailable."
+                }
+              },
+              "required": [
+                "path",
+                "name",
+                "kind",
+                "size_bytes",
+                "modified_unix_ms"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "total_matched": {
+            "type": "integer",
+            "description": "Matches found before applying limit."
+          },
+          "scanned": {
+            "type": "integer",
+            "description": "Directory entries visited, including filtered entries."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More matches were found than returned."
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "The walk stopped at 200000 entries or 10 seconds."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "results",
+          "total_matched",
+          "scanned",
+          "truncated",
+          "incomplete"
+        ]
       }
     },
     {

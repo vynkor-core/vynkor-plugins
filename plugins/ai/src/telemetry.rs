@@ -266,6 +266,45 @@ pub(crate) fn goal_cost(db: &AiDb, goal_id: &str) -> rusqlite::Result<serde_json
     )
 }
 
+/// What was spent from `from_ms` up to `to_ms`: in all, by what it was for, by
+/// model, and the goals that took the most.
+pub(crate) fn period(
+    db: &AiDb,
+    from_ms: i64,
+    to_ms: i64,
+    top: u32,
+) -> rusqlite::Result<serde_json::Value> {
+    const SUMS: &str = "COUNT(*), COUNT(cost_usd), COALESCE(SUM(cost_usd),0),
+        COALESCE(SUM(input_tokens),0), COALESCE(SUM(cached_input_tokens),0),
+        COALESCE(SUM(output_tokens),0)";
+    let conn = db.conn();
+    let rows = |key: &str, more: &str| -> rusqlite::Result<Vec<serde_json::Value>> {
+        conn.prepare(&format!(
+            "SELECT {SUMS}, {key}, MAX(started_at) FROM llm_attempts
+             WHERE started_at >= ?1 AND started_at < ?2 {more}"
+        ))?
+        .query_map([from_ms, to_ms], |r| {
+            let (calls, priced): (i64, i64) = (r.get(0)?, r.get(1)?);
+            Ok(serde_json::json!({
+                "requests": calls, "unpriced_requests": calls - priced,
+                "cost_usd": r.get::<_, f64>(2)?, "input_tokens": r.get::<_, i64>(3)?,
+                "cached_input_tokens": r.get::<_, i64>(4)?, "output_tokens": r.get::<_, i64>(5)?,
+                "key": r.get::<_, Option<String>>(6)?, "last_ms": r.get::<_, Option<i64>>(7)?,
+            }))
+        })?
+        .collect()
+    };
+    let total = rows("NULL", "")?.pop().unwrap_or_default();
+    Ok(serde_json::json!({
+        "total": total,
+        "by_purpose": rows("COALESCE(NULLIF(purpose,''),caller)", "GROUP BY 7 ORDER BY 3 DESC, 1 DESC")?,
+        "by_model": rows("model", "GROUP BY 7 ORDER BY 3 DESC, 1 DESC")?,
+        "top_goals": rows("goal_id", &format!(
+            "AND goal_id != '' GROUP BY 7 HAVING COUNT(cost_usd) > 0 ORDER BY 3 DESC LIMIT {top}"
+        ))?,
+    }))
+}
+
 fn hash_json(mut value: serde_json::Value) -> String {
     value.sort_all_objects();
     format!("{:x}", Sha256::digest(value.to_string()))
@@ -320,6 +359,44 @@ mod tests {
         assert_eq!(flash_cost(usage, time, "2026-12-11").0, Some(0.000009975));
         assert_eq!(flash_cost(Usage::default(), time, "").0, None);
     }
+    #[test]
+    fn a_period_says_what_the_money_went_to() {
+        let db = AiDb::open(None).unwrap();
+        for (goal, purpose, miss) in [
+            ("g1", "goal_step", 1000),
+            ("g2", "goal_step", 10),
+            ("", "", 5),
+        ] {
+            let tags = UsageTags {
+                goal_id: goal.into(),
+                purpose: purpose.into(),
+                ..UsageTags::default()
+            };
+            let priced = !goal.is_empty();
+            let mut a = Attempt::start(&db, "vector-db", &tags, "p", "m", None, None, None, priced);
+            a.complete(Usage {
+                input_tokens: Some(miss),
+                output_tokens: Some(1),
+                cached_input_tokens: Some(0),
+                uncached_input_tokens: Some(miss),
+                ..Usage::default()
+            });
+        }
+        let all = period(&db, 0, i64::MAX, 1).unwrap();
+        assert_eq!(all["total"]["requests"], 3);
+        assert_eq!(all["total"]["unpriced_requests"], 1);
+        assert_eq!(all["total"]["input_tokens"], 1015);
+        assert_eq!(all["by_purpose"][0]["key"], "goal_step");
+        assert_eq!(all["by_purpose"][0]["requests"], 2);
+        assert_eq!(all["by_purpose"][1]["key"], "vector-db");
+        assert_eq!(all["top_goals"].as_array().unwrap().len(), 1);
+        assert_eq!(all["top_goals"][0]["key"], "g1");
+        let none = period(&db, 0, 1, 5).unwrap();
+        assert_eq!(none["total"]["requests"], 0);
+        assert_eq!(none["total"]["cost_usd"], 0.0);
+        assert_eq!(none["by_model"], serde_json::json!([]));
+    }
+
     #[test]
     fn goal_cost_keeps_failed_attempt_usage_unknown() {
         let db = AiDb::open(None).unwrap();

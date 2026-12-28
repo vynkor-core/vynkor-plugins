@@ -3,7 +3,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Rpc;
+use crate::{
+    request::{Priority, Repeat},
+    Rpc,
+};
+pub const TRASH_MS: i64 = 30 * 86_400_000;
 
 pub const NEXT_ID_KEY: &str = "meta:next_id";
 pub const KEY_PREFIX: &str = "task:";
@@ -11,6 +15,14 @@ pub const KEY_PREFIX: &str = "task:";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub repeat: Option<Repeat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_anchor_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at_ms: Option<i64>,
     pub title: String,
     #[serde(default)]
     pub notes: String,
@@ -48,6 +60,42 @@ impl Db {
         Self { rpc, timeout_ms }
     }
     async fn call(&self, action: &str, params: Value) -> Result<Value, String> {
+        self.rpc
+            .schema
+            .get_or_try_init(|| async {
+                use vynkor_plugin_schema::{check, Step, KV_KEY};
+                let v = self
+                    .rpc
+                    .call("db_get", serde_json::json!({"key":KV_KEY}), self.timeout_ms)
+                    .await?;
+                let found = match v["found"].as_bool() {
+                    Some(false) => None,
+                    Some(true) => Some(
+                        serde_json::from_value::<u32>(v["value"].clone())
+                            .map_err(|_| "check tasks schema_version")?,
+                    ),
+                    None => return Err("check database db_get response".to_string()),
+                };
+                // Version 1 adds only fields with serde defaults.
+                if matches!(
+                    check("tasks", found, 1).map_err(|e| format!("ERR_TASKS_SCHEMA: {e}"))?,
+                    Step::Migrate { .. }
+                ) {
+                    let result = self
+                        .rpc
+                        .call(
+                            "db_set",
+                            serde_json::json!({"key":KV_KEY,"value":1}),
+                            self.timeout_ms,
+                        )
+                        .await?;
+                    if result["ok"] != true {
+                        return Err("check database schema write".into());
+                    }
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
         self.rpc.call(action, params, self.timeout_ms).await
     }
     pub async fn next_id(&self) -> Result<u64, String> {
@@ -61,7 +109,7 @@ impl Db {
     pub async fn put(&self, task: &Task) -> Result<(), String> {
         let key = format!("{KEY_PREFIX}{}", task.id);
         let v = self
-            .call("db_set", serde_json::json!({"key": key, "value": task}))
+            .call("db_set", serde_json::json!({"key": key, "value": task,"ttl_ms":task.deleted_at_ms.map(|_|TRASH_MS)}))
             .await?;
         if v.get("ok").and_then(Value::as_bool) != Some(true) {
             return Err(format!("db_set bad payload: {v}"));
@@ -69,6 +117,9 @@ impl Db {
         Ok(())
     }
     pub async fn get(&self, id: &str) -> Result<Option<Task>, String> {
+        Ok(self.load(id).await?.filter(|t| t.deleted_at_ms.is_none()))
+    }
+    pub async fn load(&self, id: &str) -> Result<Option<Task>, String> {
         let v = self
             .call(
                 "db_get",
@@ -115,17 +166,6 @@ impl Db {
             }
         }
         Ok(out)
-    }
-    pub async fn delete(&self, id: &str) -> Result<bool, String> {
-        let v = self
-            .call(
-                "db_delete",
-                serde_json::json!({"key": format!("{KEY_PREFIX}{id}")}),
-            )
-            .await?;
-        v.get("deleted")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| format!("db_delete bad payload: {v}"))
     }
 }
 

@@ -4,5 +4,6 @@ pub mod listen;
 pub mod live;
 pub mod provider;
 pub mod request;
+pub mod spot;
 pub mod vad;
 pub mod wake;

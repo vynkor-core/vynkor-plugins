@@ -156,7 +156,7 @@ fn unresolvable(requested: &Path) -> String {
     )
 }
 
-fn deny_all_error() -> String {
+pub(crate) fn deny_all_error() -> String {
     format!(
         "ERR_FILES_NO_ROOTS: {ALLOWED_ROOTS_ENV} is not set — configure at least one absolute \
          directory the filesystem plugin may access (see config.example.yaml)",

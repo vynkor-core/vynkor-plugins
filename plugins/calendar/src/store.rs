@@ -13,10 +13,24 @@ pub const NEXT_ID_KEY: &str = "meta:next_id";
 /// Key prefix for event documents: `event:<id>` → JSON [`EventDoc`].
 pub const KEY_PREFIX: &str = "event:";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct EventDoc {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub reminders_ms: Vec<i64>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub handled: std::collections::BTreeMap<i64, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Starts of the occurrences a recurring event does not have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<i64>,
+    /// IANA zone whose wall clock a recurring event follows; UTC without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
     #[serde(default)]
     pub description: String,
     pub start_ms: i64,

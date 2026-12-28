@@ -178,11 +178,29 @@ pub fn list(
     limit: usize,
     unseen_only: bool,
 ) -> Result<Value, String> {
+    list_matching(
+        s,
+        mailbox,
+        limit,
+        if unseen_only { "UNSEEN" } else { "ALL" },
+    )
+}
+
+pub(crate) fn list_matching(
+    s: &mut Session,
+    mailbox: &str,
+    limit: usize,
+    query: &str,
+) -> Result<Value, String> {
     s.examine(mailbox)
         .map_err(|e| format!("IMAP EXAMINE {mailbox} failed: {e}"))?;
-    let found = s
-        .uid_search(if unseen_only { "UNSEEN" } else { "ALL" })
-        .map_err(|e| format!("IMAP SEARCH failed: {e}"))?;
+    let found = s.uid_search(query).map_err(|e| {
+        if query.is_ascii() {
+            format!("IMAP SEARCH failed: {e}")
+        } else {
+            format!("IMAP SEARCH failed with CHARSET UTF-8 (quoted strings): {e}")
+        }
+    })?;
     let mut uids: Vec<u32> = found.into_iter().collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.truncate(limit);
@@ -519,6 +537,11 @@ JVBERi0=\r\n\
                     )
                     .as_bytes(),
                 );
+            } else if cmd == r#"UID SEARCH CHARSET UTF-8 TEXT "отказ""# {
+                writeln!(w, "{tag} NO [BADCHARSET (US-ASCII)] Unsupported charset\r").unwrap();
+                continue;
+            } else if cmd == r#"UID SEARCH CHARSET UTF-8 SUBJECT "Привет" SINCE 01-Jan-2020"# {
+                out.extend_from_slice(b"* SEARCH 5\r\n");
             } else if let Some(q) = up.strip_prefix("UID SEARCH ") {
                 let hits: Vec<u32> = if let Some(set) = q.strip_prefix("UID ") {
                     let want = uids_in(set);
@@ -591,6 +614,30 @@ JVBERi0=\r\n\
         server.join().unwrap();
         let log = log.lock().unwrap().clone();
         (r, log)
+    }
+
+    #[test]
+    fn live_list_searches_once_and_propagates_refusal() {
+        let search = |filters: Value| {
+            let mut j = json!({"imap_user":"u","credentials_env":"X"});
+            j.as_object_mut()
+                .unwrap()
+                .extend(filters.as_object().unwrap().clone());
+            let p = crate::request::parse_email_list_request(j.to_string().as_bytes()).unwrap();
+            run("", move |s| list_matching(s, &p.mailbox, p.limit, &p.query))
+        };
+        let (r, _) = search(json!({"subject":"Привет","since":"2020-01-01"}));
+        let v = r.unwrap();
+        assert_eq!(v["count"], 1);
+        assert_eq!(v["emails"][0]["uid"], 5);
+
+        let (r, log) = search(json!({"text":"отказ"}));
+        assert!(r.unwrap_err().contains("CHARSET UTF-8"));
+        assert_eq!(
+            log.iter().filter(|c| c.starts_with("UID SEARCH")).count(),
+            1
+        );
+        assert!(!log.iter().any(|c| c.starts_with("UID FETCH")));
     }
 
     #[test]

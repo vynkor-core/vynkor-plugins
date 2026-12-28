@@ -32,7 +32,7 @@ doesn't touch protocol/config surfaces).
 
 ## v1 scope
 
-- One action, `web_search`:
+- Web results via `web_search`:
 
   Request (`ActionRequest.params_json`):
   ```json
@@ -63,8 +63,7 @@ doesn't touch protocol/config surfaces).
   - `tavily`: `POST {base_url}/search`, JSON body
     `{"query", "max_results"}`, header `Authorization: Bearer`. Parses
     `results[]` → `title`/`url`/`content`.
-  - Wire shapes verified against the providers' current docs before coding
-    (sources cited in each adapter's module doc).
+  - `searxng` uses an operator-configured JSON endpoint without a key.
 
 - **Key handling** (`src/key_resolve.rs`, adapted from `ai`): vault-first
   `secret_get` against the `secrets` plugin, env-var fallback of the same
@@ -73,8 +72,7 @@ doesn't touch protocol/config surfaces).
 
 - **Errors → `ACTION_ERROR`:** missing/malformed request, un-allowlisted or
   unset `api_key_env`, malformed provider JSON, non-2xx HTTP status from
-  the provider, and any error `network`'s `http_request` returns — bubbled
-  up with `network`'s message, never swallowed.
+  the provider, and any error `network`'s `http_request` returns are reported without echoing remote bodies or errors.
 
 - **Testing:** unit tests per adapter (`build_http_request` /
   `parse_response` against fixture JSON, no live network), `request.rs`
@@ -90,9 +88,10 @@ doesn't touch protocol/config surfaces).
 
 ## Non-goals / follow-ups
 
-- **No page-content fetching or crawling** — `web_search` returns
-  `{title, url, snippet}` only; fetching a result's full page is `network`'s
-  job (`http_request` directly, or a future `extract` provider).
+- `web_read` fetches one document. Crawling, JavaScript rendering and full
+  browser recovery of malformed HTML would require a larger runtime.
+- `wiki_search` and `wiki_read` target Wikipedia. Custom MediaWiki hosts
+  are outside scope to keep language routing predictable.
 - **No result caching in v1** — each call hits the provider. Caching is a
   deliberate non-goal (rate limits and freshness make it subtle); revisit
   only with a caller that needs it.

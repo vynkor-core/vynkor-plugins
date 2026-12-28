@@ -47,6 +47,13 @@
     ],
     "status": "stable"
   },
+  "backup": {
+    "name": "Backup",
+    "description": "Create, verify and extract snapshots of assistant data for offline recovery.",
+    "category": "data",
+    "tags": ["backup", "sqlite", "recovery"],
+    "status": "beta"
+  },
   "browser": {
     "name": "Browser",
     "description": "Let the agent list, open and read tabs in your real browser through an extension.",
@@ -161,6 +168,17 @@
     ],
     "status": "stable"
   },
+  "docker": {
+    "name": "Docker",
+    "description": "Check Docker or Podman containers, read logs and control selected services.",
+    "category": "system",
+    "tags": [
+      "docker",
+      "podman",
+      "containers"
+    ],
+    "status": "beta"
+  },
   "email": {
     "name": "Email",
     "description": "Send mail over SMTP and list IMAP mailboxes, with vault-first credentials.",
@@ -195,7 +213,7 @@
   },
   "home": {
     "name": "Home",
-    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, from one device file with rooms and aliases.",
+    "description": "Switch lights, plugs, covers and locks on ESPHome/Tasmota over Wi-Fi, VDP firmware and Zigbee2MQTT through mqtt, and everything a Home Assistant server knows: devices, scenes and history.",
     "category": "iot",
     "tags": [
       "home",
@@ -263,6 +281,20 @@
       "index"
     ],
     "status": "stable"
+  },
+  "maps": {
+    "name": "Maps",
+    "description": "Find places, nearby services and driving routes with OpenStreetMap.",
+    "category": "integration",
+    "tags": ["maps", "directions", "openstreetmap"],
+    "status": "beta"
+  },
+  "mcp": {
+    "name": "MCP",
+    "description": "Discover and call tools on operator-configured Model Context Protocol servers.",
+    "category": "integration",
+    "tags": ["mcp", "tools", "integration"],
+    "status": "beta"
   },
   "media": {
     "name": "Media",
@@ -349,6 +381,13 @@
     ],
     "status": "experimental"
   },
+  "pdf": {
+    "name": "PDF",
+    "description": "Read, combine, split, compress and convert local documents.",
+    "category": "productivity",
+    "tags": ["pdf", "documents", "office"],
+    "status": "beta"
+  },
   "presence": {
     "name": "Presence",
     "description": "Who is home from phones on the Wi-Fi: arrived/left events for automations, no root needed.",
@@ -359,6 +398,13 @@
       "automation",
       "wifi"
     ],
+    "status": "beta"
+  },
+  "money": {
+    "name": "Money",
+    "description": "Track expenses and budgets, look up reference exchange rates and convert currencies and everyday units.",
+    "category": "productivity",
+    "tags": ["currency", "rates", "units"],
     "status": "beta"
   },
   "rss": {
@@ -503,6 +549,13 @@
     ],
     "status": "stable"
   },
+  "timers": {
+    "name": "Timers and alarms",
+    "description": "Set countdowns and local alarms, repeat on weekdays, snooze or stop ringing.",
+    "category": "productivity",
+    "tags": ["timer", "alarm", "snooze"],
+    "status": "beta"
+  },
   "tts": {
     "name": "TTS (legacy)",
     "description": "Standalone text-to-speech — superseded by the speech plugin; kept for existing installs.",
@@ -556,5 +609,16 @@
       "hyprland"
     ],
     "status": "stable"
+  },
+  "youtube": {
+    "name": "YouTube",
+    "description": "Search YouTube, read captions and play videos in mpv or a browser.",
+    "category": "media",
+    "tags": [
+      "youtube",
+      "video",
+      "music"
+    ],
+    "status": "beta"
   }
 }
