@@ -118,7 +118,7 @@ pub fn note(all: &Catalog) -> String {
     )
 }
 
-fn declared(doc: &GoalDoc, name: &str) -> bool {
+pub fn declared(doc: &GoalDoc, name: &str) -> bool {
     doc.native_tools
         .as_ref()
         .is_some_and(|tools| tools.iter().any(|t| t["name"].as_str() == Some(name)))

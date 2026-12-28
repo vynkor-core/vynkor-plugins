@@ -206,14 +206,27 @@ average over the last 8 steps. Past `AGENT_PLUGIN_TOKEN_ALERT` (default
 `notify_send`, at most once per 6 h. `off` disables it. It exists because a
 broken embedding filter once ran every step at ~22k unnoticed for a month.
 
-### `memory_forget` / `memory_clear` / `memory_list` (AGT-01, opt-in)
+### The user's profile and the memory (AGT-01)
 
-With `AGENT_PLUGIN_MEMORY=on`, completed goals get an extraction pass (one
-extra cheap `chat_completion`) and durable facts land in the `vector-db`
-plugin (embedding routed through `ai`), collection
-`AGENT_PLUGIN_MEMORY_COLLECTION` (default `agent-memory`). Fresh goals
-recall up-to-5 similar facts scoring ≥0.72 into the transcript as a leading
-`[KNOWN CONTEXT]` turn.
+What the user told about themselves (`owner_set`: `name`, `about`, `remember`)
+goes with every role message. Facts live in this plugin's `database` key
+`memory:index` with their text and, for the search, in `vector-db`
+(`AGENT_PLUGIN_MEMORY_COLLECTION`, default `agent-memory`). While all facts
+together are under 2000 characters a goal gets all of them as `[KNOWN CONTEXT]`;
+past that, the 12 nearest.
+
+Learning from conversations is off until `remember` is set (or
+`AGENT_PLUGIN_MEMORY=on` while it never was). It is one short extra
+`chat_completion` after a completed goal of three words or more. It reads the
+user's message only, never the answer, and skips goals started by a schedule or
+by somebody's message. What it learns is announced as `plugin.agent.remembered`.
+
+The model has two tools of its own for "remember that…" and "forget that…":
+`memory_save` and `memory_drop`. With learning off, `memory_save` works only when
+the message itself asks to remember (Russian, English and Uzbek wording).
+
+`memory_list` returns the facts and the profile; `memory_add`, `memory_edit`
+and `memory_remove` change one fact by hand. The model cannot reach these.
 
 ```json
 {"query": "which server does the user run"}  // → {"forgotten": true, "id": "f1787…-0"}

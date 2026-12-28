@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH"
@@ -444,7 +444,7 @@
     },
     {
       "name": "memory_list",
-      "description": "List the long-term memory index newest-first (fact ids and timestamps). Read-only.",
+      "description": "List the long-term memory newest-first (ids, texts, timestamps, where each came from) and what the user told about themselves. Read-only.",
       "risk": "low",
       "input": {
         "type": "object",
@@ -453,6 +453,10 @@
       "output": {
         "type": "object",
         "properties": {
+          "owner": {
+            "type": "object",
+            "description": "{name, about, remember}"
+          },
           "total": {
             "type": "integer"
           },
@@ -466,6 +470,148 @@
         "required": [
           "total",
           "facts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_add",
+      "description": "Keep a fact the user wrote. The same text is kept once.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "One short sentence, at most 512 characters."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "fact": {
+            "type": "object",
+            "description": "{id, ts, text, by}"
+          }
+        },
+        "required": [
+          "fact"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_edit",
+      "description": "Put a new text in the place of one stored fact.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The fact's id from memory_list."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The new text."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "fact": {
+            "type": "object",
+            "description": "{id, ts, text, by}"
+          }
+        },
+        "required": [
+          "fact"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_remove",
+      "description": "Forget exactly one stored fact by its id. Irreversible.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The fact's id from memory_list."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "owner_set",
+      "description": "Change what the user told about themselves: how to address them, anything worth knowing, and whether to learn from conversations. What is not given stays.",
+      "risk": "medium",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "How to address the user; empty: without a name."
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "Learn facts from conversations."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "object",
+            "description": "{name, about, remember}"
+          }
+        },
+        "required": [
+          "owner"
         ],
         "additionalProperties": false
       }

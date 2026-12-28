@@ -646,6 +646,47 @@ pub(crate) fn check_quota(doc: &GoalDoc, spec: &crate::tools::ToolSpec) -> Resul
 /// matched. `Ok(false)` — the call failed or came back empty — leaves the
 /// doc untouched for the normal loop to take over, so the fast path can
 /// only ever save tokens, never lose a goal.
+async fn owner_or_default(rpc: &Rpc) -> memory::Owner {
+    memory::owner(rpc).await.unwrap_or_else(|e| {
+        eprintln!("[agent] the user's profile was not read: {e}");
+        memory::Owner {
+            // whether to learn is not known: do not
+            remember: Some(false),
+            ..Default::default()
+        }
+    })
+}
+
+/// The user said it here themselves. A goal that a schedule or a message from
+/// somebody else started must not teach the memory anything.
+fn own_words(doc: &GoalDoc) -> bool {
+    const OTHERS: [&str; 6] = [
+        "telegram",
+        "tg-watcher",
+        "email",
+        "automations",
+        "scheduler",
+        "github",
+    ];
+    doc.origin
+        .as_ref()
+        .is_none_or(|o| !OTHERS.iter().any(|s| o.source.starts_with(s)))
+}
+
+/// What the user told about themselves goes with the role message.
+fn know_owner(transcript: &mut [Turn], owner: &memory::Owner) {
+    if let (Some(block), Some(first)) = (owner.block(), transcript.first_mut()) {
+        first.content.push_str(&block);
+    }
+    if let (false, Some(first)) = (owner.remembers(), transcript.first_mut()) {
+        first.content.push_str(
+            "\n\nLearning from conversations is off: what the user mentions is not kept for \
+             other conversations. Never say you saved or noted it, unless memory_save has just \
+             succeeded. Do not bring the memory up yourself.",
+        );
+    }
+}
+
 async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, String> {
     let mut plan = doc.llm.clone();
     if let Some(id) = smalltalk::agent_id() {
@@ -653,6 +694,7 @@ async fn run_small_talk(db: &Db, rpc: &Rpc, doc: &mut GoalDoc) -> Result<bool, S
     }
     let mut transcript = llm::small_talk_messages(&doc.goal, &doc.context);
     llm::wear(&mut transcript, doc.persona.as_ref());
+    know_owner(&mut transcript, &owner_or_default(rpc).await);
     let tag = llm::CallTag {
         purpose: "small_talk",
         goal_id: &doc.id,
@@ -791,10 +833,15 @@ pub async fn run(
             };
             doc.fallback_catalog =
                 native_seed.then(|| llm::degraded_tool_catalog_block(llm_catalog));
+            let owner = owner_or_default(rpc).await;
             doc.native_tools = Some(if native_seed {
                 let mut tools = llm::catalog_tools_param(llm_catalog);
                 if !closed.is_empty() {
                     tools = tool_shelf::arrange(tools, &tool_shelf::core());
+                }
+                if !pilot {
+                    // the same for every goal, so in front, where it is cached
+                    tools.splice(0..0, memory::tool_specs(owner.remembers()));
                 }
                 tools
             } else {
@@ -826,6 +873,7 @@ pub async fn run(
                 native_seed,
             );
             llm::wear(&mut doc.transcript, doc.persona.as_ref());
+            know_owner(&mut doc.transcript, &owner);
             if native_seed && !closed.is_empty() {
                 // the same for every goal, so with the part that is cached
                 if let Some(head) = doc.transcript.first_mut() {
@@ -844,13 +892,7 @@ pub async fn run(
             }
             weave_history(&mut doc.transcript, history);
             let (facts, past) = tokio::join!(
-                async {
-                    if memory::enabled() {
-                        memory::recall(rpc, &doc.goal, query.as_ref()).await
-                    } else {
-                        None
-                    }
-                },
+                async { memory::recall(rpc, &doc.goal, query.as_ref(), owner.remembers()).await },
                 async {
                     match &query {
                         Some(q) if config.recall => {
@@ -1084,7 +1126,11 @@ pub async fn run(
                     .steps
                     .iter()
                     .any(|s| s.kind == "tool_error" || s.kind == "unknown_tool");
-                if !pilot && memory::enabled() && !failed_tool {
+                if !pilot
+                    && !failed_tool
+                    && own_words(doc)
+                    && owner_or_default(rpc).await.remembers()
+                {
                     // Detached: extraction is one extra LLM round-trip and
                     // must not sit between the finished goal and its caller.
                     let rpc = rpc.clone();
@@ -1093,15 +1139,7 @@ pub async fn run(
                     let session_id = doc.session_id.clone();
                     let goal = doc.goal.clone();
                     tokio::spawn(async move {
-                        memory::remember(
-                            &rpc,
-                            &plan,
-                            &goal_id,
-                            session_id.as_deref(),
-                            &goal,
-                            &answer,
-                        )
-                        .await;
+                        memory::remember(&rpc, &plan, &goal_id, session_id.as_deref(), &goal).await;
                     });
                 }
                 return Ok(());
@@ -1113,6 +1151,25 @@ pub async fn run(
                 let told = tool_shelf::open(doc, catalog, &names);
                 push_tool_result(doc, format!("[TOOL RESULT name={name} status=ok]\n{told}"))?;
                 next_step(doc, "tool_open", json!({"tools": names}));
+                persist(db, doc).await?;
+            }
+            Reply::ToolCall { name, params }
+                if [memory::SAVE_TOOL, memory::DROP_TOOL].contains(&name.as_str())
+                    && tool_shelf::declared(doc, &name) =>
+            {
+                let (id, session) = (doc.id.clone(), doc.session_id.clone());
+                let told =
+                    memory::tool_call(rpc, &name, &params, &doc.goal, &id, session.as_deref())
+                        .await;
+                let (status, text) = match told {
+                    Ok(t) => ("ok", t),
+                    Err(e) => ("error", e),
+                };
+                push_tool_result(
+                    doc,
+                    format!("[TOOL RESULT name={name} status={status}]\n{text}"),
+                )?;
+                next_step(doc, "memory", json!({"tool": name, "ok": status == "ok"}));
                 persist(db, doc).await?;
             }
             Reply::ToolCall { name, params } => {

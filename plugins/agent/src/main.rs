@@ -26,7 +26,7 @@ use vynkor_sdk::{VynkorClient, VynkorError};
 
 const PLUGIN_ID: &str = "agent";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACTIONS: [&str; 16] = [
+const ACTIONS: [&str; 20] = [
     "goal_start",
     "goal_get",
     "goal_list",
@@ -35,6 +35,10 @@ const ACTIONS: [&str; 16] = [
     "memory_forget",
     "memory_clear",
     "memory_list",
+    "memory_add",
+    "memory_edit",
+    "memory_remove",
+    "owner_set",
     "routine_list",
     "routine_delete",
     "routine_mine",

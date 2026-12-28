@@ -295,6 +295,18 @@ pub fn command_ack_result(status: i32, data_json: Vec<u8>, error: String) -> Res
     }
 }
 
+/// A fact typed in the settings belongs to no conversation, so deleting one
+/// does not take it away.
+const BY_USER: memory::Source<'static> = memory::Source {
+    by: "user",
+    goal_id: "",
+    session_id: None,
+};
+
+fn told(o: &memory::Owner) -> Value {
+    json!({"name": o.name, "about": o.about, "remember": o.remembers()})
+}
+
 /// Best-effort change event to publish AFTER the action response is sent
 /// (the kernel namespaces the type to `plugin.agent.changed`).
 #[derive(Debug)]
@@ -767,8 +779,32 @@ pub async fn handle_action(
             ok(json!({"cancelled": !ids.is_empty(), "ids": ids}), None)
         }
         AgentRequest::MemoryList => {
-            let facts = memory::list(&rpc).await?;
-            ok(json!({"total": facts.len(), "facts": facts}), None)
+            let (facts, owner) = tokio::join!(memory::list(&rpc), memory::owner(&rpc));
+            let (facts, owner) = (facts?, owner?);
+            ok(
+                json!({"total": facts.len(), "facts": facts, "owner": told(&owner)}),
+                None,
+            )
+        }
+        AgentRequest::MemoryAdd { text } => {
+            let fact = memory::save(&rpc, &text, None, BY_USER).await?;
+            ok(json!({"fact": fact}), None)
+        }
+        AgentRequest::MemoryEdit { id, text } => {
+            let fact = memory::save(&rpc, &text, Some(&id), BY_USER).await?;
+            ok(json!({"fact": fact}), None)
+        }
+        AgentRequest::MemoryRemove { id } => {
+            let removed = memory::remove(&rpc, &id).await?.is_some();
+            ok(json!({"removed": removed}), None)
+        }
+        AgentRequest::OwnerSet {
+            name,
+            about,
+            remember,
+        } => {
+            let owner = memory::owner_set(&rpc, name, about, remember).await?;
+            ok(json!({"owner": told(&owner)}), None)
         }
         AgentRequest::RoutineList => {
             let book = routines::store::load(&rpc, config.db_timeout_ms).await;

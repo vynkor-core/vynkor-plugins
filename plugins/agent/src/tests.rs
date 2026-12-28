@@ -1788,7 +1788,17 @@ async fn chat_completion_receives_native_tools_param() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     // Dynamic catalog: no file words in the goal, so fs_* is filtered out.
     // Sorted by name: a stable wire order keeps the prompt-cache prefix.
-    assert_eq!(names, vec!["notify_send", "ping_a", "ping_b", "secret_get"]);
+    assert_eq!(
+        names,
+        vec![
+            "memory_save",
+            "memory_drop",
+            "notify_send",
+            "ping_a",
+            "ping_b",
+            "secret_get"
+        ]
+    );
     assert_eq!(tools[0]["input_schema"]["type"], "object");
 }
 
@@ -2628,9 +2638,12 @@ async fn remember_tags_facts_with_session() {
     shim.chats_normal("S1", true, vec![]).await;
     shim.push_ai_reply("The user runs Arch Linux.").await;
     shim.push_ai_reply("[\"the user runs Arch Linux\"]").await;
-    shim.call("goal_start", serde_json::json!({"goal": "which OS"}))
-        .await
-        .unwrap();
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "which OS do I run"}),
+    )
+    .await
+    .unwrap();
     assert!(wait_for_remembered_fact(&shim, "agent-memory-test", "the user runs Arch Linux").await);
     let facts = shim.vec_facts("agent-memory-test").await;
     let f = facts
@@ -3357,4 +3370,241 @@ async fn getting_ready_opens_the_connection_and_starts_no_goal() {
     assert_eq!(done[0].0, "connection_warm");
     assert_eq!(done[0].1, serde_json::json!({"agent_id": "fast"}));
     assert!(shim.ai_requests().await.is_empty());
+}
+
+async fn kv(shim: &Shim, key: &str) -> Value {
+    shim.db
+        .lock()
+        .await
+        .kv
+        .get(key)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// What the model was sent in request `n`, as text.
+async fn sent(shim: &Shim, n: usize) -> String {
+    shim.ai_requests().await[n].to_string()
+}
+
+#[tokio::test]
+async fn the_profile_reaches_the_model_and_no_name_is_made_up() {
+    let shim = start_plugin(Config::default()).await;
+    let res = shim
+        .call(
+            "owner_set",
+            serde_json::json!({"name": " Алекс ", "about": "Программист"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["owner"]["name"], "Алекс");
+    // a later change keeps what it does not name
+    let res = shim
+        .call("owner_set", serde_json::json!({"remember": false}))
+        .await
+        .unwrap();
+    assert_eq!(res["owner"]["about"], "Программист");
+    assert_eq!(res["owner"]["remember"], false);
+    shim.push_ai_reply("Готово.").await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "какая версия ядра стоит"}),
+    )
+    .await
+    .unwrap();
+    let first = sent(&shim, 0).await;
+    assert!(first.contains("Address the user as: Алекс"), "{first}");
+    assert!(first.contains("Программист"));
+    let list = shim
+        .call("memory_list", serde_json::json!({}))
+        .await
+        .unwrap();
+    assert_eq!(list["owner"]["name"], "Алекс");
+}
+
+#[tokio::test]
+async fn facts_are_added_edited_and_removed_by_hand() {
+    let shim = start_plugin(Config::default()).await;
+    let add = |t: &'static str| shim.call("memory_add", serde_json::json!({"text": t}));
+    let id = add("Кота зовут Барсик").await.unwrap()["fact"]["id"].clone();
+    // the same words are kept once
+    assert_eq!(add("кота зовут  барсик").await.unwrap()["fact"]["id"], id);
+    add("Живёт в Ташкенте").await.unwrap();
+    assert!(add("   ").await.is_err());
+    shim.call(
+        "memory_edit",
+        serde_json::json!({"id": id, "text": "Кота зовут Мурзик"}),
+    )
+    .await
+    .unwrap();
+    let list = shim
+        .call("memory_list", serde_json::json!({}))
+        .await
+        .unwrap();
+    let mut texts: Vec<&str> = list["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["text"].as_str().unwrap())
+        .collect();
+    texts.sort();
+    assert_eq!(texts, ["Живёт в Ташкенте", "Кота зовут Мурзик"]);
+    // the switch is off, and what was written by hand is used all the same
+    shim.push_ai_reply("Мурзик.").await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "как зовут моего кота"}),
+    )
+    .await
+    .unwrap();
+    let first = sent(&shim, 0).await;
+    assert!(first.contains("Кота зовут Мурзик") && !first.contains("Барсик"));
+    assert_eq!(shim.ai_requests().await.len(), 1, "nothing is extracted");
+    let murzik = list["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["text"] == "Кота зовут Мурзик")
+        .unwrap()["id"]
+        .clone();
+    let gone = |id: Value| shim.call("memory_remove", serde_json::json!({"id": id}));
+    assert_eq!(gone(murzik.clone()).await.unwrap()["removed"], true);
+    assert_eq!(gone(murzik).await.unwrap()["removed"], false);
+    assert_eq!(
+        kv(&shim, agent_plugin::memory::INDEX_KEY)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let docs: usize = shim
+        .vec_store
+        .lock()
+        .await
+        .iter()
+        .filter(|(name, _)| name.starts_with("agent-memory"))
+        .map(|(_, docs)| docs.len())
+        .sum();
+    assert_eq!(docs, 1, "nothing outdated stays in the vector store");
+}
+
+#[tokio::test]
+async fn learning_reads_the_users_words_and_updates_a_known_fact() {
+    let shim = start_plugin(Config::default()).await;
+    shim.call("owner_set", serde_json::json!({"remember": true}))
+        .await
+        .unwrap();
+    shim.call(
+        "memory_add",
+        serde_json::json!({"text": "Пользователь живёт в Ташкенте"}),
+    )
+    .await
+    .unwrap();
+    shim.push_ai_reply("Ясно, ANSWER-MARK.").await;
+    shim.push_ai_reply(r#"[{"n": 1, "text": "Пользователь живёт в Самарканде"}]"#)
+        .await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "я переехал жить в Самарканд"}),
+    )
+    .await
+    .unwrap();
+    let mut index = Value::Null;
+    for _ in 0..100 {
+        index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
+        if index[0]["text"] == "Пользователь живёт в Самарканде" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(index[0]["text"], "Пользователь живёт в Самарканде");
+    assert_eq!(index.as_array().unwrap().len(), 1);
+    assert_eq!(index[0]["by"], "chat");
+    let asked = sent(&shim, 1).await;
+    assert!(asked.contains("1. Пользователь живёт в Ташкенте"));
+    assert!(
+        !asked.contains("ANSWER-MARK"),
+        "only the user's words are read"
+    );
+}
+
+#[tokio::test]
+async fn remember_and_forget_on_request() {
+    let shim = start_plugin(Config::default()).await;
+    shim.push_ai_reply_value(native_call(
+        "c1",
+        "memory_save",
+        serde_json::json!({"text": "Пользователь не ест мясо"}),
+    ))
+    .await;
+    shim.push_ai_reply("Запомнил.").await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "запомни, что я не ем мясо"}),
+    )
+    .await
+    .unwrap();
+    let index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
+    assert_eq!(index[0]["text"], "Пользователь не ест мясо");
+    assert_eq!(index[0]["by"], "asked");
+    let short: String = index[0]["id"].as_str().unwrap().chars().take(8).collect();
+    for (call, id) in [("c2", "f0000000"), ("c3", short.as_str())] {
+        shim.push_ai_reply_value(native_call(
+            call,
+            "memory_drop",
+            serde_json::json!({"id": id}),
+        ))
+        .await;
+    }
+    shim.push_ai_reply("Забыл.").await;
+    shim.call(
+        "goal_start",
+        serde_json::json!({"goal": "забудь, что я не ем мясо"}),
+    )
+    .await
+    .unwrap();
+    let asked = shim.ai_requests().await;
+    assert!(goal_message(&asked[2]).contains(&format!("[{short}]")));
+    assert!(goal_message(&asked[3]).contains("no fact with the id f0000000"));
+    assert!(goal_message(&asked[4]).contains("Forgotten: Пользователь не ест мясо"));
+    let index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
+    assert_eq!(index.as_array().unwrap().len(), 0);
+    // the model must not reach the management actions around the switch
+    assert!(shim
+        .dispatched()
+        .await
+        .iter()
+        .all(|(a, _)| !a.starts_with("memory_")));
+}
+
+#[tokio::test]
+async fn with_learning_off_a_mention_is_not_saved() {
+    let shim = start_plugin(Config::default()).await;
+    let save = || {
+        native_call(
+            "c1",
+            "memory_save",
+            serde_json::json!({"text": "Жену зовут Нигора"}),
+        )
+    };
+    let tell = |goal: &'static str| shim.call("goal_start", serde_json::json!({"goal": goal}));
+    shim.push_ai_reply_value(save()).await;
+    shim.push_ai_reply("Приятно познакомиться.").await;
+    tell("мою жену зовут Нигора").await.unwrap();
+    assert_eq!(
+        kv(&shim, agent_plugin::memory::INDEX_KEY).await,
+        Value::Null
+    );
+    assert!(goal_message(&shim.ai_requests().await[1]).contains("Not saved"));
+    // with the switch on the same call goes through
+    shim.call("owner_set", serde_json::json!({"remember": true}))
+        .await
+        .unwrap();
+    shim.push_ai_reply_value(save()).await;
+    shim.push_ai_reply("Запомнил.").await;
+    shim.push_ai_reply("[]").await;
+    tell("мою жену зовут Нигора").await.unwrap();
+    let index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
+    assert_eq!(index.as_array().unwrap().len(), 1);
 }
