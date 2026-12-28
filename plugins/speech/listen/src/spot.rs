@@ -32,6 +32,11 @@ pub const ENV_NAMES_THRESHOLD: &str = "STT_PLUGIN_NAMES_THRESHOLD";
 /// Lower hears more and errs more.
 pub const DEFAULT_THRESHOLD: f32 = 0.10;
 const SCORE: f32 = 2.0;
+/// For a Russian model. The engine keeps 4 readings of the sound at once, and a rare word
+/// is lost from them before it is over, whatever the threshold; with 16 a name is heard
+/// about twice as often. The English model was made for this search and needs neither.
+const RUSSIAN_PATHS: i32 = 16;
+const RUSSIAN_SCORE: f32 = 1.5;
 /// One saying of a name is one event.
 const REFRACTORY_MS: u64 = 1_500;
 pub const MAX_NAMES: usize = 16;
@@ -103,6 +108,11 @@ impl Vocab {
         Vocab { pieces, upper }
     }
 
+    fn russian(&self) -> bool {
+        let cyrillic = |c: char| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c));
+        self.pieces.iter().any(|p| p.chars().any(cyrillic))
+    }
+
     /// `phrase` in tokens, every way up to [`MAX_SPLITS`], the fewest tokens
     /// first; empty if the model lacks a letter of it. All of them are needed:
     /// a model was taught one way to split a word and often writes a name it
@@ -161,6 +171,41 @@ fn shortest(mut ways: Vec<Vec<String>>) -> Vec<Vec<String>> {
     ways
 }
 
+/// `word` and what a Russian model writes for it when it is said fast, far away or by a
+/// voice it knows less well; found in its transcripts of names. Only Russian has these.
+fn sounds_like(word: &str) -> Vec<String> {
+    const CONSONANTS: &str = "бвгджзклмнпрстфхцчшщ";
+    let word = crate::wake::normalize(word);
+    let mut out = vec![word.clone()];
+    let mut add = |w: String| {
+        if w.chars().filter(|c| c.is_alphabetic()).count() >= NAME_MIN_LETTERS && !out.contains(&w)
+        {
+            out.push(w);
+        }
+    };
+    let c: Vec<char> = word.chars().collect();
+    let without = |i: usize| -> String { [&c[..i], &c[i + 1..]].concat().iter().collect() };
+    let short = word.replace("дж", "ж");
+    add(short.clone());
+    add(word.replace("дж", "ч"));
+    // "р" and a consonant: either is swallowed
+    let pair = (1..c.len().saturating_sub(1))
+        .find(|&i| c[i] == 'р' && c[i + 1] != 'р' && CONSONANTS.contains(c[i + 1]));
+    if let Some(i) = pair {
+        add(without(i));
+        add(without(i + 1));
+        add(without(i + 1).replace("дж", "ж"));
+    }
+    // vowels next to the stress
+    if let Some(i) = c.iter().rposition(|&x| x == 'и').filter(|&i| i > 0) {
+        let mut v = c.clone();
+        v[i] = 'е';
+        add(v.iter().collect());
+    }
+    add(word.replacen("джа", "дже", 1));
+    out
+}
+
 /// The search list in the model's own format, one split a line. A tag is
 /// `<number>` of the name, since an id may hold characters the format uses.
 fn keyword_list(names: &[Name], vocab: &Vocab) -> Result<String, String> {
@@ -174,6 +219,15 @@ fn keyword_list(names: &[Name], vocab: &Vocab) -> Result<String, String> {
                 ));
             }
             lines.extend(ways.iter().map(|tokens| format!("{tokens} @{i}")));
+            for near in sounds_like(s).iter().skip(1) {
+                // another assistant's own name stays theirs
+                let taken = names.iter().flat_map(|n| &n.spellings);
+                if taken.map(|t| crate::wake::normalize(t)).any(|t| t == *near) {
+                    continue;
+                }
+                let ways = vocab.spell(near);
+                lines.extend(ways.iter().map(|tokens| format!("{tokens} @{i}")));
+            }
         }
     }
     Ok(lines.join("/"))
@@ -227,6 +281,10 @@ fn load() -> Result<Engine, String> {
     cfg.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
     cfg.model_config.num_threads = 1;
     cfg.keywords_score = SCORE;
+    if vocab.russian() {
+        cfg.max_active_paths = RUSSIAN_PATHS;
+        cfg.keywords_score = RUSSIAN_SCORE;
+    }
     cfg.keywords_threshold = threshold();
     // the engine refuses to start with no word at all; every stream brings its own
     let any = vocab
@@ -401,6 +459,7 @@ mod tests {
     fn an_upper_case_model_gets_upper_case_words() {
         let v = Vocab::parse("<blk> 0\n▁JAR 1\nVIS 2\n");
         assert_eq!(v.spell("Jarvis"), ["▁JAR VIS"]);
+        assert!(!v.russian() && vocab().russian());
     }
 
     #[test]
@@ -419,6 +478,31 @@ mod tests {
         assert!(has("▁ в ар в ар @1") && has("▁ в а р в ар @1"), "{l}");
         let e = keyword_list(&[name("a", &["jarvis"])], &vocab()).unwrap_err();
         assert!(e.contains("jarvis"), "{e}");
+    }
+
+    #[test]
+    fn a_name_is_also_heard_the_way_it_is_misheard() {
+        assert_eq!(
+            sounds_like("Джарвис"),
+            [
+                "джарвис",
+                "жарвис",
+                "чарвис",
+                "джавис",
+                "джарис",
+                "жарис",
+                "джарвес",
+                "джервис"
+            ]
+        );
+        assert_eq!(sounds_like("Пятница"), ["пятница", "пятнеца"]);
+        assert_eq!(sounds_like("jarvis"), ["jarvis"]);
+        // a near sound that is somebody's name belongs to them
+        let l = keyword_list(&[name("a", &["джарвис"]), name("b", &["жарвис"])], &vocab()).unwrap();
+        assert!(
+            l.contains("▁ ж ар вис @1") && !l.contains("▁ ж ар вис @0"),
+            "{l}"
+        );
     }
 
     #[test]
