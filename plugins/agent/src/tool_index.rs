@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -18,8 +18,12 @@ use crate::Rpc;
 
 /// How long a goal waits for the check; it passes in a moment when nothing changed.
 const WAIT: Duration = Duration::from_millis(1_000);
-/// Tools embedded per request.
-const CHUNK: usize = 8;
+/// Tools embedded per request: few, so that a goal soon gets its turn.
+const CHUNK: usize = 3;
+/// So many are done in a moment and need not stand aside.
+const FEW: usize = 8;
+/// How long building stands aside once a goal comes or is about to.
+const QUIET_MS: i64 = 15_000;
 const CHUNK_TIMEOUT_MS: u32 = 60_000;
 /// After the start, when the other plugins have registered.
 const PREBUILD_AFTER: Duration = Duration::from_secs(20);
@@ -27,6 +31,21 @@ const PREBUILD_AFTER: Duration = Duration::from_secs(20);
 /// Tool name -> hash of the text its stored embedding was made from.
 static STORED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static BUILDING: AtomicBool = AtomicBool::new(false);
+static QUIET_UNTIL: AtomicI64 = AtomicI64::new(0);
+
+/// A person speaks or waits for an answer: recognition, the goal's own
+/// embedding and the voice need the processor now. Building goes on after.
+pub fn give_way() {
+    QUIET_UNTIL.fetch_max(crate::store::now_ms() + QUIET_MS, Ordering::AcqRel);
+}
+
+fn quiet_left() -> Option<Duration> {
+    let left = QUIET_UNTIL.load(Ordering::Acquire) - crate::store::now_ms();
+    u64::try_from(left)
+        .ok()
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+}
 
 struct Building;
 impl Drop for Building {
@@ -132,6 +151,9 @@ async fn update(rpc: &Rpc, behind: Vec<Entry>) -> Result<(), String> {
     }
     eprintln!("[agent] tool index: embedding {} tools", todo.len());
     for chunk in todo.chunks(CHUNK) {
+        while let Some(left) = quiet_left().filter(|_| todo.len() > FEW) {
+            tokio::time::sleep(left).await;
+        }
         let docs: Vec<Value> = chunk
             .iter()
             .map(|e| {
@@ -177,6 +199,16 @@ mod tests {
         assert!(usable(30, 162));
         assert!(!usable(40, 162));
         assert!(!usable(1, 3));
+    }
+
+    #[test]
+    fn building_stands_aside_for_a_while() {
+        give_way();
+        let left = quiet_left().unwrap();
+        assert!(left <= Duration::from_millis(QUIET_MS as u64));
+        assert!(left > Duration::from_millis(QUIET_MS as u64 - 2_000));
+        QUIET_UNTIL.store(crate::store::now_ms() - 1, Ordering::Release);
+        assert!(quiet_left().is_none());
     }
 
     #[test]

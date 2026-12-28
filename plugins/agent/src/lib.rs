@@ -366,6 +366,7 @@ async fn start_goal(
     caller: &str,
     params: GoalStartParams,
 ) -> Result<ActionResult, String> {
+    tool_index::give_way();
     let id = db.next_id().await?.to_string();
     let dedupe_key = dedupe::key(
         caller,
@@ -707,6 +708,7 @@ pub async fn handle_action(
             None => ok(json!({"found": false, "goal": null}), None),
         },
         AgentRequest::GoalPrepare { agent_id } => {
+            tool_index::give_way();
             let plan = plan_of(&request::LlmOverrides {
                 agent_id,
                 ..Default::default()
