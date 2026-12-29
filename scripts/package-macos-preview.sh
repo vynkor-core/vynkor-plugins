@@ -6,10 +6,13 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
 [[ ! -e "$out" ]] || { printf 'Output directory already exists.\n' >&2; exit 1; }
 
-# Keep the seven Desktop onboarding plugins and the reminder chain together.
-# The remaining packages are optional desktop providers.
-plugins=(secrets database network ai vector-db agent chats scheduler tasks notify clipboard launcher filesystem
-  system metrics sound mic hotkey window a11y capture input connectivity presence media browser)
+# Everything the Linux store has, except what needs the Sherpa libraries next to it
+# (Desktop on a Mac has its own voice) and `phone`, which is not published.
+skipped=(phone speech stt tts daemon)
+plugins=()
+while IFS= read -r plugin; do
+  [[ " ${skipped[*]} " == *" $plugin "* ]] || plugins+=("$plugin")
+done < <(jq -r 'keys[] | select(startswith("_") | not)' "$repo/scripts/registry-meta.json")
 for plugin in "${plugins[@]}"; do
   manifest="$repo/plugins/$plugin/plugin.json"
   jq -e --arg p "$plugin" '.plugin_id == $p and (.binary | type == "string")' "$manifest" >/dev/null

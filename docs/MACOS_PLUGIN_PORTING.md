@@ -9,7 +9,8 @@ Since then the desktop plugins have native backends: `system`, `mic`,
 `sound`, `capture`, `hotkey`, `input`, `window`, `a11y`, `media`,
 `connectivity`, `metrics`, `presence` and `browser`. The "macOS" section of
 each README says what works, what does not and which permission it needs.
-They share `plugins/_shared/mac-native`. `scripts/check-macos.sh` lints and
+They share `plugins/_shared/mac-native`. The Mac package set is now the whole
+Linux store, except `speech`, `stt`, `tts`, `daemon` and `phone`. `scripts/check-macos.sh` lints and
 tests every plugin on a Mac. The tables below still hold for the acceptance
 checks, which need a person at a real Mac.
 
