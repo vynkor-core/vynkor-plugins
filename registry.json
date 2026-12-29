@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-28"
+    "lastUpdated": "2026-12-29"
   },
   "revoked": [],
   "a11y": {
@@ -1726,6 +1726,13 @@
         "archive_url": "dist/reflex/versions/0.1.0/reflex-0.1.0.zip",
         "sha256": "13270786b0dc25e2000f382c5635ca47da80b9fee1a3bff74575bb128ae59600",
         "signature": "94454103f0f93a0a30ccaf2a40848192dcfc1185c8e1e1e6f6f4d1d78b5a93c78760bbc38f2f936086aff7e39324b108f0a38cfbb98b14cf88484757a13f950b",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.1": {
+        "archive_url": "dist/reflex/versions/0.1.1/reflex-0.1.1.zip",
+        "sha256": "3074956d41fbf25b5462d645fe86e24411859aab7151011d1ee8818e715fc6d4",
+        "signature": "76251e53d79d3d59b20acdd690fa2d51ddc3c0059a2219ced9c66fe1384722b3d2be7d55de0043fe72fefa849ebf9b300a0782cf6822f2942271338a0e655503",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
