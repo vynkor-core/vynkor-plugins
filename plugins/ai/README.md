@@ -11,10 +11,10 @@ v1 supports two providers: `anthropic` (Claude Messages API) and `openai`
 Ollama, since all three speak the same wire shape).
 
 v0.3 adds `embedding` (OpenAI-compatible embeddings — `POST {base_url}/embeddings`):
-covers OpenAI `text-embedding-3-small/large`, Voyage `voyage-3-lite`, и локальные
-Ollama эмбеддинги (`nomic-embed-text` 768, `mxbai-embed-large` 1024, `all-minilm` 384).
-Используется `vector-db`: когда туда передают `text`, он пересылает его в `ai embedding`
-(модель берётся из Ollama), получает `embedding:[f32]` и сохраняет.
+covers OpenAI `text-embedding-3-small/large`, Voyage `voyage-3-lite`, and local
+Ollama embeddings (`nomic-embed-text` 768, `mxbai-embed-large` 1024, `all-minilm` 384).
+`vector-db` uses it: when it is given `text`, it forwards it to `ai embedding`
+(the model comes from Ollama), gets `embedding:[f32]` back and stores it.
 
 v0.1.1 adds **vision input** (`messages[].content` accepts image blocks),
 **native tool-use passthrough** (`tools` in → `tool_calls` out), and
@@ -149,8 +149,8 @@ Request:
 }
 ```
 - `provider` — only `"openai"` (covers OpenAI / Voyage / Ollama embeddings). `anthropic` → error.
-- `input` — required, `1..10000` chars, single text (batch в будущем).
-- `model` / `base_url` / `api_key_env` — как в `chat_completion`, резолвятся из `agent_id` или из БД `ai.db` если `model` там есть, иначе explicit.
+- `input` — required, `1..10000` chars, single text (batch later).
+- `model` / `base_url` / `api_key_env` — as in `chat_completion`; resolved from `agent_id`, or from the `ai.db` database if `model` is there, otherwise given explicitly.
 - `timeout_ms` — default/cap `30000`.
 
 Response:
@@ -158,14 +158,14 @@ Response:
 { "embedding": [0.012, -0.03, ...], "dim": 768, "model": "nomic-embed-text", "usage": {"input_tokens":2,"output_tokens":0} }
 ```
 
-Ошибки — те же что у `chat_completion`. См. `vector-db/README.md` — раздел «Архитектура эмбеддинга: Ollama → ai → vector-db».
+Errors are the same as for `chat_completion`. See `vector-db/README.md`, section "How embedding works: Ollama → ai → vector-db".
 
-Пример Ollama:
+Ollama example:
 ```bash
 ollama pull nomic-embed-text  # 768 dim
 ollama pull mxbai-embed-large  # 1024 dim
-# в ai config: base_url http://localhost:11434/v1, api_key_env не нужен (0.1.4+:
-# для localhost/127.0.0.0/8/::1 пустой api_key_env = запрос без ключа, allowlist не нужен)
+# in the ai config: base_url http://localhost:11434/v1, no api_key_env needed (0.1.4+:
+# for localhost/127.0.0.0/8/::1 an empty api_key_env = a request without a key, no allowlist)
 # + network: NETWORK_PLUGIN_ALLOWED_HOSTS=localhost,127.0.0.1
 ```
 

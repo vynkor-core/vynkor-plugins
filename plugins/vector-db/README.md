@@ -4,56 +4,56 @@ Embedding upsert + similarity search for Vynkor plugins, gated by `PERMISSION_ST
 One SQLite file per calling plugin — callers cannot see each other's collections.
 Brute-force cosine on L2-normalized vectors, per-collection dimension enforcement.
 
-## Архитектура эмбеддинга: Ollama → ai → vector-db
+## How embedding works: Ollama → ai → vector-db
 
-**Модели ставят через Ollama, вызывают через `ai`, `vector-db` пересылает туда текст.**
+**Models are installed with Ollama and called through `ai`; `vector-db` forwards the text there.**
 
 ```
-operator:  ollama pull nomic-embed-text          # или mxbai-embed-large, all-minilm
-           ollama serve                           # OpenAI-совместимый /v1/embeddings на localhost:11434
+operator:  ollama pull nomic-embed-text          # or mxbai-embed-large, all-minilm
+           ollama serve                           # OpenAI-compatible /v1/embeddings on localhost:11434
 
 caller → vector-db vec_upsert {collection, id, text:"hello world"}
-         ↓ (если VECTOR_DB_EMBED_MODEL задан)
+         ↓ (if VECTOR_DB_EMBED_MODEL is set)
          vector-db → ai embedding {provider:"openai", base_url:"http://localhost:11434/v1",
                                     model:"nomic-embed-text", input:"hello world"}
-                   ↓ (ai резолвит ключ vault-first, шлёт через network http_request)
+                   ↓ (ai resolves the key vault-first, sends through network http_request)
                    Ollama → {embedding:[0.012,...], dim:768}
-         ← ai возвращает вектор
-         vector-db нормализует, сохраняет в SQLite, отвечает {ok, dim}
+         ← ai returns the vector
+         vector-db normalizes it, stores it in SQLite, answers {ok, dim}
 ```
 
-Почему так: `vector-db` — это хранилище, а не инференс. Модель живёт в Ollama, единый шлюз — `ai` (переиспользует `network` + `secrets` + allowlist `AI_PLUGIN_ALLOWED_KEY_ENVS`), а `vector-db` — тонкий прокси как `notes` → `database`. В чём проблема без этого — каждый плагин городил бы свой HTTP-клиент, дублировал SSRF-guard и vault-first логику, ломал T-19 (caller gated action должен иметь permission).
+Why this way: `vector-db` is storage, not inference. The model lives in Ollama, the single gateway is `ai` (it reuses `network` + `secrets` + the `AI_PLUGIN_ALLOWED_KEY_ENVS` allowlist), and `vector-db` is a thin proxy, as `notes` is for `database`. Without this every plugin would build its own HTTP client, duplicate the SSRF guard and the vault-first logic, and break T-19 (the caller of a gated action must hold its permission).
 
-### Режимы v0.1 (версия 0.1.0 не меняется)
+### v0.1 modes (version 0.1.0 does not change)
 
-| Режим | Как включить | Что происходит |
+| Mode | How to turn it on | What happens |
 |---|---|---|
-| **Офлайн fake** (дефолт) | не задавать `VECTOR_DB_EMBED_*` | `fake_embed(text, dim)` — детерминированный hash→L2-norm внутри vector-db, 0 зависимостей, работает без `ai`/`network`/`ollama` |
-| **Через ai (рекомендуется)** | задать `VECTOR_DB_EMBED_MODEL` | `vector-db` при `vec_upsert {text}` без `vector` сам зовёт `ai embedding`, получает реальный эмбеддинг, сохраняет. При `vec_query {text}` — так же. Прямая передача `vector` всегда в приоритете (BYO) и не трогает `ai` |
-| **BYO двухшаговый** | вызывать `ai embedding` явно | caller сам: `ai embedding` → `vec_upsert {vector}` — работает даже без настройки vector-db |
+| **Offline fake** (default) | do not set `VECTOR_DB_EMBED_*` | `fake_embed(text, dim)`: a deterministic hash→L2-norm inside vector-db, 0 dependencies, works without `ai`/`network`/`ollama` |
+| **Through ai (recommended)** | set `VECTOR_DB_EMBED_MODEL` | on `vec_upsert {text}` without `vector`, `vector-db` calls `ai embedding` itself, gets a real embedding and stores it. The same on `vec_query {text}`. A `vector` passed directly always wins (BYO) and does not touch `ai` |
+| **BYO, two steps** | call `ai embedding` explicitly | the caller does it: `ai embedding` → `vec_upsert {vector}`. Works even without configuring vector-db |
 
-Офлайн fake и реальный `ai` вектора несовместимы: `dim` коллекции фиксируется первым `vec_upsert` (384 у fake, 768/1536 у реальной модели) — смена модели → новая коллекция.
+Offline fake vectors and real `ai` vectors are not compatible: the first `vec_upsert` fixes the collection's `dim` (384 for fake, 768/1536 for a real model), so a new model means a new collection.
 
-### Зачем вообще fake? (и когда он не нужен)
+### Why have fake at all? (and when it is not needed)
 
-`fake` — не продакшен, а **заглушка для тестов и офлайна.** Без него `cargo test` требовал бы живую Ollama + `ai` + `network` + ключи, падал бы в CI и без сети. Fake даёт:
+`fake` is not for production; it is a **stub for tests and offline work.** Without it `cargo test` would need a live Ollama + `ai` + `network` + keys and would fail in CI and without a network. Fake gives:
 
-* детерминированный `vec_upsert {text}` → `vec_query {text}` с косинусом `0.9+` для одинакового текста (`cargo test` 26 тестов, 0 сети);
-* работу `vector-db` без `ai`/`ollama` (демо, `notes` без сети);
-* `dim` по умолчанию `384` как у `all-minilm`/`bge-small` для совместимости.
+* a deterministic `vec_upsert {text}` → `vec_query {text}` with a cosine of `0.9+` for the same text (`cargo test`, 26 tests, no network);
+* a `vector-db` that works without `ai`/`ollama` (a demo, `notes` without a network);
+* a default `dim` of `384`, as in `all-minilm`/`bge-small`, for compatibility.
 
-В проде с Ollama **fake не используется**: если `VECTOR_DB_EMBED_MODEL` задан, `vector-db` шлёт `ai embedding`; при ошибке `ai` (Ollama down, 5xx, timeout) поведением управляет `VECTOR_DB_EMBED_FALLBACK`:
+In production with Ollama **fake is not used**: if `VECTOR_DB_EMBED_MODEL` is set, `vector-db` sends `ai embedding`; when `ai` fails (Ollama down, 5xx, timeout), `VECTOR_DB_EMBED_FALLBACK` decides:
 
-* `fallback=error` (дефолт когда `EMBED_MODEL` задан) — возвращает `ACTION_ERROR: ai embedding failed: ...`, **не** падает в fake, чтобы скрытый деград не портил поиск;
-* `fallback=fake` — молча падает в `fake_embed` (для демо/офлайн с `ai` опционально).
+* `fallback=error` (the default when `EMBED_MODEL` is set) returns `ACTION_ERROR: ai embedding failed: ...` and does **not** fall back to fake, so that hidden degradation does not spoil the search;
+* `fallback=fake` silently falls back to `fake_embed` (for a demo, or offline with an optional `ai`).
 
-Т.е. fake остаётся для `cargo test` и офлайн-режима, в проде с `ollama pull nomic-embed-text` он не мешает — `dim` берётся из реального эмбеддинга (768), и коллекции с `fake` (384) туда не попадут.
+So fake stays for `cargo test` and offline mode, and in production with `ollama pull nomic-embed-text` it is not in the way: `dim` comes from the real embedding (768), and collections with `fake` (384) do not get there.
 
-## Ollama + ai: настройка за 3 команды
+## Ollama + ai: setup in 3 commands
 
 ```bash
-ollama pull nomic-embed-text   # 274M, 768 dim — дефолт для локального поиска
-# или ollama pull mxbai-embed-large  # 669M, 1024 dim, лучше качество
+ollama pull nomic-embed-text   # 274M, 768 dim: the default for local search
+# or ollama pull mxbai-embed-large  # 669M, 1024 dim, better quality
 ollama serve &
 ```
 
@@ -64,12 +64,12 @@ plugins:
     binary: /opt/plugins/network
     sandbox: false
     env:
-      - NETWORK_PLUGIN_ALLOWED_HOSTS=localhost,127.0.0.1  # иначе SSRF порежет loopback
+      - NETWORK_PLUGIN_ALLOWED_HOSTS=localhost,127.0.0.1  # otherwise the SSRF guard blocks loopback
   - id: ai
     binary: /opt/plugins/ai
     sandbox: true
     env:
-      # ключ не нужен: ai 0.1.4+ ходит на localhost без api_key_env и allowlist
+      # no key needed: ai 0.1.4+ reaches localhost without api_key_env and allowlist
   - id: vector-db
     binary: /opt/plugins/vector-db
     sandbox: true
@@ -78,19 +78,19 @@ plugins:
       - VECTOR_DB_EMBED_MODEL=nomic-embed-text
       - VECTOR_DB_EMBED_PROVIDER=openai
       - VECTOR_DB_EMBED_BASE_URL=http://localhost:11434/v1
-      # VECTOR_DB_EMBED_API_KEY_ENV — только для удалённого провайдера
+      # VECTOR_DB_EMBED_API_KEY_ENV: only for a remote provider
       - VECTOR_DB_EMBED_TIMEOUT_MS=10000
-      - VECTOR_DB_DEFAULT_DIM=768  # должен совпадать с dim модели, иначе mismatch
+      - VECTOR_DB_DEFAULT_DIM=768  # must match the model's dim, otherwise a mismatch
 ```
 
-Прямой вызов для проверки:
+A direct call to check it:
 ```json
-// 1) напрямую через ai (проверить что Ollama отвечает)
+// 1) straight through ai (check that Ollama answers)
 { "action":"embedding","provider":"openai","base_url":"http://localhost:11434/v1",
   "model":"nomic-embed-text","input":"hello world" }
 // → {"embedding":[0.012,...],"dim":768,"model":"nomic-embed-text","usage":{"input_tokens":2}}
 
-// 2) через vector-db (сам перешлёт в ai)
+// 2) through vector-db (it forwards to ai itself)
 { "action":"vec_upsert","collection":"mem","id":"1","text":"hello world" }
 // vector-db → ai embedding → SQLite → {"ok":true,"id":"1","dim":768}
 
@@ -98,14 +98,14 @@ plugins:
 // → {"results":[{"id":"1","score":0.91,"text":"hello world","metadata":{}}]}
 ```
 
-Двухшаговый BYO остаётся валидным всегда (передача `vector` в приоритете):
+The two-step BYO way always stays valid (a passed `vector` wins):
 ```json
 { "action":"embedding","provider":"openai","model":"text-embedding-3-small",
   "base_url":"https://api.openai.com/v1","api_key_env":"OPENAI_API_KEY","input":"hello" }
 // → vec_upsert {collection, id, vector, text}
 ```
 
-Cloud (без Ollama) — то же, но base_url/api_key_env указывают на OpenAI/Voyage:
+Cloud (without Ollama) is the same, but base_url/api_key_env point to OpenAI/Voyage:
 ```json
 { "action":"embedding","provider":"openai","model":"text-embedding-3-small",
   "base_url":"https://api.openai.com/v1","api_key_env":"OPENAI_API_KEY","input":"hi" }

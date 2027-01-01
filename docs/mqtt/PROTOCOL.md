@@ -1,101 +1,99 @@
 # Vynkor Device Protocol 1
 
-**Статус — открытый проект спецификации.** По этому контракту сторонняя прошивка
-может объявить свои возможности и работать с контроллером Vynkor без отдельного
-драйвера для модели устройства. MQTT служит транспортом. VDP определяет
-идентификацию, модель свойств, команды и телеметрию.
+**Status: open draft specification.** With this contract a third-party firmware
+can declare what it is able to do and work with a Vynkor controller without a
+driver written for that device model. MQTT is the transport. VDP defines
+identity, the property model, commands and telemetry.
 
-В основной части «должен» обозначает требование совместимости. [Исторический
-черновик Protobuf](PROTOBUF_DRAFT.md) сохранён отдельно.
+In the main part, "must" marks a compatibility requirement. The [historical
+Protobuf draft](PROTOBUF_DRAFT.md) is kept separately.
 
-## Транспорт и подключение
+## Transport and connection
 
-Профиль **VDP JSON 1 поверх MQTT 3.1.1** использует UTF‑8 и следующие топики.
-Идентификаторы состоят из 1–64 ASCII-символов `A–Z a–z 0–9 _ - .`.
-Точка разделяет непустые сегменты. Идентификатор устройства назначает оператор
-или производитель. В пределах брокера он стабилен и уникален.
+The **VDP JSON 1 over MQTT 3.1.1** profile uses UTF-8 and the topics below.
+Identifiers are 1–64 ASCII characters from `A–Z a–z 0–9 _ - .`. A dot separates
+non-empty segments. The device identifier is assigned by the operator or the
+manufacturer. Within one broker it is stable and unique.
 
-| Топик | Отправитель | QoS | Retain |
+| Topic | Sender | QoS | Retain |
 |---|---|---|---|
-| `vynkor/{device_id}/capabilities` | устройство | 1 | да |
-| `vynkor/{device_id}/status` | устройство, включая MQTT Last Will | 0 или 1 | да |
-| `vynkor/{device_id}/command` | контроллер | 1 | нет |
-| `vynkor/{device_id}/response` | устройство | 1 | нет |
-| `vynkor/{device_id}/telemetry` | устройство | 0 или 1 | нет |
+| `vynkor/{device_id}/capabilities` | device | 1 | yes |
+| `vynkor/{device_id}/status` | device, including the MQTT Last Will | 0 or 1 | yes |
+| `vynkor/{device_id}/command` | controller | 1 | no |
+| `vynkor/{device_id}/response` | device | 1 | no |
+| `vynkor/{device_id}/telemetry` | device | 0 or 1 | no |
 
-После подключения устройство подписывается на свой `command` и ждёт SUBACK.
-Затем оно публикует описание и `status` с `online: true`. В Last Will
-передаётся `{"v":1,"online":false}`. Для штатного отключения устройство сначала
-публикует offline. При изменении возможностей, например при добавлении датчика,
-устройство публикует полное новое описание. Пустое retained-сообщение в
-`capabilities` удаляет описание из каталога. Невалидное описание контроллер
-игнорирует, сохраняя последнее корректное. Само описание не подтверждает, что
-устройство онлайн.
+After connecting, the device subscribes to its own `command` and waits for
+SUBACK. It then publishes its description and a `status` with `online: true`.
+The Last Will carries `{"v":1,"online":false}`. For a normal disconnect the
+device publishes offline first. When its capabilities change, for example when a
+sensor is added, the device publishes the full new description. An empty retained
+message in `capabilities` removes the description from the catalog. The
+controller ignores an invalid description and keeps the last correct one. The
+description alone does not prove that the device is online.
 
-Между брокером и устройством следует настроить отдельные учётные данные и
-права публикации только в собственные топики, а также право подписки на
-собственные команды. На недоверенной сети используют MQTT поверх TLS с
-проверкой брокера. Базовый ESP8266-пример предназначен для изолированной сети.
-Описание возможностей не даёт разрешений на запись: контроллер применяет
-политику оператора, а устройство проверяет типы и ограничения перед действием.
+Between the broker and the device, set up separate credentials, the right to
+publish only to the device's own topics, and the right to subscribe to its own
+commands. On an untrusted network use MQTT over TLS and verify the broker. The
+basic ESP8266 example is meant for an isolated network. A description of
+capabilities grants no write permissions: the controller applies the operator's
+policy, and the device checks types and limits before it acts.
 
-Для защищённого подключения используйте отдельные сертификаты клиента,
-ACL по устройствам и проверку имени брокера. См.
-[настройку mTLS и ротацию](vdp-v1/PROVISIONING.md).
+For a protected connection use separate client certificates, per-device ACLs and
+a check of the broker's name. See
+[mTLS setup and rotation](vdp-v1/PROVISIONING.md).
 
-## Описание возможностей
+## Capability description
 
-Сообщение `capabilities` содержит `v: 1`, `device_id`, массив `properties`
-и опциональные `commands`, `streams` и `profiles`. `device_id` должен совпадать с
-сегментом топика. Размер описания не превышает 8 КиБ в UTF‑8. Контроллер
-принимает до 64 свойств, 32 команд и 16 потоков. Имена уникальны в пределах
-каждого массива.
+The `capabilities` message contains `v: 1`, `device_id`, a `properties` array and
+the optional `commands`, `streams` and `profiles`. `device_id` must match the
+topic segment. The description is at most 8 KiB of UTF-8. The controller accepts
+up to 64 properties, 32 commands and 16 streams. Names are unique within each
+array.
 
-Свойство имеет стабильное `name`, тип `type` и режим доступа `access`
-(`read` или `read_write`). Поддерживаются следующие типы:
+A property has a stable `name`, a `type` and an access mode `access` (`read` or
+`read_write`). These types are supported:
 
-| Тип | JSON |
+| Type | JSON |
 |---|---|
-| `boolean` | `true` или `false` |
-| `integer` | целое число в диапазоне от −(2⁵³−1) до 2⁵³−1 |
-| `number` | конечное JSON-число |
-| `string` | строка до 1024 байт |
-| `enum` | строка из непустого уникального массива `choices` (до 16 строк по 64 байта) |
-| `object`, `array` | JSON-объект или массив |
+| `boolean` | `true` or `false` |
+| `integer` | an integer from −(2⁵³−1) to 2⁵³−1 |
+| `number` | a finite JSON number |
+| `string` | a string of up to 1024 bytes |
+| `enum` | a string from the non-empty unique array `choices` (up to 16 strings of 64 bytes) |
+| `object`, `array` | a JSON object or array |
 
-Числовое свойство может объявить включительные `minimum` и `maximum`.
-`unit` задаёт единицу измерения, например `Cel`, `%` или `lx`.
-`semantic` сообщает назначение, например `temperature`, `relative_humidity`,
-`illuminance` или `fan_speed`. Неизвестную семантику клиент показывает как
-обычное типизированное значение.
+A numeric property may declare an inclusive `minimum` and `maximum`. `unit` sets
+the unit of measurement, for example `Cel`, `%` or `lx`. `semantic` tells the
+purpose, for example `temperature`, `relative_humidity`, `illuminance` or
+`fan_speed`. A client shows unknown semantics as an ordinary typed value.
 
-Опциональная привязка `telemetry: {"stream":"sensors","path":"/air/temperature"}`
-ссылается на объявленный поток и JSON Pointer **внутри `data`**. Значение по
-указателю должно соответствовать типу свойства. Если в конкретном сообщении
-показание отсутствует, его не считают нулём. `commands` перечисляет команды по
-`name` с необязательными `description` и `input_schema` (JSON Schema для
-объекта `params`). Описание и схема — данные устройства. Vynkor показывает
-их клиенту, а валидацию параметров нестандартной команды выполняет прошивка.
+The optional binding `telemetry: {"stream":"sensors","path":"/air/temperature"}`
+refers to a declared stream and a JSON Pointer **inside `data`**. The value at the
+pointer must match the property's type. If a reading is missing from a particular
+message, it is not taken as zero. `commands` lists commands by `name` with an
+optional `description` and `input_schema` (a JSON Schema for the `params`
+object). The description and the schema are data from the device. Vynkor shows
+them to the client, and the firmware validates the parameters of a non-standard
+command.
 
-## Общие профили устройств
+## Common device profiles
 
-Поле `profiles` связывает функции устройства со стандартными именами свойств
-и команд. Например, профиль света задаёт `power` и `brightness`, а профиль
-привода — `position`, `motion` и действия `open`, `close`, `stop`.
-[Правила профилей и каталог](vdp-v1/PROFILES.md) используют тот же механизм
-типизированных свойств, команд и телеметрии.
+The `profiles` field ties the device's functions to standard names of properties
+and commands. For example, the light profile sets `power` and `brightness`, and
+the cover profile sets `position`, `motion` and the actions `open`, `close`,
+`stop`. The [profile rules and catalog](vdp-v1/PROFILES.md) use the same mechanism
+of typed properties, commands and telemetry.
 
-## Стандартные операции
+## Standard operations
 
-Устройство, реализующее универсальное чтение, объявляет `get_property`.
-Для доступных на запись свойств оно объявляет также `set_property`. Обе
-операции принимают `params.name`; запись дополнительно принимает
-`params.value` (не более 2 КиБ в JSON). Успешный ответ возвращает
-`data: {"name": "...", "value": ...}` с фактическим значением, также размером
-до 2 КиБ в JSON. Для неизвестного,
-недоступного или временно отсутствующего свойства устройство возвращает
-ненулевой `error_code`. Запись с неправильным типом или выходом за пределы
-диапазона не меняет устройство.
+A device that implements generic reading declares `get_property`. For writable
+properties it also declares `set_property`. Both operations take `params.name`; a
+write also takes `params.value` (at most 2 KiB of JSON). A successful response
+returns `data: {"name": "...", "value": ...}` with the actual value, also at most
+2 KiB of JSON. For a property that is unknown, not accessible or temporarily
+missing, the device returns a non-zero `error_code`. A write with a wrong type or
+outside the range does not change the device.
 
 ```json
 {"v":1,"msg_id":"req-14","command":"set_property","params":{"name":"fan.speed","value":2}}
@@ -105,88 +103,85 @@ ACL по устройствам и проверку имени брокера. �
 {"v":1,"msg_id":"req-14","error_code":0,"data":{"name":"fan.speed","value":2}}
 ```
 
-Устройство с записываемым логическим свойством может объявить
-`toggle_property`. Команда принимает только `params.name` и возвращает
-`data.name` и новое логическое `data.value`. Чтение и инверсия выполняются
-на устройстве в одном обработчике. Прошивка, меняющая то же состояние из
-других потоков или обработчиков, сериализует изменения с операцией
-`toggle_property`. Повтор одного `msg_id` возвращает закэшированный ответ.
-Если результат неизвестен, контроллер читает состояние перед новой
-командой переключения.
+A device with a writable boolean property may declare `toggle_property`. The
+command takes only `params.name` and returns `data.name` and the new boolean
+`data.value`. The read and the inversion happen on the device in one handler.
+Firmware that changes the same state from other threads or handlers serializes
+those changes with the `toggle_property` operation. A repeat of the same `msg_id`
+returns the cached response. If the result is unknown, the controller reads the
+state before it sends a new toggle command.
 
-Для действий вроде нажатия кнопки, калибровки или запуска сценария используют
-отдельную команду с собственным `name`, а не притворяются, что это постоянное
-свойство. Любая команда, доступная через каталог Vynkor, должна быть
-объявлена в `capabilities.commands`. Контроллер Vynkor предоставляет `mqtt_device_info`
-для описания устройства и `mqtt_property_get` / `mqtt_property_set` для
-типизированного доступа.
+For actions such as pressing a button, calibrating or running a scene, use a
+separate command with its own `name` instead of pretending that it is a permanent
+property. Every command available through the Vynkor catalog must be declared in
+`capabilities.commands`. The Vynkor controller provides `mqtt_device_info` for the
+device description and `mqtt_property_get` / `mqtt_property_set` for typed access.
 
-## Конверты и доставка
+## Envelopes and delivery
 
-Все сообщения несут `v: 1`. Команда несёт непустой уникальный `msg_id`
-до 64 символов и опциональный `timeout_ms`. Ответ повторяет `msg_id`.
-`error_code: 0` означает успех. Ответ без совпадающего идентификатора не
-подтверждает команду. Ошибки полезно дополнять `error` и, при наличии,
-`execution_ms`. Контроллер различает сетевой таймаут и отказ устройства.
+All messages carry `v: 1`. A command carries a non-empty unique `msg_id` of up to
+64 characters and an optional `timeout_ms`. The response repeats `msg_id`.
+`error_code: 0` means success. A response without a matching identifier does not
+confirm the command. It is useful to add `error` to errors and, where available,
+`execution_ms`. The controller tells a network timeout from a refusal by the
+device.
 
-Контроллер публикует команды с `retain=false`. Устройство игнорирует команды,
-полученные с установленным флагом RETAIN при подписке. Повторная доставка одного
-`msg_id` в заявленном окне дедупликации возвращает прежний результат без
-нового действия. QoS 1 сам по себе не исключает повторов. Эталонная прошивка
-хранит последние восемь ID в RAM через переподключение, до выключения или
-перезагрузки. При неизвестном результате контроллер перечитывает состояние
-перед повтором действия с новым ID.
+The controller publishes commands with `retain=false`. The device ignores commands
+received with the RETAIN flag set on subscription. A repeated delivery of the same
+`msg_id` within the stated deduplication window returns the previous result
+without a new action. QoS 1 alone does not rule out repeats. The reference firmware
+keeps the last eight IDs in RAM across reconnects, until power-off or reboot. When
+the result is unknown, the controller reads the state again before it repeats the
+action with a new ID.
 
-`telemetry` содержит `stream`, объект `data` и опциональный `timestamp`
-в секундах Unix. Без `timestamp` получатель ставит своё время приёма.
-`uptime_s` может дополнять сообщение, но не заменяет Unix-время.
+`telemetry` contains `stream`, a `data` object and an optional `timestamp` in Unix
+seconds. Without `timestamp` the receiver puts its own time of arrival. `uptime_s`
+may be added to the message but does not replace Unix time.
 
-## Общие коды результата
+## Common result codes
 
-| `error_code` | Значение |
+| `error_code` | Meaning |
 |---|---|
-| 0 | Успех. Для длительного действия означает, что устройство приняло команду |
-| 1 | Повреждённый или несовместимый конверт запроса |
-| 2 | Неизвестная или неподдерживаемая команда |
-| 3 | Неизвестное свойство |
-| 4 | Недопустимые параметры, тип, диапазон или попытка записи в свойство только для чтения |
-| 5 | Устройство не получило показание или не смогло выполнить действие |
-| 6 | Внутренняя ошибка или результат предыдущей доставки недоступен для повторной выдачи |
+| 0 | Success. For a long action: the device accepted the command |
+| 1 | Damaged or incompatible request envelope |
+| 2 | Unknown or unsupported command |
+| 3 | Unknown property |
+| 4 | Invalid parameters, type or range, or an attempt to write a read-only property |
+| 5 | The device got no reading or could not perform the action |
+| 6 | Internal error, or the result of an earlier delivery is no longer available to return again |
 
-Если из запроса нельзя извлечь корректный `msg_id`, контроллер не может
-сопоставить ответ. Таймаут транспорта сообщает контроллер отдельно.
-Неизвестные ненулевые коды считаются отказом устройства. Расширения
-производителя используют коды от 1000.
+If no correct `msg_id` can be extracted from a request, the controller cannot
+match the response. The controller reports a transport timeout separately. Unknown
+non-zero codes count as a refusal by the device. Manufacturer extensions use codes
+from 1000.
 
-## Переход с ранних прошивок Vynkor
+## Moving from early Vynkor firmware
 
-Обновите прошивку до `vynkor-gpio 0.4.0` или реализуйте этот профиль.
-В командах обязательны `v: 1` и `msg_id`. Перенесите правила доступа
-и автоматизации на `get_property` / `set_property`. В Home используйте
-`property` из описания устройства. Например, цифровой выход `led` читает
-и принимает JSON boolean, а температура может называться `room.temperature`.
-Для ШИМ задайте режим `pwm` в конфигурации прошивки и объявите целый
-диапазон. Сама запись свойства сохраняет его объявленный тип.
+Update the firmware to `vynkor-gpio 0.4.0` or implement this profile. Commands
+require `v: 1` and `msg_id`. Move access rules and automations to `get_property` /
+`set_property`. In Home use `property` from the device description. For example, the
+digital output `led` reads and accepts a JSON boolean, and a temperature may be
+called `room.temperature`. For PWM set the `pwm` mode in the firmware configuration
+and declare an integer range. Writing a property keeps its declared type.
 
-## Реализация сторонней прошивки
+## Implementing third-party firmware
 
-1. Реализуйте подключение к MQTT и retained-описание.
-2. Объявите только реально поддерживаемые свойства, команды и потоки.
-3. Проверьте чтение, допустимую запись, отказ для некорректного значения,
-   повтор команды, переподключение и позднее подключение контроллера.
-   Для прогона через MQTT используйте [набор проверки совместимости](vdp-v1/CONFORMANCE.md).
-4. Проверьте JSON по [схеме описания](vdp-v1/descriptor.schema.json) и
-   [схеме конвертов](vdp-v1/messages.schema.json), выбрав определение из `$defs`
-   по последнему сегменту топика.
-   [Пример стороннего устройства](vdp-v1/examples/room-controller.json)
-   сочетает показания, регулируемое значение, перечисление и отдельную команду.
+1. Implement the MQTT connection and the retained description.
+2. Declare only the properties, commands and streams that are really supported.
+3. Check a read, a permitted write, the refusal of an incorrect value, a repeated
+   command, a reconnect, and a controller that connects late. To run this over MQTT
+   use the [compatibility test kit](vdp-v1/CONFORMANCE.md).
+4. Check the JSON against the [description schema](vdp-v1/descriptor.schema.json)
+   and the [envelope schema](vdp-v1/messages.schema.json), choosing the definition
+   in `$defs` by the last topic segment. The
+   [example of a third-party device](vdp-v1/examples/room-controller.json) combines
+   readings, an adjustable value, an enumeration and a separate command.
 
-В рамках `v: 1` совместимые новые поля можно добавлять,
-а неизвестные поля получатель игнорирует. Для несовместимого изменения
-нужна новая версия. Для команд через каталог требуется корректное описание.
-`status` сообщает доступность и метаданные устройства. Источником списка
-свойств, команд и потоков служит `capabilities`. Телеметрия передаётся
-единым конвертом с полями `stream` и `data` на верхнем уровне.
+Within `v: 1`, compatible new fields may be added, and the receiver ignores unknown
+fields. An incompatible change needs a new version. Commands through the catalog
+need a correct description. `status` reports availability and device metadata. The
+source of the list of properties, commands and streams is `capabilities`. Telemetry
+is sent in a single envelope with the fields `stream` and `data` at the top level.
 
-Связанные стандарты — [MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html)
-и [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901).
+Related standards: [MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html)
+and [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901).

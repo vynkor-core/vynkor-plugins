@@ -1,25 +1,25 @@
-# Проверка совместимости VDP JSON 1
+# VDP JSON 1 compatibility check
 
-[Скрипт vdp-conformance.py](../../../scripts/vdp-conformance.py) проверяет
-прошивку или контроллер через MQTT 3.1.1. Установите Python 3.10+ и `uv`.
-После каждого этапа скрипт печатает `PASS`, `SKIP` или `FAIL`. Ошибка
-завершает запуск с ненулевым кодом. `SKIP` означает, что свойства или сценарий
-для проверки не были указаны.
+The [vdp-conformance.py script](../../../scripts/vdp-conformance.py) checks a
+firmware or a controller over MQTT 3.1.1. Install Python 3.10+ and `uv`. After each
+stage the script prints `PASS`, `SKIP` or `FAIL`. An error ends the run with a
+non-zero code. `SKIP` means that no properties or scenario were given for that
+check.
 
-## Проверка прошивки
+## Checking a firmware
 
-Подключите прошивку к тестовому брокеру и дождитесь, пока устройство
-опубликует retained-сообщения `capabilities` и `status`. Запустите
-из корня репозитория. Для первого запуска достаточно ID устройства.
+Connect the firmware to a test broker and wait until the device has published the
+retained messages `capabilities` and `status`. Run from the repository root. For a
+first run the device ID is enough.
 
 ```sh
 uv run --script scripts/vdp-conformance.py --host 127.0.0.1 --port 1883 \
   firmware my-device
 ```
 
-Для полной проверки укажите реально объявленные свойства. Здесь `led` —
-безопасный тестовый выход с начальным значением `false`, а `room.temperature` —
-доступное показание температуры.
+For a full check, name properties that are really declared. Here `led` is a safe
+test output whose initial value is `false`, and `room.temperature` is an available
+temperature reading.
 
 ```sh
 uv run --script scripts/vdp-conformance.py --host 127.0.0.1 --port 1883 --timeout 30 \
@@ -32,65 +32,66 @@ uv run --script scripts/vdp-conformance.py --host 127.0.0.1 --port 1883 --timeou
   --observe-reconnect 60
 ```
 
-- `--require-profile ID@PREFIX` требует конкретный профиль. Можно указать
-  несколько. Скрипт сверяет обязательные свойства, команды и единицы всех
-  объявленных известных профилей по [общему каталогу](PROFILES.md).
-- `--read` и `--telemetry-property` можно повторять. Увеличьте
-  `--timeout`, если интервал телеметрии длиннее времени ожидания.
-- `--write-property` временно меняет значение и посылает заведомо
-  неверные значения. Используйте изолированный стенд и выход, пригодный
-  для такой проверки. Скрипт считывает начальное значение и пытается
-  восстановить его даже при ошибке. `--read-only-property` проверяет
-  отказ записи, передавая текущее значение датчика.
-- `--toggle-property led` проверяет атомарное переключение логического
-  свойства. Используйте тестовый выход. Скрипт возвращает исходное
-  значение и проверяет, что повтор того же `msg_id` его не изменил.
-- `--observe-reconnect 60` даёт до 60 секунд на каждый этап. По подсказке
-  отключите устройство. После `OFFLINE` снова подключите его. Скрипт
-  проверит новый дескриптор перед `online: true` и повторит обнаружение
-  отдельным MQTT-клиентом.
-- Для MQTT с паролем передайте `--username` и задайте
-  `VDP_TEST_PASSWORD` в окружении. Для TLS используйте `--tls` или
-  `--ca-file` перед подкомандой `firmware`. Для mTLS добавьте
-  `--client-cert` и `--client-key` из [защищённой настройки](PROVISIONING.md).
+- `--require-profile ID@PREFIX` requires a particular profile. Several may be
+  given. The script checks the required properties, commands and units of all
+  declared known profiles against the [common catalog](PROFILES.md).
+- `--read` and `--telemetry-property` may be repeated. Raise `--timeout` if the
+  telemetry interval is longer than the wait.
+- `--write-property` changes the value for a while and sends values known to be
+  wrong. Use an isolated bench and an output that is fit for such a check. The
+  script reads the initial value and tries to restore it even after an error.
+  `--read-only-property` checks that a write is refused, by sending the sensor's
+  current value.
+- `--toggle-property led` checks the atomic toggle of a boolean property. Use a
+  test output. The script restores the initial value and checks that a repeat of
+  the same `msg_id` did not change it.
+- `--observe-reconnect 60` gives up to 60 seconds for each stage. Disconnect the
+  device when prompted. After `OFFLINE`, connect it again. The script checks the new
+  descriptor before `online: true` and repeats discovery with a separate MQTT
+  client.
+- For MQTT with a password pass `--username` and set `VDP_TEST_PASSWORD` in the
+  environment. For TLS use `--tls` or `--ca-file` before the `firmware` subcommand.
+  For mTLS add `--client-cert` and `--client-key` from the
+  [protected setup](PROVISIONING.md).
 
-Для сторонней прошивки набор проверяет формат retained-описания, типы,
-границы, корреляцию ответов, QoS, отказ неизвестного или недоступного
-свойства, запись и повтор сообщения, значение по JSON Pointer и повторное
-обнаружение. Сценарии используют тестовые свойства, указанные при запуске.
+For third-party firmware the kit checks the format of the retained description,
+types, limits, correlation of responses, QoS, the refusal of an unknown or
+inaccessible property, writing and repeating a message, the value at the JSON
+Pointer, and repeated discovery. The scenarios use the test properties given at
+launch.
 
-### Повторяемый стенд без платы
+### A repeatable bench without a board
 
-Запустите локальный брокер, затем поднимите эталонную прошивку с эмуляцией
-GPIO и DHT. Она объявляет свойства `led` и `room.temperature`.
+Start a local broker, then the reference firmware with emulated GPIO and DHT. It
+declares the properties `led` and `room.temperature`.
 
 ```sh
 python3 -B plugins/mqtt/firmware/vynkor-gpio/tests/live_device.py --port 1884
 ```
 
-Повторите полную проверку выше с ID `vdp-reference` и портом `1884`.
-Для сценария переподключения остановите процесс по Ctrl-C после приглашения
-и запустите ту же команду после сигнала `OFFLINE`. Для Last Will завершите
-эмулятор без штатного отключения.
+Repeat the full check above with the ID `vdp-reference` and port `1884`. For the
+reconnect scenario stop the process with Ctrl-C when prompted and run the same
+command after the `OFFLINE` signal. For the Last Will, end the emulator without a
+normal disconnect.
 
-## Проверка контроллера Vynkor
+## Checking the Vynkor controller
 
-Запустите отдельный локальный брокер MQTT, например `mosquitto -p 1884`
-в соседнем терминале. Подготовьте сборку ядра Vynkor. Скрипт берёт
-исполняемый файл из `VYN_BIN` или `~/.local/bin/vyn`.
+Start a separate local MQTT broker, for example `mosquitto -p 1884` in another
+terminal. Have a build of the Vynkor kernel ready. The script takes the executable
+from `VYN_BIN` or `~/.local/bin/vyn`.
 
 ```sh
 uv run --script scripts/vdp-conformance.py --port 1884 controller
 ```
 
-Режим поднимает временное ядро с MQTT-плагином и подключает независимое
-устройство на Paho. Оно публикует каталог до старта контроллера.
-Проверяются позднее обнаружение, игнорирование ответа с чужим `msg_id`,
-отказ ошибочных записей до их отправки брокеру, команды профиля привода,
-таймаут ответа, история
-телеметрии, сохранение последнего корректного описания и удаление
-каталога через пустое retained-сообщение. Временное ядро и retained-записи
-тестового устройства удаляются после прогона.
+This mode starts a temporary kernel with the MQTT plugin and connects an
+independent device built on Paho, which publishes its catalog before the controller
+starts. It checks late discovery, that a response with a foreign `msg_id` is
+ignored, that wrong writes are refused before they are sent to the broker, the
+commands of the cover profile, a response timeout, telemetry history, that the last
+correct description is kept, and that the catalog is removed by an empty retained
+message. The temporary kernel and the retained records of the test device are
+removed after the run.
 
-Стенд проверяет поведение на проводе. Для релиза отдельно прогоните его на
-целевых ESP8266 и ESP32 и проверьте работу при длительном отключении сети.
+The bench checks behavior on the wire. For a release, also run it on the target
+ESP8266 and ESP32 and check how they work through a long network outage.

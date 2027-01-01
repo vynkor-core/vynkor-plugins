@@ -1,67 +1,66 @@
-# OTA для VDP — проект ESP32
+# OTA for VDP: ESP32 draft
 
-Первый поддерживаемый вариант — целый образ приложения ESP-IDF для
-ESP32 с Secure Boot и двумя OTA-слотами. Подписанный образ записывается
-в неактивный слот. Смена загрузочного раздела и откат выполняются
-штатным загрузчиком ESP-IDF. Этот вариант рассчитан на платы, на которых
-Secure Boot и откат уже подготовлены производителем. Он не применяется
-к загрузке отдельных `.py` или `.mpy` и к ESP8266. Пробное включение
-Secure Boot или изменение eFuse вне заводского процесса в этот план не
-входит. [ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html) · [Secure Boot v2](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/security/secure-boot-v2.html)
+The first supported variant is a whole ESP-IDF application image for an ESP32 with
+Secure Boot and two OTA slots. The signed image is written to the inactive slot.
+Switching the boot partition and rolling back are done by the standard ESP-IDF
+bootloader. This variant is meant for boards on which the manufacturer has already
+prepared Secure Boot and rollback. It does not apply to loading separate `.py` or
+`.mpy` files or to the ESP8266. Trying out Secure Boot or changing eFuses outside
+the factory process is not part of this plan.
+[ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html) · [Secure Boot v2](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/security/secure-boot-v2.html)
 
-## Контракт двух фаз
+## Two-phase contract
 
-Публикация таких действий в VDP допустима только у устройства с
-поддержкой подписанного OTA и проверенным откатом. Предлагаемые имена
-действий зарезервированы для этой спецификации после её принятия.
+Only a device that supports signed OTA and has a tested rollback may publish such
+actions in VDP. The proposed action names are reserved for this specification once
+it is accepted.
 
-| Действие | Параметры | Результат |
+| Action | Parameters | Result |
 |---|---|---|
-| `ota_stage` | `release_id` из заранее настроенного каталога производителя | Принято на загрузку. Устройство проверяет и записывает образ в неактивный слот |
-| `ota_status` | `release_id` | Состояние известной операции и фактически запущенная сборка |
-| `ota_activate` | `release_id` подготовленной версии | Принято на пробную загрузку после явного подтверждения |
+| `ota_stage` | `release_id` from the manufacturer's catalog configured in advance | Accepted for download. The device checks the image and writes it to the inactive slot |
+| `ota_status` | `release_id` | The state of a known operation and the build that is actually running |
+| `ota_activate` | `release_id` of the prepared version | Accepted for a trial boot after an explicit confirmation |
 
-`ota_stage` и `ota_activate` доступны только после подтверждения
-оператором. Идентификатор релиза не является произвольным URL.
-Устройство разрешает получение образа с настроенного HTTPS-сервера,
-проверяет имя и сертификат сервера, идентификатор модели, совместимость
-образа и политику версий. Подпись самого образа проверяется штатными
-механизмами ESP-IDF с доверенным ключом производителя. TLS защищает
-доставку, а подпись образа связывает обновление с производителем.
+`ota_stage` and `ota_activate` are available only after the operator confirms. The
+release identifier is not an arbitrary URL. The device allows the image to be
+fetched from the configured HTTPS server and checks the server's name and
+certificate, the model identifier, the image's compatibility and the version
+policy. The signature of the image itself is checked by the standard ESP-IDF
+mechanisms with the manufacturer's trusted key. TLS protects the delivery, and the
+image signature ties the update to the manufacturer.
 
-Проверка связи, перезагрузка и установка — разные события. Командный
-ответ сообщает о принятии действия. Итоговое состояние предоставляет
-`ota_status`, а текущую сборку устройство публикует в обычном `status`.
-Контроллер при потере ответа запрашивает состояние того же `release_id`
-и не инициирует ещё одну установку автоматически.
+The connection check, the reboot and the installation are separate events. The
+command response tells that the action was accepted. The final state comes from
+`ota_status`, and the device publishes its current build in the ordinary `status`.
+If a response is lost, the controller asks for the state of the same `release_id`
+and does not start another installation by itself.
 
-## Состояния и восстановление
+## States and recovery
 
-- `downloading`: загрузка с ограничением размера неактивным OTA-слотом.
-  Повреждённый, неподписанный, несовместимый или неполный образ приводит
-  к `failed`. Текущий слот остаётся активным.
-- `ready`: загрузка и проверка завершены. Устройство сохраняет связь
-  между релизом и слотом до подтверждённой активации.
-- `pending_boot`: загрузчик запускает новый образ в пробном режиме.
-  Устройство проверяет чтение конфигурации, безопасное состояние
-  выходов и локальную диагностику до подтверждения сборки через ESP-IDF.
-- `installed` означает подтверждённую сборку, `rolled_back` означает
-  возврат к предыдущей. Формат конфигурации сохраняет возможность запуска
-  предыдущего слота. Watchdog и загрузчик ограничивают пробную загрузку.
-  Потеря связи с брокером сама по себе не делает исправную сборку
-  неисправной. [Откат приложения ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html#app-rollback)
+- `downloading`: the download, its size limited by the inactive OTA slot. A
+  damaged, unsigned, incompatible or incomplete image leads to `failed`. The
+  current slot stays active.
+- `ready`: the download and the check are finished. The device keeps the link
+  between the release and the slot until a confirmed activation.
+- `pending_boot`: the bootloader starts the new image in trial mode. The device
+  checks that the configuration can be read, that the outputs are in a safe state,
+  and its local diagnostics, before it confirms the build through ESP-IDF.
+- `installed` means a confirmed build, `rolled_back` means a return to the previous
+  one. The configuration format keeps the previous slot bootable. The watchdog and
+  the bootloader limit the trial boot. Losing the connection to the broker does not
+  by itself make a working build faulty.
+  [ESP-IDF application rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html#app-rollback)
 
-Запись операции содержит `release_id`, слот и фазу. Она переживает
-перезапуск. Повтор запроса той же фазы с тем же `release_id` возвращает
-текущее состояние без повторной записи или перезагрузки. Параллельные
-операции для разных релизов отклоняются, пока не завершилась активная.
+The record of an operation contains `release_id`, the slot and the phase. It
+survives a restart. Repeating a request for the same phase with the same
+`release_id` returns the current state without writing or rebooting again. Parallel
+operations for different releases are refused until the active one has finished.
 
-## Условия реализации
+## Conditions for implementation
 
-Проверить на выделенной плате настоящий подписанный образ, неверную
-модель и подпись, обрыв загрузки, дубликаты команд, отключение питания
-во время записи и первой загрузки, откат с сохранением настроек и
-восстановление с доверенного локального образа. После испытаний
-согласовать формат сообщений и связать его с отдельными подтверждаемыми
-действиями Vynkor. Текущий низкоуровневый `mqtt_ota_update` с URL не
-предоставляет этот двухфазный контракт.
+On a dedicated board, check a real signed image, a wrong model and a wrong
+signature, an interrupted download, duplicate commands, a power cut during the write
+and during the first boot, a rollback that keeps the settings, and recovery from a
+trusted local image. After the trials, agree on the message format and tie it to
+separate confirmed actions of Vynkor. The current low-level `mqtt_ota_update` with a
+URL does not provide this two-phase contract.
