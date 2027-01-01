@@ -31,7 +31,8 @@ const ACTIONS: [&str; 8] = [
 ];
 
 /// Permissions the operator lets rule actions use, on top of the two this
-/// plugin needs itself: the kernel checks the caller's permission on gated
+/// plugin needs itself and of notify, without which the most common rule of
+/// all, «tell me when ...», is refused: the kernel checks the caller's permission on gated
 /// actions (`mqtt_publish` needs network, `home_set` home, ...), and rules
 /// dispatch as this plugin (T-19). On a secured kernel the token's claims
 /// and the drop-in's `permissions:` clamp still decide.
@@ -39,6 +40,7 @@ fn granted_permissions() -> Vec<String> {
     let mut perms = vec![
         "PERMISSION_STORAGE".to_string(),
         "PERMISSION_EVENT_PUBLISH".to_string(),
+        "PERMISSION_NOTIFY".to_string(),
     ];
     for p in std::env::var("AUTOMATIONS_PLUGIN_GRANTS")
         .unwrap_or_default()
@@ -177,6 +179,7 @@ mod tests {
             [
                 "PERMISSION_STORAGE",
                 "PERMISSION_EVENT_PUBLISH",
+                "PERMISSION_NOTIFY",
                 "PERMISSION_NETWORK",
                 "PERMISSION_HOME"
             ]
@@ -195,6 +198,16 @@ mod tests {
             .collect();
         assert_eq!(names, ACTIONS.to_vec());
         assert_eq!(shipped["version"], PLUGIN_VERSION);
+        // the kernel mints the token from this list, so what only the code
+        // declares is not granted
+        assert_eq!(
+            shipped["permissions"],
+            json!([
+                "PERMISSION_STORAGE",
+                "PERMISSION_EVENT_PUBLISH",
+                "PERMISSION_NOTIFY"
+            ])
+        );
         let specs = vynkor_plugin_manifest::specs_from_manifest(&shipped);
         assert_eq!(specs.len(), ACTIONS.len());
         assert!(specs.iter().all(|s| !s.description.is_empty()

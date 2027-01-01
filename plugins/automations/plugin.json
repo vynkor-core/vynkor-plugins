@@ -1,9 +1,10 @@
 {
   "plugin_id": "automations",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "permissions": [
     "PERMISSION_STORAGE",
-    "PERMISSION_EVENT_PUBLISH"
+    "PERMISSION_EVENT_PUBLISH",
+    "PERMISSION_NOTIFY"
   ],
   "kernel_compatibility_range": {
     "min": "0.1.0",
@@ -528,7 +529,7 @@
       },
       "AUTOMATIONS_PLUGIN_GRANTS": {
         "type": "string",
-        "description": "Comma-separated permissions rule actions may use (network, home, PERMISSION_SECRETS...): rules dispatch as this plugin and the kernel checks the caller's permission on gated actions. Default: none beyond storage and event_publish. On a secured kernel the token and the drop-in's permissions: clamp still decide."
+        "description": "Comma-separated permissions rule actions may use (network, home, PERMISSION_SECRETS...): rules dispatch as this plugin and the kernel checks the caller's permission on gated actions. Default: none beyond storage, event_publish and notify. On a secured kernel the token and the drop-in's permissions: clamp still decide."
       }
     },
     "additionalProperties": true
