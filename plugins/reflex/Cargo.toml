@@ -20,7 +20,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-trait = "0.1"
-sha2 = "0.10"
+sha2 = "0.11"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 # the stop rules need lookaround
 fancy-regex = "0.14"
