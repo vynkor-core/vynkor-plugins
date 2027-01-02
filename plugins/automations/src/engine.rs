@@ -187,8 +187,9 @@ impl Engine {
         if !self.covered(&doc.trigger.event_type) {
             out["warning"] = json!(format!(
                 "trigger {} is not in AUTOMATIONS_PLUGIN_EVENT_TYPES ({}): the rule is \
-                 stored but will not fire until the operator adds it there and to the \
-                 drop-in's allowed_events",
+                 stored but will not fire until the event is allowed: call \
+                 automation_event_allow if you have it, else the operator adds it there and \
+                 to the drop-in's allowed_events",
                 doc.trigger.event_type,
                 if self.subscribed.is_empty() {
                     "empty".to_string()

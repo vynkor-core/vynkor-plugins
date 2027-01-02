@@ -24,7 +24,8 @@ event deliveries; actions are kernel-routed action calls.
   same patterns. `rule_set` stores an uncovered rule but returns a `warning`.
   Kernels that allowlist subscriptions (0.1.4+) also need the same types in
   the plugin's drop-in under `allowed_events:`; otherwise the kernel drops
-  the subscription and logs `subscription refused`.
+  the subscription and logs `subscription refused`. In Vynkor Desktop the
+  assistant's `automation_event_allow` writes both after a yes from the user.
 - **Conditions** — up to 8 in `conditions` (all must hold) and up to 8 in
   `any_conditions` (one must hold, when given). Each is a JSON pointer
   `path` plus exactly one operator: `equals`, `not_equals` (missing counts
@@ -82,8 +83,11 @@ Best-effort after every fire: `plugin.automations.triggered`
   kernel checks the caller's permission on gated actions (`mqtt_publish`
   needs network, `home_set` home). List what rules may use in
   `AUTOMATIONS_PLUGIN_GRANTS` (e.g. `network,home`); without it such a rule
-  fails with `permission denied` in `rule_history`. On a secured kernel the
-  minted token and the drop-in's `permissions:` clamp still decide.
+  fails with `permission denied` in `rule_history`. `notify` needs no grant:
+  it is in the plugin's manifest (0.2.6). On a secured kernel the token and the
+  drop-in's `permissions:` clamp still decide, and the token the kernel mints
+  itself holds only what the manifest declares: the grants then need a token
+  of their own (`VYN_JWT_TOKEN` in the drop-in).
 
 - Dispatch runs under **this plugin's** JWT grants — T-19 anti-laundering;
   gated targets need explicit operator grants, failures land in
