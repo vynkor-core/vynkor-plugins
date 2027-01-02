@@ -1,9 +1,9 @@
-# Общие профили устройств VDP JSON 1
+# Common device profiles of VDP JSON 1
 
-Прошивка объявляет общие профили в `capabilities.profiles`. Профиль
-закрепляет имена свойств и действий, их типы, доступ, единицы и смысл.
-Само описание устройства по-прежнему перечисляет конкретные свойства,
-команды и привязки телеметрии.
+A firmware declares common profiles in `capabilities.profiles`. A profile fixes the
+names of properties and actions, their types, access, units and meaning. The device
+description itself still lists the concrete properties, commands and telemetry
+bindings.
 
 ```json
 {
@@ -15,64 +15,61 @@
 }
 ```
 
-Пара `id` и `prefix` связывает профиль с функцией устройства. Полные
-имена строятся как `<prefix>.<имя>`, например `living.air.temperature`
-и `living.ceiling.brightness`. Для второй лампы укажите тот же ID с другим
-префиксом. Разные профили могут делить префикс, если их требования
-совместимы. В одном описании допускается до 16 уникальных пар.
+The pair of `id` and `prefix` ties a profile to a function of the device. Full names
+are built as `<prefix>.<name>`, for example `living.air.temperature` and
+`living.ceiling.brightness`. For a second lamp give the same ID with another prefix.
+Different profiles may share a prefix if their requirements are compatible. One
+description may hold up to 16 unique pairs.
 
-[Машиночитаемый каталог](profiles.json) задаёт обязательные поля каждого
-профиля. Объявленное свойство должно совпадать с каталогом по типу, доступу,
-семантике, единице и указанным границам. Для перечислений порядок вариантов
-свободный. Свойство с `optional: true` можно опустить. Если прошивка его
-объявляет, действуют те же требования. Поля из каталога `optional` и
-`telemetry_required` описывают профиль. В сообщении устройства они не нужны.
+The [machine-readable catalog](profiles.json) sets the required fields of each
+profile. A declared property must match the catalog in type, access, semantics, unit
+and the stated limits. For enumerations the order of the choices is free. A property
+with `optional: true` may be left out. If the firmware declares it, the same
+requirements apply. The catalog fields `optional` and `telemetry_required` describe
+the profile. They are not needed in the device's message.
 
-| ID | Свойства и команды |
+| ID | Properties and commands |
 |---|---|
-| `vdp.temperature.1` | `temperature` — число в `Cel`, чтение |
-| `vdp.humidity.1` | `humidity` — относительная влажность 0–100 `%`, чтение |
-| `vdp.illuminance.1` | `illuminance` — число от 0 `lx`, чтение |
-| `vdp.contact.1` | `contact` — логическое значение, чтение |
-| `vdp.switch.1` | `power` — логическое значение, чтение и запись |
-| `vdp.light.1` | `power` — логическое значение, `brightness` — целое 0–100 `%`. Оба свойства доступны для чтения и записи |
-| `vdp.fan.1` | `power` — логическое значение, `speed` — целое 0–100 `%`. Опциональный `mode` — `manual` или `auto`. Все объявленные свойства доступны для чтения и записи |
-| `vdp.cover.1` | `position` — целое 0–100 `%`, `motion` — `opening`, `closing` или `stopped`. Оба свойства доступны для чтения. Опциональный `target_position` доступен для чтения и записи. Команды `open`, `close` и `stop` принимают пустой `params` |
+| `vdp.temperature.1` | `temperature`: a number in `Cel`, read |
+| `vdp.humidity.1` | `humidity`: relative humidity 0–100 `%`, read |
+| `vdp.illuminance.1` | `illuminance`: a number from 0 `lx`, read |
+| `vdp.contact.1` | `contact`: a boolean, read |
+| `vdp.switch.1` | `power`: a boolean, read and write |
+| `vdp.light.1` | `power`: a boolean; `brightness`: an integer 0–100 `%`. Both can be read and written |
+| `vdp.fan.1` | `power`: a boolean; `speed`: an integer 0–100 `%`. The optional `mode` is `manual` or `auto`. All declared properties can be read and written |
+| `vdp.cover.1` | `position`: an integer 0–100 `%`; `motion`: `opening`, `closing` or `stopped`. Both can be read. The optional `target_position` can be read and written. The commands `open`, `close` and `stop` take empty `params` |
 
-## Поведение
+## Behavior
 
-- Температура, влажность, освещённость и контакт всегда объявляют
-  привязку к телеметрии. Выбор потока и указателя внутри `data` остаётся
-  за прошивкой. Для контакта `true` означает «открыт», `false` — «закрыт».
-  При временном отсутствии показания чтение возвращает ошибку, а
-  телеметрия пропускает значение.
-- У света и вентилятора `power` управляет включением. Яркость и скорость —
-  уставки. При выключенном питании устройство может сохранить уставку.
-  Запись яркости, скорости или режима сохраняет состояние `power`.
-  Для скорости `0` означает остановку, `100` — максимальную скорость.
-  Прошивка со ступенчатыми скоростями возвращает фактическую уставку после
-  округления, например `33`, `67` или `100`. В `auto` устройство вправе
-  отклонить ручную запись скорости с ненулевым кодом.
-- У штор, жалюзи и других приводов `position: 0` означает «закрыто»,
-  `100` — «открыто». `target_position` задаёт желаемую позицию. Успех
-  `open`, `close`, `stop` или записи целевой позиции означает принятие
-  команды приводом. Фактическое состояние читают из `position` и `motion`.
-  Для этих команд поле `input_schema` можно опустить либо указать
-  `{"type":"object","maxProperties":0}`.
+- Temperature, humidity, illuminance and contact always declare a telemetry
+  binding. The choice of the stream and of the pointer inside `data` is up to the
+  firmware. For a contact `true` means open and `false` means closed. While a
+  reading is temporarily missing, a read returns an error and telemetry leaves the
+  value out.
+- For a light and a fan `power` turns the device on and off. Brightness and speed
+  are setpoints. With the power off, the device may keep the setpoint. Writing the
+  brightness, speed or mode keeps the state of `power`. For speed `0` means stopped
+  and `100` the highest speed. Firmware with stepped speeds returns the actual
+  setpoint after rounding, for example `33`, `67` or `100`. In `auto` the device may
+  refuse a manual write of the speed with a non-zero code.
+- For curtains, blinds and other covers `position: 0` means closed and `100` open.
+  `target_position` sets the wanted position. Success of `open`, `close`, `stop` or
+  of writing the target position means that the drive accepted the command. The
+  actual state is read from `position` and `motion`. For these commands
+  `input_schema` may be left out or given as `{"type":"object","maxProperties":0}`.
 
-Все профили требуют команду `get_property`. Профили с объявленными
-записываемыми свойствами требуют также `set_property`. Привязка профиля
-сама по себе не меняет разрешения на выполнение команд.
+All profiles require the `get_property` command. Profiles with declared writable
+properties also require `set_property`. A profile binding does not by itself change
+the permissions to run commands.
 
-Идентификаторы в пространстве `vdp.*` принадлежат общему каталогу. Суффикс
-`.1` — версия контракта профиля. Несовместимое изменение требует нового ID
-с новой версией. Для собственных профилей используйте пространство имён
-производителя, например `acme.thermostat.1`. Vynkor сохраняет неизвестный
-ID и предоставляет обычный доступ к явно описанным свойствам и командам.
-Невалидное объявление известного профиля отклоняется вместе с описанием.
-В Vynkor вызов `mqtt_device_list` с `{"profile":"vdp.fan.1"}` ищет
-устройства с этим профилем и возвращает их привязки `id` и `prefix`.
+Identifiers in the `vdp.*` namespace belong to the common catalog. The suffix `.1` is
+the version of the profile's contract. An incompatible change needs a new ID with a
+new version. For your own profiles use the manufacturer's namespace, for example
+`acme.thermostat.1`. Vynkor keeps an unknown ID and gives the usual access to the
+properties and commands that are described explicitly. An invalid declaration of a
+known profile is refused together with the description. In Vynkor a call of
+`mqtt_device_list` with `{"profile":"vdp.fan.1"}` finds the devices with this profile
+and returns their `id` and `prefix` bindings.
 
-[Пример устройства со всеми профилями](examples/room-controller.json) и
-[проверка совместимости](CONFORMANCE.md) используют тот же каталог, что
-и контроллер.
+The [example of a device with all profiles](examples/room-controller.json) and the
+[compatibility check](CONFORMANCE.md) use the same catalog as the controller.

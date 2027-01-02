@@ -10,7 +10,7 @@ sockets), operator configuration, and the security model behind
 
 - **Two actions, `chat_completion` + `embedding`.** `chat_completion`: messages → completion (no state). `embedding`: single text → vector (for `vector-db`). Both provider-agnostic and vault-first.
 - **Two providers for chat, one for embeddings.** Chat: `anthropic` (Claude Messages API) and `openai` (OpenAI-compatible — covers OpenAI, OpenRouter, Ollama). Embeddings: `openai` only — covers OpenAI `text-embedding-3-*`, Voyage, and local Ollama (`nomic-embed-text` 768, `mxbai-embed-large` 1024, `all-minilm` 384) via the same `/v1/embeddings` shape. `anthropic` → `anthropic does not support embeddings`.
-- **Vector-db integration.** `vector-db` `vec_upsert {text}` / `vec_query {text}` forwards to `ai embedding` when `VECTOR_DB_EMBED_*` is set (Ollama at `http://localhost:11434/v1`). See `plugins/vector-db/README.md` “Архитектура эмбеддинга: Ollama → ai → vector-db” and `plugins/vector-db/USAGE.md`.
+- **Vector-db integration.** `vector-db` `vec_upsert {text}` / `vec_query {text}` forwards to `ai embedding` when `VECTOR_DB_EMBED_*` is set (Ollama at `http://localhost:11434/v1`). See `plugins/vector-db/README.md` “How embedding works: Ollama → ai → vector-db” and `plugins/vector-db/USAGE.md`.
 - **You never send the API key.** You send the *name* of an env var
   (`api_key_env`); the `ai` process reads it at call time. The operator must
   have allowlisted that name (`AI_PLUGIN_ALLOWED_KEY_ENVS`) and set the value.

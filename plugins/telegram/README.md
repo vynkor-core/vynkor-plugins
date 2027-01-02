@@ -120,12 +120,12 @@ cargo clippy -p telegram-plugin -- -D warnings
 
 ## Typing emulation (why 10ms/char)
 
-`tg_send_message` теперь честно эмулирует "печатает..." перед отправкой — чтобы собеседник видел как у живого человека, и чтобы агент не мог соврать "отправил".
+`tg_send_message` really shows "typing..." before it sends, so the other side sees what a live person would show and the agent cannot claim "sent" without sending.
 
-* Формула: `duration_ms = chars * 10` (Unicode `chars()`, не байты), с клиппингом `300ms ≤ duration ≤ 5000ms` и повтором `SetTyping` каждые `4s` (Telegram показывает "печатает" ~5с после одного `SetTyping`).
-* Почему 10ms: требование продукта — ~100 символов/сек. `привет` = 6 chars → `6*10=60ms` (в ТЗ пример `0.6s` — это опечатка: для `0.6s` при 10ms нужно 60 символов; при 100ms/char было бы `6*100=600ms`). Оставили 10ms как в ТЗ, нижний порог 300ms делает короткие `привет` видимыми.
-* Чтобы отключить: `tg_send_message {"peer":"...","text":"...","no_typing":true}`.
-* Отдельно: `tg_send_action {"peer":"...","action":"typing","duration_ms":1200}` / `upload_photo` / `record_audio` / `cancel` напрямую через `messages.SetTyping` (`SendMessageAction`).
+* Formula: `duration_ms = chars * 10` (Unicode `chars()`, not bytes), clipped to `300ms ≤ duration ≤ 5000ms`, with `SetTyping` repeated every `4s` (Telegram shows "typing" for about 5 s after one `SetTyping`).
+* Why 10ms: the product asks for about 100 characters per second. `hello!` = 6 chars → `6*10=60ms` (the `0.6s` in the original requirements is a typo: at 10ms that takes 60 characters, and at 100ms/char it would be `6*100=600ms`). 10ms stays as required, and the lower limit of 300ms makes short messages like `hello!` visible.
+* To turn it off: `tg_send_message {"peer":"...","text":"...","no_typing":true}`.
+* Separately: `tg_send_action {"peer":"...","action":"typing","duration_ms":1200}` / `upload_photo` / `record_audio` / `cancel` go directly through `messages.SetTyping` (`SendMessageAction`).
 
 ## Next (deferred)
 
