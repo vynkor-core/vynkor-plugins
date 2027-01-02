@@ -84,6 +84,8 @@ Request (`ActionRequest.params_json`):
   provider: `{name, description?, input_schema?}` (`input_schema` is a JSON
   Schema object, defaulting to an empty object schema; max 64 tools, 32 KiB
   schema each). The model's invocations come back as output `tool_calls`.
+  A call DeepSeek wrote into its text as `DSML` tags becomes one of them too,
+  and the tags never reach the caller, streamed or not.
 - `max_tokens` — optional, default `1024`, capped at `8192`.
 - `timeout_ms` — optional, default and cap `30000`.
 - `max_retries` / `retry_backoff_ms` — optional retry policy handed to

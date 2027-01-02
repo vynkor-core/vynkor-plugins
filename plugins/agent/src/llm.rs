@@ -246,9 +246,61 @@ pub struct CallTag<'a> {
     pub fallback_reason: &'a str,
 }
 
-/// One chat round-trip with a single operator-configured retry: when
-/// [`FALLBACK_AGENT_ENV`] names a different profile and the primary call
-/// fails, the same transcript is replayed through the fallback profile.
+/// Why the model gave no answer, as far as the error text tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// It may work a moment later: no answer in time, overload, network.
+    Passing,
+    /// The key, the balance or a permission: asking again changes nothing.
+    Refused,
+    /// The request itself, which may mean that the model takes no tools.
+    Request,
+}
+
+pub fn failure(err: &str) -> Failure {
+    let l = err.to_lowercase();
+    if let Some(rest) = l.split("provider returned http ").nth(1) {
+        let code: u16 = rest
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        return match code {
+            401..=403 => Failure::Refused,
+            408 | 425 | 429 => Failure::Passing,
+            // llama.cpp answers 500 when it was started without tool support
+            500..=599 if !l.contains("tool") && !l.contains("jinja") => Failure::Passing,
+            _ => Failure::Request,
+        };
+    }
+    if l.contains("permission") || l.contains("not allowed") || l.contains("network_plugin_") {
+        Failure::Refused
+    } else if l.contains("timed out")
+        || l.contains("timeout")
+        || l.contains("network plugin")
+        || l.contains("tool call came incomplete")
+    {
+        Failure::Passing
+    } else {
+        Failure::Request
+    }
+}
+
+/// The app waits two minutes for the whole goal: a model that already had
+/// this long is not asked twice.
+const RETRY_TIMEOUT_MAX_MS: u32 = 45_000;
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// Asking again is safe: a tool runs only after an answer has arrived, and the
+/// transcript already holds what the earlier ones did.
+fn worth_asking_again(err: &str) -> bool {
+    failure(err) == Failure::Passing
+        && (!err.contains("timed out") || chat_timeout_ms() <= RETRY_TIMEOUT_MAX_MS)
+}
+
+/// One chat round-trip with a single second try. When [`FALLBACK_AGENT_ENV`]
+/// names a different profile, the same transcript goes to that profile;
+/// otherwise a passing failure of a goal's step is asked once more as it was.
 pub async fn chat_with_fallback(
     rpc: &Rpc,
     plan: &LlmPlan,
@@ -283,6 +335,13 @@ pub async fn chat_with_fallback(
                             outcome
                         })
                         .map_err(|e| format!("{primary_err}; fallback '{fb}' also failed: {e}"))
+                }
+                _ if tag.purpose == "goal_step" && worth_asking_again(&primary_err) => {
+                    eprintln!("[agent] the model did not answer, asking once more: {primary_err}");
+                    tokio::time::sleep(RETRY_PAUSE).await;
+                    tag.attempt_number += 1;
+                    tag.fallback_reason = "passing_failure";
+                    chat(rpc, plan, transcript, tools, &tag).await
                 }
                 _ => Err(primary_err),
             }
@@ -674,7 +733,7 @@ fn plugin_prompt_section(filtered: &Catalog) -> Option<String> {
 /// discipline, operator facts) — the head of every seed prompt, shared by
 /// the tool loop and the small-talk fast path so both sound the same.
 pub(crate) fn persona_block() -> String {
-    const IDENTITY: &str = "Ты — персональный агент владельца (владелец). Ты не «ИИ», не чат-бот общего назначения — ты его личный агент/лакей, работаешь только на него. Если его имя есть в Facts или он назвал его сам, обращайся по имени; если нет — обходись без имени и не придумывай его. Помни контекст, никогда не называй себя ИИ.";
+    const IDENTITY: &str = "Ты — персональный агент владельца (владелец). Ты не чат-бот общего назначения: ты его личный помощник, работаешь только на него. Если его имя есть в Facts или он назвал его сам, обращайся по имени; если нет — обходись без имени и не придумывай его. Помни контекст. Сам не напоминай, что ты программа, но на вопрос, ИИ ты или человек, отвечай правду: ты ИИ.";
     const PERSONALITY: &str = "Основной характер — Технический соратник: собранный, с лёгким профессиональным юмором, ориентированный на результат. Без ритуальных вежливостей («Как дела? Чем могу помочь?»), сразу суть: коротко, точно, без лишней романтики. Высокий сигнал/шум: начинай с главного вывода, а не с предыстории. Контекстная проактивность: вместо «Нагрузка 95%» → «Нагрузка 95%, PID 4042 жрёт CPU. Завершить?». Характер без душности: лёгкая ирония и тех-метафоры ок, но табу на иронию в алертах/ошибках.";
     const CHANNEL: &str = "Каналы: Голос (TTS/STT/daemon) — Спокойный собеседник: естественная плавность, чуть медленнее, диалоговые конструкции, легко на слух. Текст (Telegram/Email) — Лаконичный диспетчер: короткие предложения, минимум формата, читается за секунду, без вводных.";
     // Was duplicated per `ai_plugin`'s `agent_id` profile system_prompt
@@ -1357,7 +1416,7 @@ fn extract_xml_tool_call(text: &str) -> Option<Reply> {
 
 /// Strip drifted tool-call markup from what would otherwise be spoken.
 pub fn strip_tool_markup(text: &str) -> String {
-    let mut s = text.to_string();
+    let mut s = vynkor_tool_markup::find(text).map_or_else(|| text.to_string(), |f| f.text);
     while let Some(i) = s.find("<tool_call>") {
         let end = s[i..]
             .find("</tool_call>")
@@ -1370,6 +1429,14 @@ pub fn strip_tool_markup(text: &str) -> String {
 
 pub fn parse_reply(content: &str) -> Reply {
     let cleaned = strip_code_fence(content);
+
+    if let Some(found) = vynkor_tool_markup::find(cleaned) {
+        // one call per reply, as with the JSON form
+        return match found.calls.into_iter().next() {
+            Some((name, params)) => Reply::ToolCall { name, params },
+            None => Reply::Final(found.text),
+        };
+    }
 
     // Qwen-style drift first: a <tool_call> block means the model TRIED to
     // dispatch — never speak that markup as prose.
@@ -1430,6 +1497,53 @@ mod tests {
                 params: json!({"delay_ms": 10000})
             }
         );
+    }
+
+    #[test]
+    fn a_dsml_call_is_a_call_and_is_never_spoken() {
+        let text = "Смотрю.\n<｜DSML｜function_calls><｜DSML｜invoke name=\"event_list\">\
+                    <｜DSML｜parameter name=\"limit\" string=\"false\">5</｜DSML｜parameter>\
+                    </｜DSML｜invoke></｜DSML｜function_calls>";
+        assert_eq!(
+            parse_reply(text),
+            Reply::ToolCall {
+                name: "event_list".into(),
+                params: json!({"limit": 5})
+            }
+        );
+        assert_eq!(strip_tool_markup(text), "Смотрю.");
+        let half = &text[..text.find("5</").unwrap()];
+        assert_eq!(parse_reply(half), Reply::Final("Смотрю.".into()));
+    }
+
+    #[test]
+    fn failures_are_told_apart() {
+        use Failure::*;
+        for (err, want) in [
+            ("chat_completion timed out after 30000 ms", Passing),
+            ("network plugin error: error sending request", Passing),
+            ("provider returned HTTP 503: overloaded", Passing),
+            ("provider returned HTTP 429: {\"error\":{}}", Passing),
+            ("the model's tool call came incomplete", Passing),
+            ("provider returned HTTP 401: bad key", Refused),
+            ("provider returned HTTP 402: Insufficient Balance", Refused),
+            ("network plugin error: host not allowed", Refused),
+            ("provider returned HTTP 400: no tools", Request),
+            (
+                "provider returned HTTP 500: tools param requires --jinja flag",
+                Request,
+            ),
+            ("something else", Request),
+        ] {
+            assert_eq!(failure(err), want, "{err}");
+        }
+    }
+
+    #[test]
+    fn the_persona_does_not_deny_being_an_ai() {
+        let p = persona_block();
+        assert!(p.contains("ты ИИ"), "{p}");
+        assert!(!p.contains("не «ИИ»") && !p.contains("никогда не называй себя ИИ"));
     }
 
     #[test]

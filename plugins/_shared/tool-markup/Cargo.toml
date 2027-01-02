@@ -1,0 +1,13 @@
+[package]
+name = "vynkor-tool-markup"
+version = "0.1.0"
+edition = "2021"
+description = "Tool calls a model wrote into its answer as text (DeepSeek's DSML tags) instead of calling."
+publish = false
+
+[lib]
+name = "vynkor_tool_markup"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

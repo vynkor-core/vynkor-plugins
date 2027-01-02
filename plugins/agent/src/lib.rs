@@ -22,6 +22,7 @@
 //! see `src/tools.rs`.
 
 pub mod canned;
+pub mod clock;
 pub mod dedupe;
 pub mod device_tools;
 pub mod discovery;

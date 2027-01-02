@@ -38,6 +38,7 @@ members = [
     "plugins/_shared/plugin-manifest",
     "plugins/_shared/plugin-runtime",
     "plugins/_shared/plugin-schema",
+    "plugins/_shared/tool-markup",
     "plugins/a11y",
     "plugins/agent",
     "plugins/ai",
