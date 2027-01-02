@@ -1,6 +1,6 @@
 {
   "plugin_id": "automations",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
@@ -529,7 +529,12 @@
       },
       "AUTOMATIONS_PLUGIN_GRANTS": {
         "type": "string",
-        "description": "Comma-separated permissions rule actions may use (network, home, PERMISSION_SECRETS...): rules dispatch as this plugin and the kernel checks the caller's permission on gated actions. Default: none beyond storage, event_publish and notify. On a secured kernel the token and the drop-in's permissions: clamp still decide."
+        "description": "Comma-separated permissions rule actions may use (network, home, PERMISSION_SECRETS...): rules dispatch as this plugin and the kernel checks the caller's permission on gated actions. Counts only on a kernel without auth; elsewhere the operator lists them in the drop-in's extra_permissions. Default: none beyond storage, event_publish and notify."
+      },
+      "AUTOMATIONS_PLUGIN_APPROVED": {
+        "type": "string",
+        "readOnly": true,
+        "description": "Rules that may use permissions beyond storage, event_publish and notify: id:approval_key:permission+permission, comma-separated; * approves every rule. Written by the Vynkor app when the user presses Allow next to a rule; an edited rule has another key. Default: none."
       }
     },
     "additionalProperties": true

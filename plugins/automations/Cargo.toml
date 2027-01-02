@@ -1,6 +1,6 @@
 [package]
 name = "automations-plugin"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
 publish = false
 
@@ -22,6 +22,7 @@ chrono-tz = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

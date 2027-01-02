@@ -15,7 +15,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::net::UnixStream;
 use vynkor_sdk::proto::{
-    envelope, ActionRequest, Envelope, Ping, PluginRegister, PluginRegisterAck, PluginShutdown,
+    envelope, ActionRequest, CommandStatus, Envelope, KernelCommandAck, Ping, PluginRegister,
+    PluginRegisterAck, PluginShutdown,
 };
 use vynkor_sdk::VynkorClient;
 
@@ -119,9 +120,28 @@ impl Peer {
                         self.send(response(id, r)).await;
                     }
                 }
+                // no plugins but the one under test
+                Some(envelope::Payload::KernelCommand(c)) if c.command == "list_plugins" => {
+                    let id = c.command_id.clone();
+                    self.answer_command(id, Value::Array(vec![])).await;
+                }
                 _ => self.other.push(env),
             }
         }
+    }
+
+    /// The kernel's answer to one of its commands.
+    pub async fn answer_command(&mut self, command_id: String, data: Value) {
+        self.send(Envelope {
+            payload: Some(envelope::Payload::KernelCommandAck(KernelCommandAck {
+                command_id,
+                status: CommandStatus::CommandOk as i32,
+                error: String::new(),
+                data_json: data.to_string().into_bytes(),
+            })),
+            ..Default::default()
+        })
+        .await;
     }
 
     /// Envelopes [`Peer::call`] saw but did not consume (events published,
