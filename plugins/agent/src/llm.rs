@@ -874,16 +874,42 @@ pub fn pilot_messages(
     cache_first_messages(goal, context, filtered, full, native, false)
 }
 
+/// Not set: on for a model of a service, as [`crate::tool_shelf::enabled`].
 pub fn cache_first() -> bool {
     std::env::var("AGENT_PLUGIN_CACHE_FIRST")
         .map(|value| !matches!(value.as_str(), "0" | "off" | "false"))
-        .unwrap_or(false)
+        .unwrap_or_else(|_| hosted_model())
+}
+
+/// The agent's model is a service on the internet and not a program on this
+/// computer or in the home network. A profile of `ai` (`agent_id`) does not say
+/// where it runs: whoever sets one up sets these switches too.
+pub fn hosted_model() -> bool {
+    !cfg!(test) && is_hosted(&std::env::var("AGENT_PLUGIN_AI_BASE_URL").unwrap_or_default())
+}
+
+fn is_hosted(base_url: &str) -> bool {
+    let rest = base_url.split("://").last().unwrap_or_default();
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified())
+        }
+        Ok(std::net::IpAddr::V6(_)) => false,
+        // a name without a dot is a computer next door
+        Err(_) => host.contains('.') && !host.ends_with(".local") && !host.ends_with(".lan"),
+    }
 }
 
 fn native_overview() -> bool {
     std::env::var("AGENT_PLUGIN_NATIVE_OVERVIEW")
         .map(|value| !matches!(value.as_str(), "0" | "off" | "false"))
-        .unwrap_or(true)
+        // the list of closed tools names every tool already
+        .unwrap_or_else(|_| !crate::tool_shelf::enabled())
 }
 
 fn cache_first_messages(
@@ -2251,5 +2277,28 @@ mod tests {
         let mut reverse = full.clone();
         reverse.tools.reverse();
         assert_eq!(catalog_tools_param(&reverse), catalog_tools_param(&full));
+    }
+
+    #[test]
+    fn a_model_of_a_service_is_told_from_one_at_home() {
+        for url in [
+            "https://api.deepseek.com/v1",
+            "https://vynkor.win/ai/v1",
+            "http://8.8.8.8:80",
+        ] {
+            assert!(is_hosted(url), "{url}");
+        }
+        for url in [
+            "",
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8080",
+            "http://192.168.1.5:11434/v1",
+            "http://10.0.0.2",
+            "http://[::1]:11434/v1",
+            "http://nas:11434",
+            "http://nas.local/v1",
+        ] {
+            assert!(!is_hosted(url), "{url}");
+        }
     }
 }

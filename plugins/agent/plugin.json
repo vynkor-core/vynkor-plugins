@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
@@ -1008,11 +1008,11 @@
       },
       "AGENT_PLUGIN_CORE_TOOLS": {
         "type": "string",
-        "description": "With AGENT_PLUGIN_TOOL_OPEN: comma-separated tools every goal gets in full, sent first so that the provider caches them."
+        "description": "With AGENT_PLUGIN_TOOL_OPEN: comma-separated tools every goal gets in full, sent first so that the provider caches them. Default: a short built-in list of daily ones."
       },
       "AGENT_PLUGIN_TOOL_OPEN": {
         "type": "string",
-        "description": "on = tools not picked for a goal, and big ones, are sent by name only and the model opens those it needs with tool_open (default off)."
+        "description": "on = tools not picked for a goal, and big ones, are sent by name only and the model opens those it needs with tool_open . Default: on for a model of a service when there are many tools, off for a model on this computer or in the home network."
       },
       "AGENT_PLUGIN_EMBEDDING_FILTER": {
         "type": "string",
@@ -1178,12 +1178,12 @@
       "AGENT_PLUGIN_CACHE_FIRST": {
         "type": "string",
         "enum": ["on", "off"],
-        "description": "on: stable system prompt with goal-specific data moved after it, so providers can cache the prefix. Default off."
+        "description": "on: stable system prompt with goal-specific data moved after it, so providers can cache the prefix. Default: on for a model of a service, off for a model on this computer or in the home network."
       },
       "AGENT_PLUGIN_NATIVE_OVERVIEW": {
         "type": "string",
         "enum": ["on", "off"],
-        "description": "With AGENT_PLUGIN_CACHE_FIRST and native tools: list tool groups for discovery in the prompt. Default on."
+        "description": "With AGENT_PLUGIN_CACHE_FIRST and native tools: list tool groups for discovery in the prompt. Default: on, off with AGENT_PLUGIN_TOOL_OPEN, whose list names them already."
       },
       "AGENT_PLUGIN_PILOT_PROFILE": {
         "type": "string",

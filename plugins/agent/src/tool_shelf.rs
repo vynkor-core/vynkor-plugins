@@ -32,20 +32,34 @@ const BIG_CHARS: usize = 900;
 /// A big tool still goes in full when it is among this many nearest: opening
 /// it would cost a whole extra round to the model.
 const BIG_NEAREST: usize = 5;
+/// A catalog of this many characters goes whole.
+const SMALL: usize = 9_000;
 /// Most tools one call opens.
 const OPEN_MAX: usize = 8;
 
+/// Not set: on for a model of a service, where every request is paid for and a
+/// model copes with one more tool; off for one on this computer.
 pub fn enabled() -> bool {
-    std::env::var(ENV).is_ok_and(|v| {
-        matches!(
+    match std::env::var(ENV) {
+        Ok(v) => matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "on" | "true" | "1" | "yes"
-        )
-    })
+        ),
+        Err(_) => llm::hosted_model(),
+    }
+}
+
+/// Is it worth closing anything of `all`? So few tools cost less than the list of
+/// names and a request to open one.
+pub fn wanted(all: &Catalog) -> bool {
+    enabled() && (std::env::var(ENV).is_ok() || all.tools.iter().map(size).sum::<usize>() > SMALL)
 }
 
 pub fn core() -> Vec<String> {
-    names_of(&json!({"names": std::env::var(CORE_ENV).unwrap_or_default()}))
+    match std::env::var(CORE_ENV) {
+        Ok(v) => names_of(&json!({"names": v})),
+        Err(_) => crate::tool_words::CORE.map(String::from).to_vec(),
+    }
 }
 
 fn size(t: &ToolSpec) -> usize {

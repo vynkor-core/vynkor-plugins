@@ -41,7 +41,7 @@ fn description_from_parameters(parameters: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn spec_from_action_spec(s: &Value) -> Option<ToolSpec> {
+pub(crate) fn spec_from_action_spec(s: &Value) -> Option<ToolSpec> {
     let name = s.get("name").and_then(Value::as_str)?;
     let parameters = match s.get("params_schema") {
         // The kernel carries params_schema as a JSON-encoded string.

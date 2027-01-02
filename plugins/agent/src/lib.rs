@@ -44,6 +44,7 @@ pub mod store;
 pub mod templates;
 pub mod tool_index;
 pub mod tool_shelf;
+pub mod tool_words;
 pub mod tools;
 pub mod watchdog;
 

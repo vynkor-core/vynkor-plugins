@@ -46,7 +46,7 @@ AGENT_PLUGIN_MEMORY_COLLECTION=agent-memory   # vector-db collection name
 # --- Token savers -------------------------------------------------------------
 # AGENT_PLUGIN_EMBED_TOP_K=12          # nearest tools the embedding filter keeps (default 35)
 # AGENT_PLUGIN_EMBED_MIN_SCORE=0.35    # cosine floor for that filter
-# AGENT_PLUGIN_TOOL_OPEN=on            # tools that were not picked, and big ones, go by name; the model opens what it needs
+# AGENT_PLUGIN_TOOL_OPEN=on            # tools that were not picked, and big ones, go by name; the model opens what it needs (default: on for a model of a service)
 # AGENT_PLUGIN_CORE_TOOLS=              # with it: tools every goal gets in full, comma-separated; sent first, so the provider caches them
 AGENT_PLUGIN_SMALL_TALK=off            # on: greetings/thanks skip the tool loop
 # AGENT_PLUGIN_SMALL_TALK_AGENT_ID=    # ai profile for those replies (default: the goal's)
