@@ -198,6 +198,7 @@ async fn effective_catalog(
     goal: &str,
     context: &str,
     query: Option<&QueryVec>,
+    by_name: bool,
 ) -> Catalog {
     if let Some(emb) = embedding_filtered_catalog(rpc, catalog, goal, query).await {
         eprintln!(
@@ -206,6 +207,16 @@ async fn effective_catalog(
             emb.tools.len()
         );
         return cap_native_tools(emb, goal);
+    }
+    if by_name {
+        // what the words miss the model opens by name
+        let picked = crate::tool_words::pick(catalog, goal);
+        // "and the other one?" has its subject in what was said before
+        return if picked.tools.is_empty() {
+            crate::tool_words::pick(catalog, context)
+        } else {
+            picked
+        };
     }
     cap_native_tools(llm::filtered_catalog(catalog, goal, context), goal)
 }
@@ -331,7 +342,7 @@ pub(crate) const MAX_NATIVE_TOOLS: usize = 64;
 /// a step instead of ~5k, unnoticed for a month while the filter was broken.
 /// Keep the tools whose name or description shares the most words with the
 /// goal instead.
-fn cap_native_tools(mut catalog: Catalog, goal: &str) -> Catalog {
+pub(crate) fn cap_native_tools(mut catalog: Catalog, goal: &str) -> Catalog {
     if catalog.tools.len() <= MAX_NATIVE_TOOLS {
         return catalog;
     }
@@ -816,10 +827,23 @@ pub async fn run(
     let effective = if doc.native_tools.is_some() {
         catalog.clone()
     } else {
+        // asked of the whole catalog: nothing may be picked for this goal, and
+        // then the names are all the model has
+        let by_name = !pilot
+            && tool_shelf::wanted(operator_catalog)
+            && llm::want_native_tools(operator_catalog, doc.native_tools_disabled);
         let mut filtered = crate::param_usage::prune_catalog(
-            effective_catalog(rpc, operator_catalog, &doc.goal, &hint, query.as_ref()).await,
+            effective_catalog(
+                rpc,
+                operator_catalog,
+                &doc.goal,
+                &hint,
+                query.as_ref(),
+                by_name,
+            )
+            .await,
         );
-        if !pilot && tool_shelf::enabled() && llm::want_native_tools(&filtered, false) {
+        if by_name {
             (filtered, closed) = tool_shelf::split(filtered, operator_catalog, &tool_shelf::core());
         }
         if doc.device_tools.is_empty() {
@@ -846,7 +870,8 @@ pub async fn run(
             let native_seed = if pilot {
                 !llm_catalog.tools.is_empty()
             } else {
-                llm::want_native_tools(llm_catalog, doc.native_tools_disabled)
+                // with nothing picked there is still `tool_open`
+                !closed.is_empty() || llm::want_native_tools(llm_catalog, doc.native_tools_disabled)
             };
             doc.fallback_catalog =
                 native_seed.then(|| llm::degraded_tool_catalog_block(llm_catalog));
@@ -1578,7 +1603,7 @@ mod tests {
         let mut doc = crate::store::tests::sample(STATUS_COMPLETED);
         doc.goal = "а потом?".into();
         let hint = catalog_hint(&doc);
-        let bare = effective_catalog(&rpc, &catalog, &doc.goal, &hint, None).await;
+        let bare = effective_catalog(&rpc, &catalog, &doc.goal, &hint, None, false).await;
         assert!(
             !names(&bare).contains(&"fs_read".to_string()),
             "{:?}",
@@ -1588,7 +1613,7 @@ mod tests {
         // ...with the previous turn in the hint they stay.
         doc.history_hint = history_text(&[("прочитай файл notes.txt".into(), "готово".into())]);
         let hint = catalog_hint(&doc);
-        let kept = effective_catalog(&rpc, &catalog, &doc.goal, &hint, None).await;
+        let kept = effective_catalog(&rpc, &catalog, &doc.goal, &hint, None, false).await;
         assert!(
             names(&kept).contains(&"fs_read".to_string()),
             "{:?}",

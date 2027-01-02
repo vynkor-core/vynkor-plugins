@@ -21,10 +21,13 @@ static ENV: OnceLock<()> = OnceLock::new();
 /// `AGENT_PLUGIN_MEMORY`, so goal loops must never run concurrently.
 static TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// a name without a dot: a computer in the home network
+const HOME_MODEL: &str = "http://llm/v1";
+
 fn setup_env() {
     ENV.get_or_init(|| {
         std::env::set_var("AGENT_PLUGIN_AI_PROVIDER", "openai");
-        std::env::set_var("AGENT_PLUGIN_AI_BASE_URL", "http://llm.test/v1");
+        std::env::set_var("AGENT_PLUGIN_AI_BASE_URL", HOME_MODEL);
         std::env::set_var("AGENT_PLUGIN_AI_MODEL", "test-model");
         std::env::set_var("AGENT_PLUGIN_AI_API_KEY_ENV", "TEST_LLM_KEY");
         std::env::set_var(
@@ -3451,6 +3454,21 @@ async fn calling_a_closed_tool_opens_it_instead_of_running_it_blind() {
 }
 
 #[tokio::test]
+async fn a_goal_without_a_known_word_can_still_open_every_tool() {
+    let shim = start_plugin(Config::default()).await;
+    let _open = ToolOpenGuard::enable();
+    shim.push_ai_reply("ok").await;
+    shim.call("goal_start", serde_json::json!({"goal": "hmm"}))
+        .await
+        .unwrap();
+    let asked = shim.ai_requests().await;
+    let tools = sent_tools(&asked[0]);
+    assert!(tools.contains(&"tool_open".to_string()), "{tools:?}");
+    let told = asked[0]["messages"].to_string();
+    assert!(told.contains("All tools by name") && told.contains("ping_a"));
+}
+
+#[tokio::test]
 async fn nothing_is_closed_unless_asked_for() {
     let shim = start_plugin(Config::default()).await;
     let _emb = EmbedFilterGuard::enable();
@@ -3715,6 +3733,40 @@ async fn with_learning_off_a_mention_is_not_saved() {
     tell("мою жену зовут Нигора").await.unwrap();
     let index = kv(&shim, agent_plugin::memory::INDEX_KEY).await;
     assert_eq!(index.as_array().unwrap().len(), 1);
+}
+
+/// The address of a model of a service instead of one next door.
+struct ServiceModelGuard;
+
+impl ServiceModelGuard {
+    fn set() -> Self {
+        std::env::set_var("AGENT_PLUGIN_AI_BASE_URL", "https://api.example.com/v1");
+        Self
+    }
+}
+
+impl Drop for ServiceModelGuard {
+    fn drop(&mut self) {
+        std::env::set_var("AGENT_PLUGIN_AI_BASE_URL", HOME_MODEL);
+    }
+}
+
+#[tokio::test]
+async fn a_paid_model_gets_the_cached_order_and_a_few_tools_stay_whole() {
+    let shim = start_plugin(Config::default()).await;
+    for service in [false, true] {
+        let _model = service.then(ServiceModelGuard::set);
+        shim.push_ai_reply("ok").await;
+        shim.call("goal_start", serde_json::json!({"goal": "which OS"}))
+            .await
+            .unwrap();
+        let asked = shim.ai_requests().await;
+        let sent = asked.last().unwrap();
+        assert_eq!(sent["messages"][0]["role"] == "system", service, "{sent}");
+        let tools = sent_tools(sent);
+        assert!(tools.contains(&"ping_a".to_string()), "{tools:?}");
+        assert!(!tools.contains(&"tool_open".to_string()), "{tools:?}");
+    }
 }
 
 /// Scoped `AGENT_PLUGIN_CACHE_FIRST=on`.

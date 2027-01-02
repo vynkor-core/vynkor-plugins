@@ -189,24 +189,33 @@ lives in the `database` key `routines`. Design:
 
 ### Tools by name, opened when needed
 
-A declared tool sends its whole schema with every request. With
-`AGENT_PLUGIN_TOOL_OPEN=on` a goal gets the nearest tools in full (see
-`AGENT_PLUGIN_EMBEDDING_FILTER`); the others, and big ones that are not among
-the five nearest, are only named. The model calls `tool_open {"names": [...]}`
-and their parameters come with the next step. Only tools the operator allows
-can be opened, and opening asks for no permission of its own: confirmation
-and quotas apply to the call.
+A declared tool sends its whole schema with every request. When
+`AGENT_PLUGIN_AI_BASE_URL` is a service on the internet and there are many
+tools (0.1.21), or with `AGENT_PLUGIN_TOOL_OPEN=on`, a goal gets the nearest
+tools in full (see `AGENT_PLUGIN_EMBEDDING_FILTER`); the others, and big ones
+that are not among the five nearest, are only named. The model calls
+`tool_open {"names": [...]}` and their parameters come with the next step.
+Only tools the operator allows can be opened, and opening asks for no
+permission of its own: confirmation and quotas apply to the call.
 
 `AGENT_PLUGIN_CORE_TOOLS` names the tools every goal gets in full, best the
-ones used most. Providers cache a request by its unchanged beginning, so these
-and the list of names are sent first and only the picked tools change.
-The whole request is ordered that way, by how seldom a part changes: the rules
-and the names of all tools, what the person told about themselves, the tools,
-the agent's name and character, the conversation, and last what was found for
-this question.
+ones used most; not set, a short built-in list of daily ones. Providers cache
+a request by its unchanged beginning, so these and the list of names are sent
+first and only the picked tools change. The whole request is ordered that way,
+by how seldom a part changes: the rules and the names of all tools, what the
+person told about themselves, the tools, the agent's name and character, the
+conversation, and last what was found for this question.
 
 The filter's index is built in the background, soon after the start and only
-for tools whose text changed. Until it is ready tools are picked by keywords.
+for tools whose text changed. Until it is ready, and on computers without an
+embedding model, tools are picked by the words of the goal
+(`src/tool_words.rs`, Russian and English).
+
+Measured on 152 past goals with 136 tools: 36 600 characters of tools a goal
+before, about 17 600 with the switch, and the tool that was called was among
+the declared ones more often. `off` puts the old way back; it stays the
+default for a model on this computer or in the home network, where a request
+costs nothing and small models get lost in one tool more.
 
 ### Addresses the person named
 
