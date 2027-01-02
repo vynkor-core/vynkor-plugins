@@ -819,12 +819,20 @@ mod tests {
     }
 
     async fn start_streaming_chat(kernel: &mut VynkorClient, id: &str) -> ActionRequest {
+        start_streaming(kernel, id, chat_params("stream me")).await
+    }
+
+    async fn start_streaming(
+        kernel: &mut VynkorClient,
+        id: &str,
+        params_json: Vec<u8>,
+    ) -> ActionRequest {
         std::env::set_var(ai_plugin::request::ALLOWED_KEY_ENVS_ENV, "TEST_KEY");
         std::env::set_var("TEST_KEY", "test-key-value");
         let env = envelope_of(envelope::Payload::ActionRequest(ActionRequest {
             action_id: id.to_string(),
             action: "chat_completion".to_string(),
-            params_json: chat_params("stream me"),
+            params_json,
             timeout_ms: 5000,
             streaming: true,
             ..Default::default()
@@ -940,6 +948,51 @@ mod tests {
             envelope::Payload::SessionClose(c) => assert_eq!(c.reason, "done"),
             other => panic!("expected SessionClose, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_call_written_as_text_is_not_streamed_but_called() {
+        let (plugin_side, kernel_side) = UnixStream::pair().unwrap();
+        let mut kernel = VynkorClient::from_stream(kernel_side, None);
+        tokio::spawn(run_loop(
+            VynkorClient::from_stream(plugin_side, None),
+            Arc::new(db::AiDb::open(None).unwrap()),
+            Arc::new(config::AiConfig::default()),
+        ));
+        let mut params: serde_json::Value = serde_json::from_slice(&chat_params("x")).unwrap();
+        params["tools"] =
+            serde_json::json!([{"name": "event_list", "description": "", "input_schema": {}}]);
+        let up = start_streaming(&mut kernel, "s2", serde_json::to_vec(&params).unwrap()).await;
+        next_session_frame(&mut kernel, "s2").await;
+        let pieces = [
+            "Смотрю. <",
+            "｜DS",
+            "ML｜function_calls><｜DSML｜invoke name=\"event_list\">",
+            "</｜DSML｜invoke></｜DSML｜function_calls>",
+        ];
+        for (seq, p) in (0u32..).zip(pieces) {
+            let v = serde_json::json!({"choices": [{"index": 0, "delta": {"content": p}}]});
+            upstream_chunk(&mut kernel, &up, seq, &sse(v)).await;
+        }
+        kernel
+            .send(
+                "client",
+                envelope_of(envelope::Payload::SessionClose(
+                    vynkor_sdk::proto::SessionClose {
+                        action_id: up.action_id.clone(),
+                        reason: "done".into(),
+                    },
+                )),
+            )
+            .await
+            .unwrap();
+        let text = delta_text(next_session_frame(&mut kernel, "s2").await);
+        assert_eq!(text["text"], "Смотрю. ");
+        let done = delta_text(next_session_frame(&mut kernel, "s2").await);
+        assert_eq!(done["type"], "done", "{done}");
+        assert_eq!(done["result"]["content"], "Смотрю.");
+        assert_eq!(done["result"]["tool_calls"][0]["name"], "event_list");
+        assert_eq!(done["result"]["stop_reason"], "tool_calls");
     }
 
     #[tokio::test]

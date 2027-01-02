@@ -577,13 +577,14 @@ pub(crate) async fn dispatch_observe_value(
     if let Some(snapshot) = crate::param_usage::record(name, &params) {
         crate::param_usage::save(rpc, 5_000, snapshot);
     }
-    let sent = crate::named::attach(name, params.clone(), &doc.named);
+    let sent = crate::named::attach(name, crate::clock::to_ms(&params), &doc.named);
+    let again = sent.clone();
     let mut outcome = rpc.call(name, sent, spec_timeout_ms).await;
     if outcome.is_err() && is_device_target(name) {
         let err = outcome.as_ref().err().unwrap().to_string();
         if is_retryable_device_error(&err) {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            outcome = rpc.call(name, params.clone(), spec_timeout_ms).await;
+            outcome = rpc.call(name, again, spec_timeout_ms).await;
         }
     }
     let mut value = None;
@@ -603,8 +604,11 @@ pub(crate) async fn dispatch_observe_value(
         if ok { Ok(&body) } else { Err(&body) },
         ms,
     ));
+    let shown = value
+        .as_ref()
+        .map_or(body, |v| crate::clock::with_local(v).to_string());
     let observation = truncate_chars(
-        &format!("[TOOL RESULT name={name} status={status}]\n{body}"),
+        &format!("[TOOL RESULT name={name} status={status}]\n{shown}"),
         OBSERVATION_MAX,
     );
     push_tool_result(doc, observation)?;
@@ -930,11 +934,16 @@ pub async fn run(
                 }
             );
             let device = device_tools::guidance(&doc.device_tools, &doc.device_note);
-            let blocks: Vec<String> = [device, facts, recall::format_past_sessions(&past)]
-                .into_iter()
-                .flatten()
-                .collect();
-            if !blocks.is_empty() {
+            let blocks: Vec<String> = [
+                device,
+                facts,
+                recall::format_past_sessions(&past),
+                Some(crate::clock::now_line()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            {
                 // Into the goal message (the last one), never the role message
                 // and never a message of its own: roles keep alternating.
                 if let Some(last) = doc.transcript.last_mut() {
@@ -1074,10 +1083,17 @@ pub async fn run(
             };
             let outcome =
                 llm::chat_with_fallback(rpc, &doc.llm, &doc.transcript, &tools, &tag).await;
-            let outcome_is_text_fallback = outcome.is_err() && want_native && !pilot;
+            // Only a provider that turned the request down gets it without tools.
+            // After a passing failure the text protocol would cost the whole
+            // catalog again and make a good model worse for the rest of the goal.
+            let without_tools = want_native
+                && !pilot
+                && outcome
+                    .as_ref()
+                    .is_err_and(|e| llm::failure(e) == llm::Failure::Request);
             let outcome = match outcome {
                 Ok(o) => o,
-                Err(_) if want_native && !pilot => {
+                Err(_) if without_tools => {
                     // Provider rejected the tools param (models without tool
                     // support) — retry this turn text-only and stay degraded
                     // for the rest of the goal instead of failing it.
@@ -1123,7 +1139,7 @@ pub async fn run(
                 raise_token_alert(rpc, alert);
             }
 
-            let fallback_round = outcome.used_fallback || outcome_is_text_fallback;
+            let fallback_round = outcome.used_fallback || without_tools;
             doc.replay_before_step = (std::mem::take(&mut recovering_model_round)
                 || fallback_round)
                 .then(|| doc.steps.last().map_or(0, |step| step.n));

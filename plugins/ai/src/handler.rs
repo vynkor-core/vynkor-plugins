@@ -10,7 +10,7 @@ use crate::discovery;
 use crate::outbound::{ActionCaller, OutboundHandle, UpstreamEvent};
 use crate::provider::{
     anthropic::AnthropicProvider, openai_compat::OpenAiCompatProvider, ChatResult,
-    EmbeddingProvider, Provider, StreamDelta,
+    EmbeddingProvider, Provider, StreamDelta, ToolCall,
 };
 use crate::request::{
     self, ChatCompletionParams, EmbeddingParams, Provider as RequestProvider, UsageTags,
@@ -202,11 +202,50 @@ pub async fn handle_chat_completion(
     };
 
     let mut result = provider.parse_response(&body_bytes)?;
+    let broken = take_written_calls(&mut result, &params);
     crate::tool_names::restore(&mut result.tool_calls, &params.tools);
     attempt.observe(&result);
     record_chat_usage(db, meta, &params, &result);
+    broken?;
 
     serde_json::to_vec(&result).map_err(|e| format!("failed to encode response: {e}"))
+}
+
+/// What a caller sees when the model wrote half a tool call and nothing else.
+/// `agent` knows these words and asks the model once more.
+pub const BROKEN_CALL: &str = "the model's tool call came incomplete";
+
+/// A tool call the model wrote into the text becomes a real one. Without
+/// tools in the request the text stays: there the caller reads calls itself.
+fn take_written_calls(
+    result: &mut ChatResult,
+    params: &ChatCompletionParams,
+) -> Result<(), String> {
+    if params.tools.is_empty() {
+        return Ok(());
+    }
+    let Some(found) = vynkor_tool_markup::find(&result.content) else {
+        return Ok(());
+    };
+    result.content = found.text;
+    if !result.tool_calls.is_empty() {
+        return Ok(());
+    }
+    result.tool_calls = found
+        .calls
+        .into_iter()
+        .map(|(name, arguments)| ToolCall {
+            id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+            name,
+            arguments_json: arguments.to_string(),
+        })
+        .collect();
+    if !result.tool_calls.is_empty() {
+        result.stop_reason = "tool_calls".into();
+    } else if result.content.is_empty() {
+        return Err(BROKEN_CALL.into());
+    }
+    Ok(())
 }
 
 const WARM_TIMEOUT_MS: u64 = 5_000;
@@ -358,6 +397,7 @@ pub async fn handle_chat_completion_stream(
     attempt.http_attempts = Some(1);
     let mut sse = SseDecoder::new();
     let mut parser = provider.stream_parser();
+    let mut sieve = (!params.tools.is_empty()).then(vynkor_tool_markup::Sieve::default);
     let mut seq = 0u32;
     let fed: Result<(), String> = loop {
         tokio::select! {
@@ -379,6 +419,13 @@ pub async fn handle_chat_completion_stream(
                         Ok(deltas) => {
                             for StreamDelta::Text(text) in deltas {
                                 attempt.first_text();
+                                let text = match &mut sieve {
+                                    Some(s) => s.feed(&text),
+                                    None => text,
+                                };
+                                if text.is_empty() {
+                                    continue;
+                                }
                                 let chunk = serde_json::to_vec(
                                     &serde_json::json!({"type": "delta", "text": text}),
                                 )
@@ -402,10 +449,20 @@ pub async fn handle_chat_completion_stream(
         return Err(e);
     }
 
+    let held = sieve.map(|mut s| s.rest()).unwrap_or_default();
+    if !held.is_empty() {
+        let chunk = serde_json::to_vec(&serde_json::json!({"type": "delta", "text": held}))
+            .map_err(|e| format!("failed to encode delta: {e}"))?;
+        emit(response_chunk(action_id, seq, chunk)).await?;
+        seq += 1;
+    }
+
     let mut result = parser.finish()?;
+    let broken = take_written_calls(&mut result, &params);
     crate::tool_names::restore(&mut result.tool_calls, &params.tools);
     attempt.observe(&result);
     record_chat_usage(db, meta, &params, &result);
+    broken?;
     let done = serde_json::to_vec(&serde_json::json!({"type": "done", "result": result}))
         .map_err(|e| format!("failed to encode result: {e}"))?;
     emit(response_chunk(action_id, seq, done)).await?;
@@ -740,6 +797,31 @@ pub async fn handle_refresh_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_written_call_is_an_error_and_only_with_tools() {
+        let with = |tools: serde_json::Value| {
+            let p = serde_json::json!({"provider": "openai", "base_url": "http://localhost:1/v1",
+                "model": "m", "messages": [{"role": "user", "content": "x"}], "tools": tools});
+            request::parse_request(&serde_json::to_vec(&p).unwrap()).unwrap()
+        };
+        let half = "<｜DSML｜function_calls><｜DSML｜invoke name=\"a\"><｜DSML｜parameter name=\"b";
+        let result = || ChatResult {
+            content: half.into(),
+            tool_calls: Vec::new(),
+            stop_reason: "length".into(),
+            usage: Default::default(),
+        };
+        let tools = with(serde_json::json!([{"name": "a", "input_schema": {}}]));
+        assert_eq!(
+            take_written_calls(&mut result(), &tools),
+            Err(BROKEN_CALL.to_string())
+        );
+        let mut plain = result();
+        take_written_calls(&mut plain, &with(serde_json::json!([]))).unwrap();
+        assert_eq!(plain.content, half);
+    }
+
     use crate::db::{Agent, Model};
 
     fn db_with_fixtures() -> AiDb {

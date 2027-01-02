@@ -936,6 +936,84 @@ async fn answer_template_skips_the_phrasing_step() {
     assert_eq!(res["final_answer"], "Notified, and nothing else to do.");
 }
 
+/// The question without the line about the date, which is always there.
+fn without_now(text: &str) -> &str {
+    let (before, line) = text.split_once("\n\n---\n[NOW] ").expect("the date");
+    assert!(line.contains(", UTC"), "{line}");
+    before
+}
+
+#[tokio::test]
+async fn a_passing_failure_is_asked_once_more_with_the_same_tools() {
+    let shim = start_plugin(Config::default()).await;
+    shim.push_ai_failure("chat_completion timed out after 30000 ms")
+        .await;
+    shim.push_ai_reply("Here you are.").await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "notify me"}))
+        .await
+        .unwrap();
+    assert_eq!(res["final_answer"], "Here you are.", "{res}");
+    let reqs = shim.ai_requests().await;
+    assert_eq!(reqs.len(), 2);
+    assert!(!reqs[0]["tools"].as_array().unwrap().is_empty());
+    assert_eq!(reqs[0]["tools"], reqs[1]["tools"]);
+    assert_eq!(reqs[0]["messages"], reqs[1]["messages"]);
+    assert_eq!(reqs[1]["fallback_reason"], "passing_failure");
+
+    // twice is the end of it, and the error says what happened
+    for _ in 0..2 {
+        shim.push_ai_failure("provider returned HTTP 503: overloaded")
+            .await;
+    }
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "notify me again"}))
+        .await
+        .unwrap();
+    assert_eq!(res["status"], "error");
+    assert!(res["error"].as_str().unwrap().contains("503"), "{res}");
+    assert_eq!(shim.ai_requests().await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_refused_key_is_not_asked_again_and_a_model_without_tools_is() {
+    let shim = start_plugin(Config::default()).await;
+    shim.push_ai_failure("provider returned HTTP 402: Insufficient Balance")
+        .await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "notify me"}))
+        .await
+        .unwrap();
+    assert!(res["error"].as_str().unwrap().contains("402"), "{res}");
+    assert_eq!(shim.ai_requests().await.len(), 1);
+
+    shim.push_ai_failure("provider returned HTTP 400: this model does not support tools")
+        .await;
+    shim.push_ai_reply("In words, then.").await;
+    let res = shim
+        .call("goal_start", serde_json::json!({"goal": "notify me now"}))
+        .await
+        .unwrap();
+    assert_eq!(res["final_answer"], "In words, then.", "{res}");
+    let reqs = shim.ai_requests().await;
+    assert!(reqs[2]["tools"].is_null(), "{}", reqs[2]);
+}
+
+#[tokio::test]
+async fn a_local_time_from_the_model_reaches_the_tool_as_ms() {
+    let shim = start_plugin(Config::default()).await;
+    shim.push_ai_reply(
+        r#"{"tool": "notify_send", "params": {"title": "hi", "until_ms": "2027-01-02T10:00:00Z"}}"#,
+    )
+    .await;
+    shim.push_ai_reply("Done.").await;
+    shim.call("goal_start", serde_json::json!({"goal": "notify me"}))
+        .await
+        .unwrap();
+    let sent = shim.dispatched().await;
+    assert_eq!(sent[0].1["until_ms"], 1_798_884_000_000i64, "{sent:?}");
+}
+
 #[tokio::test]
 async fn tool_then_final_completes_and_persists() {
     let shim = start_plugin(Config::default()).await;
@@ -1059,8 +1137,10 @@ async fn history_turns_precede_goal_in_transcript() {
         .unwrap()
         .clone();
     let pos = |role: &str, text: &str| {
-        msgs.iter()
-            .position(|m| m["role"] == role && m["content"] == text)
+        msgs.iter().position(|m| {
+            let said = m["content"].as_str().unwrap();
+            m["role"] == role && said.split("\n\n---\n[NOW] ").next() == Some(text)
+        })
     };
     // First question is folded into the role message; the answer and the goal follow.
     assert!(msgs[0]["content"]
@@ -3225,7 +3305,10 @@ async fn slow_recall_is_dropped_within_budget() {
     let took = t.elapsed();
     assert_eq!(res["status"], "completed", "{res}");
     assert_eq!(shim.chats_calls("chat_recall").await.len(), 1);
-    assert_eq!(goal_message(&shim.ai_requests().await[0]), "weather?");
+    assert_eq!(
+        without_now(&goal_message(&shim.ai_requests().await[0])),
+        "weather?"
+    );
     assert!(
         took < Duration::from_millis(150 + 50 + 400),
         "turn took {took:?}"
@@ -3247,7 +3330,7 @@ async fn missing_chats_recall_gives_no_block() {
         assert_eq!(res["status"], "completed", "{res}");
     }
     for r in shim.ai_requests().await {
-        assert_eq!(goal_message(&r), "check my notes");
+        assert_eq!(without_now(&goal_message(&r)), "check my notes");
     }
 }
 
@@ -3267,7 +3350,10 @@ async fn recall_off_makes_no_recall_call() {
         .await
         .unwrap();
     assert!(shim.chats_calls("chat_recall").await.is_empty());
-    assert_eq!(goal_message(&shim.ai_requests().await[0]), "weather?");
+    assert_eq!(
+        without_now(&goal_message(&shim.ai_requests().await[0])),
+        "weather?"
+    );
 }
 
 /// Scoped `AGENT_PLUGIN_TOOL_OPEN=on`.
