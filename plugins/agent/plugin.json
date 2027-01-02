@@ -1,6 +1,6 @@
 {
   "plugin_id": "agent",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "permissions": [
     "PERMISSION_STORAGE",
     "PERMISSION_EVENT_PUBLISH",
