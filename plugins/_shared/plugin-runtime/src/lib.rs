@@ -28,8 +28,8 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use vynkor_sdk::proto::{
-    envelope, ActionRequest, ActionResponse, ActionStatus, Envelope, EventPublish, PluginManifest,
-    Pong, Subscribe,
+    envelope, ActionRequest, ActionResponse, ActionStatus, CommandStatus, Envelope, EventPublish,
+    KernelCommand, KernelCommandAck, PluginManifest, Pong, Subscribe,
 };
 use vynkor_sdk::{VynkorClient, VynkorError};
 
@@ -63,6 +63,11 @@ enum Out {
         action: String,
         params: Value,
         timeout_ms: u32,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    Command {
+        command: String,
+        params: Value,
         reply: oneshot::Sender<Result<Value, String>>,
     },
     Envelope(Box<Envelope>),
@@ -102,6 +107,29 @@ impl Kernel {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err(format!("{action}: plugin shutting down")),
             Err(_) => Err(format!("{action} timed out after {timeout_ms} ms")),
+        }
+    }
+
+    /// Asks the kernel itself (`list_plugins`, `get_manifest`).
+    pub async fn command(
+        &self,
+        command: &str,
+        params: Value,
+        timeout_ms: u32,
+    ) -> Result<Value, String> {
+        let (reply, rx) = oneshot::channel();
+        self.out
+            .send(Out::Command {
+                command: command.into(),
+                params,
+                reply,
+            })
+            .await
+            .map_err(|_| format!("{command}: plugin shutting down"))?;
+        match tokio::time::timeout(Duration::from_millis(timeout_ms.into()), rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err(format!("{command}: plugin shutting down")),
+            Err(_) => Err(format!("{command} timed out after {timeout_ms} ms")),
         }
     }
 
@@ -211,6 +239,17 @@ impl<H> Served<H> {
     }
 }
 
+fn command_result(ack: &KernelCommandAck) -> Result<Value, String> {
+    if ack.status != CommandStatus::CommandOk as i32 {
+        return Err(if ack.error.is_empty() {
+            format!("the kernel refused (status {})", ack.status)
+        } else {
+            ack.error.clone()
+        });
+    }
+    serde_json::from_slice(&ack.data_json).map_err(|e| format!("unreadable kernel answer: {e}"))
+}
+
 /// Registers, builds the handler with `setup` (which may spawn background
 /// tasks holding the [`Kernel`]), then serves until the kernel shuts the
 /// plugin down or the connection drops.
@@ -244,6 +283,7 @@ where
 
     let mut pending: HashMap<String, (String, oneshot::Sender<Result<Value, String>>)> =
         HashMap::new();
+    let mut commands: HashMap<String, oneshot::Sender<Result<Value, String>>> = HashMap::new();
     let mut seq: u64 = 0;
     let disconnected = loop {
         tokio::select! {
@@ -283,11 +323,31 @@ where
                             let _ = reply.send(reply_result(&action, &resp));
                         }
                     }
+                    Some(envelope::Payload::KernelCommandAck(ack)) => {
+                        if let Some(reply) = commands.remove(&ack.command_id) {
+                            let _ = reply.send(command_result(&ack));
+                        }
+                    }
                     _ => {}
                 }
             }
             Some(out) = out_rx.recv() => match out {
                 Out::Envelope(env) => { let _ = client.send("kernel", *env).await; }
+                Out::Command { command, params, reply } => {
+                    seq += 1;
+                    let command_id = format!("{}-cmd-{seq}", reg.plugin_id);
+                    commands.retain(|_, tx| !tx.is_closed());
+                    let env = Envelope {
+                        payload: Some(envelope::Payload::KernelCommand(KernelCommand {
+                            command_id: command_id.clone(),
+                            command,
+                            params_json: params.to_string().into_bytes(),
+                        })),
+                        ..Default::default()
+                    };
+                    commands.insert(command_id, reply);
+                    let _ = client.send("kernel", env).await;
+                }
                 Out::Call { action, params, timeout_ms, reply } => {
                     seq += 1;
                     let action_id = format!("{}-rpc-{seq}", reg.plugin_id);
@@ -334,6 +394,7 @@ mod tests {
             match action {
                 "echo" => Ok(p),
                 "relay" => self.kernel.call("other_action", p, 1_000).await,
+                "plugins" => self.kernel.command("list_plugins", p, 1_000).await,
                 "announce" => Ok(json!(self.kernel.publish("said", &p))),
                 "wait_event" => {
                     let mut rx = self.kernel.events();
@@ -390,6 +451,44 @@ mod tests {
             .call("relay", json!({}), |_| Some(Err("denied".into())))
             .await;
         assert_eq!(r, Err("other_action failed: denied".into()));
+    }
+
+    #[tokio::test]
+    async fn asks_the_kernel() {
+        let mut peer = start().await;
+        for (status, want) in [
+            (CommandStatus::CommandOk, Ok(json!([{"plugin_id": "x"}]))),
+            (
+                CommandStatus::CommandPermissionDenied,
+                Err("not for you".to_string()),
+            ),
+        ] {
+            peer.request("p1", "plugins", json!({})).await;
+            let r = loop {
+                match peer.next().await.payload {
+                    Some(envelope::Payload::KernelCommand(c)) => {
+                        assert_eq!(c.command, "list_plugins");
+                        let ack = KernelCommandAck {
+                            command_id: c.command_id,
+                            status: status as i32,
+                            error: "not for you".into(),
+                            data_json: br#"[{"plugin_id":"x"}]"#.to_vec(),
+                        };
+                        peer.send(Envelope {
+                            payload: Some(envelope::Payload::KernelCommandAck(ack)),
+                            ..Default::default()
+                        })
+                        .await;
+                    }
+                    Some(envelope::Payload::ActionResponse(r)) => break r,
+                    _ => {}
+                }
+            };
+            match want {
+                Ok(v) => assert_eq!(serde_json::from_slice::<Value>(&r.data_json).unwrap(), v),
+                Err(e) => assert!(r.error.contains(&e), "{}", r.error),
+            }
+        }
     }
 
     #[tokio::test]
