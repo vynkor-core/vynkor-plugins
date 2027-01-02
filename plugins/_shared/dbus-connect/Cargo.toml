@@ -10,5 +10,5 @@ name = "vynkor_dbus_connect"
 path = "src/lib.rs"
 
 [dependencies]
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["net", "io-util", "time"] }

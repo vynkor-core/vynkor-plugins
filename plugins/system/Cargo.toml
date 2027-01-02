@@ -21,7 +21,7 @@ sysinfo = "0.33"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process"] }
 vynkor-dbus-connect = { path = "../_shared/dbus-connect" }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
