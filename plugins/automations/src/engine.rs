@@ -16,7 +16,9 @@
 //! - `requires_confirmation` rules never dispatch; they publish
 //!   `needs_confirmation`;
 //! - cooldowns are marked BEFORE dispatch (at-most-once per window);
-//! - dispatched actions run under this plugin's own grants (T-19).
+//! - dispatched actions run under this plugin's own grants (T-19), and a rule
+//!   that uses more than the plugin's own permissions needs the person's yes
+//!   to that rule (see [`crate::approval`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,6 +26,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use crate::approval::{self, Approved, Needs};
 use crate::request::{AutomationRequest, TestTarget};
 use crate::store::{self, Db, FireRecord, RuleDoc};
 use crate::{pattern, template, Kernel};
@@ -39,6 +42,8 @@ pub struct Engine {
     db: Db,
     /// Operator's `AUTOMATIONS_PLUGIN_EVENT_TYPES` (types or patterns).
     subscribed: Vec<String>,
+    /// Operator's `AUTOMATIONS_PLUGIN_APPROVED`.
+    approved: Approved,
     /// id → rule; `None` until first loaded from `database`.
     rules: Mutex<Option<BTreeMap<String, RuleDoc>>>,
 }
@@ -65,13 +70,9 @@ fn render_params(spec: &store::ActionSpec, payload: &Value) -> Result<Value, Str
     Ok(params)
 }
 
-/// A rule without its fire history (keeps `rule_list` small for the agent).
-fn summary(rule: &RuleDoc) -> Value {
-    let mut v = serde_json::to_value(rule).unwrap_or(Value::Null);
-    if let Some(o) = v.as_object_mut() {
-        o.remove("history");
-    }
-    v
+fn short_names(perms: &std::collections::BTreeSet<String>) -> String {
+    let short = |p: &String| p.trim_start_matches("PERMISSION_").to_ascii_lowercase();
+    perms.iter().map(short).collect::<Vec<_>>().join(", ")
 }
 
 impl Engine {
@@ -80,7 +81,60 @@ impl Engine {
             db: Db::new(kernel.clone(), DB_TIMEOUT_MS),
             kernel,
             subscribed,
+            approved: Approved::default(),
             rules: Mutex::new(None),
+        }
+    }
+
+    pub fn with_approved(mut self, approved: Approved) -> Self {
+        self.approved = approved;
+        self
+    }
+
+    /// For the lists: a kernel that does not answer only costs the marks.
+    async fn needs(&self) -> Option<Needs> {
+        self.kernel.action_permissions().await.ok().flatten()
+    }
+
+    /// A rule without its fire history (keeps `rule_list` small for the
+    /// agent), with what the person has to approve, if anything.
+    fn summary(&self, rule: &RuleDoc, needs: Option<&Needs>) -> Value {
+        let mut v = serde_json::to_value(rule).unwrap_or(Value::Null);
+        let Some(o) = v.as_object_mut() else {
+            return v;
+        };
+        o.remove("history");
+        let needed = needs.map(|n| approval::needed(rule, n)).unwrap_or_default();
+        if !needed.is_empty() {
+            o.insert(
+                "approved".into(),
+                self.approved.allows(rule, &needed).into(),
+            );
+            o.insert("approval_key".into(), approval::key(rule).into());
+            o.insert("needs".into(), json!(needed));
+        }
+        v
+    }
+
+    /// Why `rule` may not run now.
+    async fn refusal(&self, rule: &RuleDoc) -> Option<String> {
+        if self.approved == Approved::All {
+            return None;
+        }
+        match self.kernel.action_permissions().await {
+            Ok(Some(needs)) => {
+                let needed = approval::needed(rule, &needs);
+                (!self.approved.allows(rule, &needed)).then(|| {
+                    format!(
+                        "waits for approval: the user has to allow this rule to use {} on the \
+                         Automations page of Vynkor",
+                        short_names(&needed)
+                    )
+                })
+            }
+            // such a kernel gives this plugin nothing beyond its manifest
+            Ok(None) => None,
+            Err(e) => Some(format!("cannot tell what the actions need: {e}")),
         }
     }
 
@@ -108,18 +162,22 @@ impl Engine {
         match req {
             AutomationRequest::RuleSet { doc } => self.rule_set(*doc).await,
             AutomationRequest::RuleGet { id } => {
+                let needs = self.needs().await;
                 let guard = self.loaded().await?;
                 let rule = guard.as_ref().and_then(|m| m.get(&id));
-                ok(json!({"found": rule.is_some(), "rule": rule.map(summary)}))
+                ok(
+                    json!({"found": rule.is_some(), "rule": rule.map(|r| self.summary(r, needs.as_ref()))}),
+                )
             }
             AutomationRequest::RuleList => {
+                let needs = self.needs().await;
                 let guard = self.loaded().await?;
                 let map = guard.as_ref().expect("loaded");
                 let mut rules: Vec<&RuleDoc> = map.values().collect();
                 rules.sort_by_key(|r| std::cmp::Reverse(r.id.parse::<u64>().unwrap_or(0)));
                 ok(json!({
                     "total": rules.len(),
-                    "rules": rules.into_iter().map(summary).collect::<Vec<_>>(),
+                    "rules": rules.into_iter().map(|r| self.summary(r, needs.as_ref())).collect::<Vec<_>>(),
                 }))
             }
             AutomationRequest::RuleDelete { id } => {
@@ -165,6 +223,7 @@ impl Engine {
     }
 
     async fn rule_set(&self, mut doc: RuleDoc) -> Result<Value, String> {
+        let needs = self.needs().await;
         let mut guard = self.loaded().await?;
         let map = guard.as_mut().expect("loaded");
         if doc.id.is_empty() {
@@ -198,6 +257,17 @@ impl Engine {
                 }
             ));
         }
+        let needed = needs
+            .map(|n| approval::needed(&doc, &n))
+            .unwrap_or_default();
+        if !self.approved.allows(&doc, &needed) {
+            out["needs_approval"] = json!(format!(
+                "the rule is stored but will not run until the user allows it to use {}: ask \
+                 them to open Automations in Vynkor and press Allow next to the rule. No \
+                 tool can do this for them",
+                short_names(&needed)
+            ));
+        }
         map.insert(doc.id.clone(), doc);
         Ok(out)
     }
@@ -224,6 +294,7 @@ impl Engine {
         let cooldown_ok = rule.cooldown_ok(now);
         let time_window_ok = rule.time_window_ok(now);
         let subscribed = self.covered(&rule.trigger.event_type);
+        let refusal = self.refusal(&rule).await;
         let actions: Vec<Value> = rule
             .actions
             .iter()
@@ -242,7 +313,9 @@ impl Engine {
             "time_window_ok": time_window_ok,
             "requires_confirmation": rule.requires_confirmation,
             "would_fire": rule.enabled && trigger_matches && subscribed && conditions_hold
-                && cooldown_ok && time_window_ok && !rule.requires_confirmation,
+                && cooldown_ok && time_window_ok && !rule.requires_confirmation
+                && refusal.is_none(),
+            "refusal": refusal,
             "actions": actions,
         }))
     }
@@ -312,6 +385,10 @@ impl Engine {
                     "event_type": event_type,
                 }),
             );
+        } else if let Some(why) = self.refusal(&rule).await {
+            eprintln!("[automations] rule {}: {why}", rule.id);
+            record.outcome = "failed".into();
+            record.error = why;
         } else {
             for spec in &rule.actions {
                 let result = match render_params(spec, payload) {
@@ -382,6 +459,9 @@ pub mod fake {
         pub published: StdMutex<Vec<(String, Value)>>,
         /// target actions that fail
         pub failing: StdMutex<Vec<String>>,
+        /// what the kernel says the actions need; None: it does not tell
+        pub needs: StdMutex<Option<Needs>>,
+        pub kernel_silent: StdMutex<bool>,
         /// delay for dispatched (non-db) actions
         pub delay_ms: StdMutex<u64>,
     }
@@ -462,6 +542,13 @@ pub mod fake {
             }
         }
 
+        async fn action_permissions(&self) -> Result<Option<Needs>, String> {
+            if *self.kernel_silent.lock().unwrap() {
+                return Err("timed out".into());
+            }
+            Ok(self.needs.lock().unwrap().clone())
+        }
+
         fn publish(&self, kind: &str, payload: &Value) {
             self.published
                 .lock()
@@ -530,6 +617,75 @@ mod tests {
         assert_eq!(h["fires"][0]["actions_done"], 2);
         // persisted
         assert_eq!(k.kv.lock().unwrap()["rule:1"]["fire_count"], 1);
+    }
+
+    fn network_rule(url: &str) -> Value {
+        json!({
+            "trigger": {"event_type": "plugin.presence.arrived"},
+            "actions": [
+                {"target_action": "notify_send"},
+                {"target_action": "http_request", "params_json": {"url": url}}
+            ]
+        })
+    }
+
+    fn network_needed(k: &FakeKernel) {
+        *k.needs.lock().unwrap() = approval::from_plugins(&json!([
+            {"action_permissions": {"http_request": "PERMISSION_NETWORK",
+                                    "notify_send": "PERMISSION_NOTIFY"}}
+        ]));
+    }
+
+    #[tokio::test]
+    async fn a_rule_beyond_the_own_permissions_waits_for_its_yes() {
+        let (k, e) = engine(&["plugin.presence.*"]);
+        network_needed(&k);
+        let r = call(&e, "rule_set", network_rule("http://a"))
+            .await
+            .unwrap();
+        assert!(r["needs_approval"].as_str().unwrap().contains("network"));
+        e.on_event("plugin.presence.arrived", &json!({})).await;
+        assert!(k.dispatched().is_empty(), "not even its first action");
+        let h = call(&e, "rule_history", json!({"id": "1"})).await.unwrap();
+        assert!(h["last_error"].as_str().unwrap().contains("approval"));
+
+        let list = call(&e, "rule_list", json!({})).await.unwrap();
+        let rule = &list["rules"][0];
+        assert_eq!(rule["needs"], json!(["PERMISSION_NETWORK"]));
+        assert_eq!(rule["approved"], false);
+
+        // the yes, as the app writes it; the plugin starts anew with it
+        let yes = format!("1:{}:network", rule["approval_key"].as_str().unwrap());
+        let e = Engine::new(k.clone(), vec!["plugin.presence.*".into()])
+            .with_approved(Approved::parse(&yes));
+        let t = call(&e, "rule_test", json!({"id": "1", "payload": {}}))
+            .await
+            .unwrap();
+        assert_eq!(t["would_fire"], true);
+        e.on_event("plugin.presence.arrived", &json!({})).await;
+        assert_eq!(k.dispatched().len(), 2);
+
+        // another address is another rule
+        let mut edited = network_rule("http://b");
+        edited["id"] = json!("1");
+        call(&e, "rule_set", edited).await.unwrap();
+        e.on_event("plugin.presence.arrived", &json!({})).await;
+        assert_eq!(k.dispatched().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_silent_kernel_stops_a_rule_and_an_old_one_does_not() {
+        let (k, e) = engine(&["plugin.presence.*"]);
+        call(&e, "rule_set", network_rule("http://a"))
+            .await
+            .unwrap();
+        *k.kernel_silent.lock().unwrap() = true;
+        e.on_event("plugin.presence.arrived", &json!({})).await;
+        assert!(k.dispatched().is_empty());
+        // before 0.1.19 the kernel itself refuses what was not granted
+        *k.kernel_silent.lock().unwrap() = false;
+        e.on_event("plugin.presence.arrived", &json!({})).await;
+        assert_eq!(k.dispatched().len(), 2);
     }
 
     #[tokio::test]

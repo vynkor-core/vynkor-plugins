@@ -79,19 +79,22 @@ Best-effort after every fire: `plugin.automations.triggered`
 
 ## Security
 
-- **Grants for rule actions** — rules dispatch as `automations`, and the
-  kernel checks the caller's permission on gated actions (`mqtt_publish`
-  needs network, `home_set` home). List what rules may use in
-  `AUTOMATIONS_PLUGIN_GRANTS` (e.g. `network,home`); without it such a rule
-  fails with `permission denied` in `rule_history`. `notify` needs no grant:
-  it is in the plugin's manifest (0.2.6). On a secured kernel the token and the
-  drop-in's `permissions:` clamp still decide, and the token the kernel mints
-  itself holds only what the manifest declares: the grants then need a token
-  of their own (`VYN_JWT_TOKEN` in the drop-in).
+- **Permissions of rule actions**: rules dispatch as `automations`, and the
+  kernel checks the caller's permission on gated actions (`http_request`
+  needs network, `home_set` home). `notify` is in the plugin's manifest;
+  anything else takes two things (0.2.7, kernel 0.1.19):
+  1. the permission itself, in the drop-in: `extra_permissions: [network]`;
+  2. a yes to that very rule in `AUTOMATIONS_PLUGIN_APPROVED`, as
+     `<id>:<approval_key>:network+home`.
 
-- Dispatch runs under **this plugin's** JWT grants — T-19 anti-laundering;
-  gated targets need explicit operator grants, failures land in
-  `last_error`.
+  The app writes both when the user presses Allow next to the rule.
+  `rule_list` and `rule_get` show `needs`, `approved` and `approval_key` of
+  such a rule. The key covers the trigger, the conditions and the actions, so
+  an edited rule waits for a new yes; until then none of its actions run and
+  `rule_history` says why. `*` approves every rule.
+
+  `AUTOMATIONS_PLUGIN_GRANTS` only adds to what the plugin asks for when it
+  registers, which counts on a kernel without auth.
 - Subscription set is operator-declared; unknown event types never match.
 - Templated values are event data: a rule inherits the trust of its
   trigger's source (e.g. a `telegram` message text is attacker-chosen).

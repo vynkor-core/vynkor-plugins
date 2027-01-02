@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use automations_plugin::engine::Engine;
+use automations_plugin::approval::{self, full_name, Approved, BASE};
+use automations_plugin::engine::{Engine, DB_TIMEOUT_MS};
 use automations_plugin::{request, Kernel};
 use serde_json::Value;
 use vynkor_plugin_runtime::Registration;
@@ -30,29 +31,20 @@ const ACTIONS: [&str; 8] = [
     "automations_status",
 ];
 
-/// Permissions the operator lets rule actions use, on top of the two this
-/// plugin needs itself and of notify, without which the most common rule of
-/// all, «tell me when ...», is refused: the kernel checks the caller's permission on gated
-/// actions (`mqtt_publish` needs network, `home_set` home, ...), and rules
-/// dispatch as this plugin (T-19). On a secured kernel the token's claims
-/// and the drop-in's `permissions:` clamp still decide.
+/// What the plugin registers with: its own permissions ([`BASE`]: notify is
+/// there because without it the most common rule of all, «tell me when ...»,
+/// is refused) and `AUTOMATIONS_PLUGIN_GRANTS`. The latter counts only on a
+/// kernel without auth; elsewhere the token decides, and the operator adds
+/// permissions to it with `extra_permissions` of the drop-in.
 fn granted_permissions() -> Vec<String> {
-    let mut perms = vec![
-        "PERMISSION_STORAGE".to_string(),
-        "PERMISSION_EVENT_PUBLISH".to_string(),
-        "PERMISSION_NOTIFY".to_string(),
-    ];
+    let mut perms: Vec<String> = BASE.map(String::from).into();
     for p in std::env::var("AUTOMATIONS_PLUGIN_GRANTS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())
+        .map(full_name)
     {
-        let p = if p.starts_with("PERMISSION_") {
-            p.to_string()
-        } else {
-            format!("PERMISSION_{}", p.to_ascii_uppercase())
-        };
         if !perms.contains(&p) {
             perms.push(p);
         }
@@ -87,6 +79,14 @@ struct RuntimeKernel(vynkor_plugin_runtime::Kernel);
 impl Kernel for RuntimeKernel {
     async fn call(&self, action: &str, params: Value, timeout_ms: u32) -> Result<Value, String> {
         self.0.call(action, params, timeout_ms).await
+    }
+
+    async fn action_permissions(&self) -> Result<Option<approval::Needs>, String> {
+        let list = self
+            .0
+            .command("list_plugins", serde_json::json!({}), DB_TIMEOUT_MS)
+            .await?;
+        Ok(approval::from_plugins(&list))
     }
 
     fn publish(&self, kind: &str, payload: &Value) {
@@ -143,10 +143,11 @@ async fn serve(client: VynkorClient) -> Result<(), VynkorError> {
             "[{PLUGIN_ID}] registered; event types {subscribed:?}; permissions {:?}",
             granted_permissions()
         );
-        let engine = Arc::new(Engine::new(
-            Arc::new(RuntimeKernel(kernel.clone())),
-            subscribed,
-        ));
+        let approved = std::env::var("AUTOMATIONS_PLUGIN_APPROVED").unwrap_or_default();
+        let engine = Arc::new(
+            Engine::new(Arc::new(RuntimeKernel(kernel.clone())), subscribed)
+                .with_approved(Approved::parse(&approved)),
+        );
         tokio::spawn(listen(kernel, engine.clone()));
         Arc::new(Handler(engine))
     })
@@ -266,6 +267,9 @@ mod tests {
         for _ in 0..20 {
             let env = kernel.next().await;
             match env.payload {
+                Some(envelope::Payload::KernelCommand(c)) => {
+                    kernel.answer_command(c.command_id, json!([])).await;
+                }
                 Some(envelope::Payload::ActionRequest(req)) if req.action == "notify_send" => {
                     seen = Some(serde_json::from_slice::<Value>(&req.params_json).unwrap());
                     kernel
