@@ -1,7 +1,7 @@
 {
   "meta": {
     "apiVersion": 2,
-    "lastUpdated": "2026-12-29"
+    "lastUpdated": "2027-01-02"
   },
   "revoked": [],
   "a11y": {
@@ -85,6 +85,13 @@
         "archive_url": "dist/agent/versions/0.1.19/agent-0.1.19.zip",
         "sha256": "abf153fef18160d4c832e3b50037cdd89c456e3446b93a432b98127d9c77fb41",
         "signature": "7388d1ca6c7fde8ae8e8e394c3d26ef4bd6984575e98109f9ce5812c08010d5dbdd613b6baccf180fa5c82d1502aaa84d70162db9eb939b84e2e380a080afe00",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*"
+      },
+      "0.1.21": {
+        "archive_url": "dist/agent/versions/0.1.21/agent-0.1.21.zip",
+        "sha256": "4807babb7a0e89764c7fced167edb55a2802a6621c3de80bf9eec9f1d79b8bef",
+        "signature": "6277d6b3a31210f193ac5052c796f8badc4825c29b2a517d2558264061142e36a6f480fb9ba330648def05045f67d73d363cfad8c2fd7e2131dda17ab3f4630d",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*"
       }
@@ -193,6 +200,16 @@
         "dependencies": {
           "network": ">=0.0.0"
         }
+      },
+      "0.1.13": {
+        "archive_url": "dist/ai/versions/0.1.13/ai-0.1.13.zip",
+        "sha256": "52418d34721d1faec6e0e4f4b4c3c08a0e8210e0dd091485d7c2d2583d8e75a0",
+        "signature": "4111bd576e5bd7dbb93b04637c90421e14eafb2c3681624cf5ed23cad075eb1da3f0e38493a4cb5306672982c5e4fed100c58923250afafc913f3c2c16010503",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "network": ">=0.0.0"
+        }
       }
     }
   },
@@ -259,6 +276,16 @@
         "archive_url": "dist/automations/versions/0.2.5/automations-0.2.5.zip",
         "sha256": "43e9a861da7ff906e8e1ee46fffc2c76db636ba2fd063d79cd9dd8ea563a5fa3",
         "signature": "8c46684a4bf9803b9c3a8bc5cf133ecb5dc1eb417e2eb0e9d895accb195ae2e1d095fd6f83be3d04de4e6afabcb6d48c4469effcecc0c237f6f6f6b3a455710c",
+        "min_kernel_version": "0.1.0",
+        "max_kernel_version": "*",
+        "dependencies": {
+          "database": ">=0.0.0"
+        }
+      },
+      "0.2.7": {
+        "archive_url": "dist/automations/versions/0.2.7/automations-0.2.7.zip",
+        "sha256": "a640a097ef3bdf4a0ae4073409d65555ca9e61858c0b940da4022ae7216a786e",
+        "signature": "e5af7fc6649b6b7a8168e78d5c0535a4a80fc2fde8c33c55942b9726a336c826399f438ef6d95f88f02ea4711e236238aa0a3c1e3d08f4f1bee699632a5c420a",
         "min_kernel_version": "0.1.0",
         "max_kernel_version": "*",
         "dependencies": {
